@@ -1509,3 +1509,47 @@ export type TasteMapResponse = {
 export const getTasteMap = () => fetchApi<TasteMapResponse>('/taste-map')
 export const refreshTasteMap = () =>
   fetchApi<{ started: boolean; running: boolean }>('/taste-map/refresh', { method: 'POST' })
+
+// Built-in downloader (Settings -> Downloader). Admin-only.
+export type QualityTierName = 'standard' | 'high' | 'lossless' | 'hires'
+export type DownloadStatus =
+  | 'queued'
+  | 'searching'
+  | 'downloading'
+  | 'importing'
+  | 'imported'
+  | 'not_found'
+  | 'failed'
+export type DownloadRecord = {
+  id: number
+  kind: 'album' | 'track'
+  status: DownloadStatus
+  artistName: string
+  title: string
+  albumTitle: string | null
+  wantedTrackTitle: string | null
+  source: string | null
+  qualityTier: QualityTierName | null
+  progress: number | null
+  attempts: number
+  error: string | null
+  files: string[] | null
+  playlistId: number | null
+  nextAttemptAt: string | null
+  createdAt: string
+  updatedAt: string
+  completedAt: string | null
+}
+export const listDownloadsApi = (status?: DownloadStatus[]) =>
+  fetchApi<DownloadRecord[]>(`/downloads${status?.length ? `?status=${status.join(',')}` : ''}`)
+export const retryDownloadApi = (id: number) =>
+  fetchApi<void>(`/downloads/${id}/retry`, { method: 'POST' })
+export const cancelDownloadApi = (id: number) =>
+  fetchApi<void>(`/downloads/${id}/cancel`, { method: 'POST' })
+export const testDownloaderSources = () =>
+  fetchApi<Record<string, { success: boolean; message: string }>>('/downloads/sources/test')
+export const queueDownloadApi = (body: { artistName: string; title: string }) =>
+  fetchApi<{ outcome: string; downloadId?: number; kind?: string }>('/downloads/queue', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })

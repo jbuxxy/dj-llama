@@ -1,0 +1,422 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowDown, ArrowUp, RotateCcw, X } from 'lucide-react'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import {
+  cancelDownloadApi,
+  type DownloadRecord,
+  type DownloadStatus,
+  listDownloadsApi,
+  retryDownloadApi,
+  testDownloaderSources,
+  updateSettings,
+} from '../../lib/api'
+import { CollapsibleCard } from '../collapsible-card'
+import { Toggle } from '../toggle'
+import { Badge } from '../ui/badge'
+import { Button } from '../ui/button'
+import { Input } from '../ui/input'
+import { Segmented } from '../ui/segmented'
+import { QualitySlider, type QualityValue, TIERS } from './quality-slider'
+
+type SourceId = 'deezer' | 'soulseek' | 'youtube'
+const SOURCE_LABELS: Record<SourceId, string> = {
+  deezer: 'Deezer',
+  soulseek: 'Soulseek (slskd)',
+  youtube: 'YouTube',
+}
+
+export type DownloaderSettings = {
+  downloaderEnabled?: boolean
+  deezerArl?: string | null
+  slskdUrl?: string | null
+  slskdApiKey?: string | null
+  slskdDownloadsPath?: string | null
+  youtubeEnabled?: boolean
+  downloaderSourceOrder?: string[]
+  qualityMinimum?: string
+  qualityPreferred?: string
+  qualityMaximum?: string
+  musicRootPath?: string | null
+  plexMusicRootPath?: string | null
+  downloaderWorkPath?: string | null
+}
+
+function Row({
+  label,
+  help,
+  children,
+}: {
+  label: string
+  help?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+      <div className="min-w-0">
+        <p className="text-sm text-text">{label}</p>
+        {help && <p className="text-xs text-muted mt-0.5">{help}</p>}
+      </div>
+      <div className="sm:w-80 shrink-0">{children}</div>
+    </div>
+  )
+}
+
+export function DownloaderTab({
+  settings,
+  onSaved,
+}: {
+  settings: DownloaderSettings
+  onSaved: () => void
+}) {
+  const [enabled, setEnabled] = useState(settings.downloaderEnabled ?? false)
+  const [arl, setArl] = useState(settings.deezerArl ?? '')
+  const [slskdUrl, setSlskdUrl] = useState(settings.slskdUrl ?? '')
+  const [slskdKey, setSlskdKey] = useState(settings.slskdApiKey ?? '')
+  const [slskdPath, setSlskdPath] = useState(
+    settings.slskdDownloadsPath ?? '/downloads/slskd/complete',
+  )
+  const [youtube, setYoutube] = useState(settings.youtubeEnabled ?? true)
+  const [order, setOrder] = useState<SourceId[]>(
+    ((settings.downloaderSourceOrder ?? ['deezer', 'soulseek', 'youtube']) as SourceId[]).filter(
+      (s) => s in SOURCE_LABELS,
+    ),
+  )
+  const [quality, setQuality] = useState<QualityValue>({
+    minimum: (settings.qualityMinimum ?? 'standard') as QualityValue['minimum'],
+    preferred: (settings.qualityPreferred ?? 'high') as QualityValue['preferred'],
+    maximum: (settings.qualityMaximum ?? 'lossless') as QualityValue['maximum'],
+  })
+  const [musicRoot, setMusicRoot] = useState(settings.musicRootPath ?? '/music')
+  const [plexRoot, setPlexRoot] = useState(settings.plexMusicRootPath ?? '')
+  const [workPath, setWorkPath] = useState(settings.downloaderWorkPath ?? '/downloads/djllama')
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResults, setTestResults] = useState<Record<
+    string,
+    { success: boolean; message: string }
+  > | null>(null)
+
+  function move(i: number, dir: -1 | 1) {
+    const next = [...order]
+    const j = i + dir
+    if (j < 0 || j >= next.length) return
+    ;[next[i], next[j]] = [next[j] as SourceId, next[i] as SourceId]
+    setOrder(next)
+  }
+
+  async function handleSave() {
+    setSaving(true)
+    try {
+      await updateSettings({
+        downloaderEnabled: enabled,
+        deezerArl: arl || null,
+        slskdUrl: slskdUrl || null,
+        slskdApiKey: slskdKey || null,
+        slskdDownloadsPath: slskdPath || null,
+        youtubeEnabled: youtube,
+        downloaderSourceOrder: order,
+        qualityMinimum: quality.minimum,
+        qualityPreferred: quality.preferred,
+        qualityMaximum: quality.maximum,
+        musicRootPath: musicRoot || null,
+        plexMusicRootPath: plexRoot || null,
+        downloaderWorkPath: workPath || null,
+      })
+      toast.success('Downloader settings saved')
+      onSaved()
+    } catch (err) {
+      toast.error(`Failed to save: ${err instanceof Error ? err.message : 'unknown error'}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleTest() {
+    setTesting(true)
+    try {
+      setTestResults(await testDownloaderSources())
+    } catch {
+      toast.error('Could not test the sources')
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <CollapsibleCard
+        title="Built-In Downloader"
+        subtitle="Fetch missing songs directly instead of through Lidarr: the original album first, then the single."
+        headerExtra={
+          <Toggle checked={enabled} onChange={setEnabled} label="Enable built-in downloader" />
+        }
+      >
+        <p className="text-xs text-muted">
+          While this is off, missing songs keep going to Lidarr as before. Turning it on sends new
+          missing songs from imported playlists here.
+        </p>
+      </CollapsibleCard>
+
+      <CollapsibleCard
+        title="Quality"
+        subtitle="Drag the three handles: minimum, preferred (accent) and maximum."
+      >
+        <QualitySlider value={quality} onChange={setQuality} />
+      </CollapsibleCard>
+
+      <CollapsibleCard
+        title="Sources"
+        subtitle="Asked in this order; the first exact preferred-quality match wins."
+      >
+        <ol className="space-y-2 mb-4">
+          {order.map((id, i) => (
+            <li
+              key={id}
+              className="flex items-center gap-2 rounded-md border border-border px-3 py-2"
+            >
+              <span className="text-xs text-muted w-4">{i + 1}</span>
+              <span className="text-sm text-text flex-1">{SOURCE_LABELS[id]}</span>
+              {testResults?.[id] && (
+                <Badge
+                  variant={testResults[id].success ? 'success' : 'destructive'}
+                  title={testResults[id].message}
+                >
+                  {testResults[id].success ? 'OK' : 'Error'}
+                </Badge>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => move(i, -1)}
+                disabled={i === 0}
+                aria-label="Move up"
+              >
+                <ArrowUp size={14} />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => move(i, 1)}
+                disabled={i === order.length - 1}
+                aria-label="Move down"
+              >
+                <ArrowDown size={14} />
+              </Button>
+            </li>
+          ))}
+        </ol>
+        <div className="divide-y divide-border">
+          <Row
+            label="Deezer ARL"
+            help="The arl cookie from a logged-in deezer.com session. Free accounts give Standard."
+          >
+            <Input
+              type="password"
+              value={arl}
+              onChange={(e) => setArl(e.target.value)}
+              autoComplete="off"
+            />
+          </Row>
+          <Row label="slskd URL" help="e.g. http://piavpn:5030">
+            <Input value={slskdUrl} onChange={(e) => setSlskdUrl(e.target.value)} />
+          </Row>
+          <Row label="slskd API Key" help="Leave empty if slskd's web auth is disabled.">
+            <Input
+              type="password"
+              value={slskdKey}
+              onChange={(e) => setSlskdKey(e.target.value)}
+              autoComplete="off"
+            />
+          </Row>
+          <Row
+            label="slskd Downloads Folder"
+            help="slskd's finished-downloads folder, as mounted in DJ Llama."
+          >
+            <Input value={slskdPath} onChange={(e) => setSlskdPath(e.target.value)} />
+          </Row>
+          <Row
+            label="YouTube"
+            help="Last resort for songs nothing else has. Always Standard quality."
+          >
+            <Toggle checked={youtube} onChange={setYoutube} label="Use YouTube" />
+          </Row>
+        </div>
+        {testResults && (
+          <ul className="mt-3 space-y-1 text-xs">
+            {Object.entries(testResults).map(([id, r]) => (
+              <li key={id} className={r.success ? 'text-approve' : 'text-reject'}>
+                {SOURCE_LABELS[id as SourceId] ?? id}: {r.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-3">
+          <Button variant="outline" size="sm" onClick={handleTest} disabled={testing}>
+            {testing ? 'Testing...' : 'Test Sources'}
+          </Button>
+        </div>
+      </CollapsibleCard>
+
+      <CollapsibleCard
+        title="Folders"
+        subtitle="Where files land, as DJ Llama and Plex each see them."
+      >
+        <div className="divide-y divide-border">
+          <Row label="Music Library" help="Your library root inside DJ Llama's container.">
+            <Input value={musicRoot} onChange={(e) => setMusicRoot(e.target.value)} />
+          </Row>
+          <Row
+            label="Same Folder in Plex"
+            help="How Plex sees that folder, so new files can be scanned right away."
+          >
+            <Input
+              value={plexRoot}
+              onChange={(e) => setPlexRoot(e.target.value)}
+              placeholder="/data/music"
+            />
+          </Row>
+          <Row label="Work Folder" help="Scratch space for downloads in progress.">
+            <Input value={workPath} onChange={(e) => setWorkPath(e.target.value)} />
+          </Row>
+        </div>
+      </CollapsibleCard>
+
+      <div className="flex justify-end">
+        <Button onClick={handleSave} disabled={saving}>
+          {saving ? 'Saving...' : 'Save'}
+        </Button>
+      </div>
+
+      <DownloadsList />
+    </div>
+  )
+}
+
+// --- Live downloads list ---------------------------------------------------
+
+const FILTERS: Array<{ value: string; label: string; statuses?: DownloadStatus[] }> = [
+  {
+    value: 'active',
+    label: 'Active',
+    statuses: ['queued', 'searching', 'downloading', 'importing'],
+  },
+  { value: 'done', label: 'Done', statuses: ['imported'] },
+  { value: 'problems', label: 'Problems', statuses: ['not_found', 'failed'] },
+  { value: 'all', label: 'All' },
+]
+
+const STATUS_STYLE: Record<
+  DownloadStatus,
+  { label: string; variant: 'default' | 'outline' | 'success' | 'destructive' | 'info' }
+> = {
+  queued: { label: 'Queued', variant: 'outline' },
+  searching: { label: 'Searching', variant: 'info' },
+  downloading: { label: 'Downloading', variant: 'info' },
+  importing: { label: 'Importing', variant: 'info' },
+  imported: { label: 'Imported', variant: 'success' },
+  not_found: { label: 'Not Found', variant: 'outline' },
+  failed: { label: 'Failed', variant: 'destructive' },
+}
+
+function DownloadsList() {
+  const [filter, setFilter] = useState('active')
+  const qc = useQueryClient()
+  const statuses = FILTERS.find((f) => f.value === filter)?.statuses
+  const { data, isLoading } = useQuery({
+    queryKey: ['downloads', filter],
+    queryFn: () => listDownloadsApi(statuses),
+    refetchInterval: filter === 'active' ? 3_000 : 15_000,
+  })
+
+  async function act(fn: () => Promise<void>, ok: string) {
+    try {
+      await fn()
+      toast.success(ok)
+      await qc.invalidateQueries({ queryKey: ['downloads'] })
+    } catch {
+      toast.error('That did not work')
+    }
+  }
+
+  return (
+    <CollapsibleCard
+      title="Downloads"
+      subtitle="What the downloader is fetching right now, and what it got."
+    >
+      <Segmented
+        label="Filter downloads"
+        options={FILTERS.map((f) => ({ value: f.value, label: f.label }))}
+        value={filter}
+        onChange={setFilter}
+        size="sm"
+        className="mb-3"
+      />
+      {isLoading ? (
+        <p className="text-xs text-muted">Loading...</p>
+      ) : !data?.length ? (
+        <p className="text-xs text-muted">Nothing here.</p>
+      ) : (
+        <ul className="divide-y divide-border">
+          {data.map((d) => (
+            <DownloadRow
+              key={d.id}
+              d={d}
+              onRetry={() => act(() => retryDownloadApi(d.id), 'Queued again')}
+              onCancel={() => act(() => cancelDownloadApi(d.id), 'Cancelled')}
+            />
+          ))}
+        </ul>
+      )}
+    </CollapsibleCard>
+  )
+}
+
+function DownloadRow({
+  d,
+  onRetry,
+  onCancel,
+}: {
+  d: DownloadRecord
+  onRetry: () => void
+  onCancel: () => void
+}) {
+  const style = STATUS_STYLE[d.status]
+  const tier = TIERS.find((t) => t.value === d.qualityTier)
+  const busy = d.status === 'searching' || d.status === 'downloading' || d.status === 'importing'
+  return (
+    <li className="py-2.5 flex items-start gap-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm text-text truncate">
+          {d.artistName} — {d.title}
+          <span className="text-xs text-muted ml-2">{d.kind === 'album' ? 'album' : 'song'}</span>
+        </p>
+        <p className="text-xs text-muted truncate">
+          {[
+            d.kind === 'album' && d.wantedTrackTitle ? `for "${d.wantedTrackTitle}"` : null,
+            d.source ? `via ${d.source}` : null,
+            tier ? tier.label : null,
+            d.status === 'downloading' && d.progress != null ? `${d.progress}%` : null,
+            d.status === 'imported' && d.files
+              ? `${d.files.length} file${d.files.length === 1 ? '' : 's'}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+        {d.error && <p className="text-xs text-muted mt-0.5 line-clamp-2">{d.error}</p>}
+      </div>
+      <Badge variant={style.variant}>{style.label}</Badge>
+      {(d.status === 'failed' || d.status === 'not_found') && (
+        <Button variant="ghost" size="sm" onClick={onRetry} aria-label="Retry">
+          <RotateCcw size={14} />
+        </Button>
+      )}
+      {(d.status === 'queued' || busy || d.status === 'not_found') && (
+        <Button variant="ghost" size="sm" onClick={onCancel} aria-label="Cancel">
+          <X size={14} />
+        </Button>
+      )}
+    </li>
+  )
+}

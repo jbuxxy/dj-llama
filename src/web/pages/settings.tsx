@@ -5,6 +5,7 @@ import {
   ChartColumn,
   Check,
   ChevronDown,
+  Download,
   HeartPulse,
   Plug,
   ShieldCheck,
@@ -59,6 +60,9 @@ import { queryKeys } from '../lib/query-keys'
 // tab you're looking at (charts in Analytics, the health checks, etc.).
 const AnalyticsPage = lazy(() => import('./analytics').then((m) => ({ default: m.AnalyticsPage })))
 const JobHistoryPage = lazy(() => import('./job-history'))
+const DownloaderTab = lazy(() =>
+  import('../components/downloader/downloader-tab').then((m) => ({ default: m.DownloaderTab })),
+)
 const LibraryHealthPage = lazy(() =>
   import('./library-health').then((m) => ({ default: m.LibraryHealthPage })),
 )
@@ -94,6 +98,7 @@ type Tab =
   | 'administration'
   | 'system-health'
   | 'library-health'
+  | 'downloader'
   | 'analytics'
 
 type NavGroup = SettingsNavGroup<Tab>
@@ -159,6 +164,12 @@ function useSettingsNav(isAdmin: boolean): NavGroup[] {
           label: 'Library Health',
           description: 'Gaps, problems and unmatched items',
           icon: HeartPulse,
+        },
+        {
+          id: 'downloader',
+          label: 'Downloader',
+          description: 'Built-in downloads, sources and quality',
+          icon: Download,
         },
         {
           id: 'analytics',
@@ -2159,6 +2170,9 @@ export function SettingsPage() {
               </div>
             )}
             {tab === 'library-health' && <LibraryHealthPage embedded />}
+            {tab === 'downloader' && (
+              <DownloaderTab settings={data as Record<string, never>} onSaved={refetch} />
+            )}
             {tab === 'analytics' && <AnalyticsPage embedded />}
           </Suspense>
         </div>
