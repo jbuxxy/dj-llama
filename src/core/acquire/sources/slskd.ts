@@ -229,8 +229,10 @@ export function createSlskdSource(opts: {
     await api(`/searches/${id}`, { method: 'DELETE' }).catch(() => {})
     // slskd reports a throttled/failed search as "Completed, Errored" with no
     // responses (seen while Lidarr was flooding it with album searches). That
-    // is a search failure to retry, not "nobody has this song".
-    if ((responses ?? []).length === 0 && /Errored|TimedOut/i.test(state)) {
+    // is a search failure to retry, not "nobody has this song". "TimedOut" is
+    // NOT a failure: it's how a search that simply found nothing ends (seen
+    // on obscure tracks), so it must not trip the source's circuit breaker.
+    if ((responses ?? []).length === 0 && /Errored/i.test(state)) {
       throw new Error(`Soulseek search failed (${state.replace('Completed, ', '')})`)
     }
     return responses ?? []

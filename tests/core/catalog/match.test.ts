@@ -82,3 +82,27 @@ describe('matchingRecordings edge cases', () => {
     ).toHaveLength(0)
   })
 })
+
+describe('version spellings', () => {
+  it('matches " - Remix" with "(Remix)" but never the plain song', () => {
+    expect(titleMatches('Do You Mind (Remix)', 'Do You Mind - Remix')).toBe(true)
+    expect(titleMatches('Slow Down (12" Version)', 'Slow Down - 12" Version')).toBe(true)
+    expect(titleMatches('Do You Mind', 'Do You Mind - Remix')).toBe(false)
+  })
+
+  it('keeps a requested karaoke/live version instead of filtering it out', () => {
+    const r = [
+      {
+        provider: 'apple',
+        id: 'k',
+        title: 'Supalonely (Karaoke Version)',
+        artistName: 'Party Tyme',
+        album: { provider: 'apple', id: 'a', title: 'Karaoke Hits', artistName: 'Party Tyme' },
+      },
+    ] as never
+    expect(
+      matchingRecordings(r, { artistName: 'Party Tyme', title: 'Supalonely - Karaoke Version' }),
+    ).toHaveLength(1)
+    expect(matchingRecordings(r, { artistName: 'Party Tyme', title: 'Supalonely' })).toHaveLength(0)
+  })
+})

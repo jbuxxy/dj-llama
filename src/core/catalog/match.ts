@@ -38,9 +38,12 @@ function songTitle(value: string): string {
     if (next === s || !next) break
     s = next
   }
-  // Hyphens vs spaces are spelling, not a different song ("Aku-Aku" vs
-  // "Aku Aku"; normalize() already folds U+2010 etc. to "-").
+  // Hyphens vs spaces and brackets vs " - " suffixes are spelling, not a
+  // different song: "Aku-Aku" / "Aku Aku", and Spotify's "Do You Mind -
+  // Remix" / Apple's "Do You Mind (Remix)". The qualifier words themselves
+  // are kept, so a remix still never matches the plain song.
   return normalize(s)
+    .replace(/[()[\]]/g, ' ')
     .replace(/\s*-\s*/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -90,9 +93,13 @@ export function matchingRecordings(
     target == null ||
     r.durationMs == null ||
     Math.abs(r.durationMs - target) <= durationTolerance(target)
+  // Live/acoustic/karaoke versions are excluded -- unless that version is
+  // exactly what was asked for ("Supalonely (made popular by BENEE)
+  // [Karaoke Version]" from an imported playlist).
+  const wantsAlternate = /\b(live|unplugged|acoustic|karaoke|demo)\b/i.test(wanted.title)
   const sameSong = (r: CatalogTrack) =>
     titleMatches(r.title, wanted.title) &&
-    !isAlternateVersionCandidate({ title: r.title, album: r.album?.title })
+    (wantsAlternate || !isAlternateVersionCandidate({ title: r.title, album: r.album?.title }))
   const strict = results.filter(
     (r) => artistCreditMatches(r.artistName, wanted.artistName) && sameSong(r) && lengthOk(r),
   )
