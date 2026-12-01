@@ -270,3 +270,76 @@ describe('automatic failure handling', () => {
     )
   })
 })
+
+import { largerCover } from '@/core/acquire/worker'
+
+describe('songs no catalog lists (karaoke covers, obscure releases)', () => {
+  it('queues with the album and cover the playlist gave', async () => {
+    db.enqueueDownload.mockResolvedValue({ row: { id: 3 }, created: true })
+    const d = createDownloader({
+      db: {} as never,
+      catalog: { resolveRecording: vi.fn(async () => null), albumTracks: vi.fn() } as never,
+      sources: async () => [],
+      range: async () => mine,
+      paths: async () => null,
+      log: () => {},
+    })
+    await d.planMissingSong({
+      artistName: 'Party Tyme',
+      title: 'Supalonely (made popular by BENEE) [vocal version]',
+      albumTitle: 'Super Hits 37 - Party Tyme (Vocal Versions)',
+      coverUrl: 'https://i.scdn.co/image/ab67616d00001e021f714a71',
+    })
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        kind: 'track',
+        artistName: 'Party Tyme',
+        albumTitle: 'Super Hits 37 - Party Tyme (Vocal Versions)',
+        catalog: expect.objectContaining({
+          playlistCoverUrl: 'https://i.scdn.co/image/ab67616d0000b2731f714a71',
+        }),
+      }),
+    )
+  })
+
+  it("tags with the source's album, year and art, falling back to the playlist cover", async () => {
+    db.findOwnedTrack.mockResolvedValue(null)
+    const yt = source('youtube', [cand('youtube', 'standard', 'yt')], ['standard'])
+    yt.download.mockResolvedValueOnce([
+      {
+        path: '/work/yt.m4a',
+        hint: {
+          title: 'Song',
+          albumTitle: 'Super Hits 37',
+          albumArtist: 'Party Tyme',
+          releaseDate: '2020',
+          trackNumber: 7,
+        },
+      },
+    ])
+    io.probe.mockResolvedValue({ codec: 'aac', bitrateKbps: 128, durationMs: 180_500, tags: {} })
+    await downloader([yt]).processOne(
+      row({ albumTitle: 'Super Hits 37', catalog: { playlistCoverUrl: 'https://cover/640' } }),
+    )
+    expect(io.writeTagged).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        albumTitle: 'Super Hits 37',
+        albumArtist: 'Party Tyme',
+        year: '2020',
+        trackNumber: 7,
+        coverUrl: 'https://cover/640',
+      }),
+      expect.anything(),
+    )
+  })
+
+  it('asks Spotify for the 640px cover instead of the 300px one', () => {
+    expect(largerCover('https://i.scdn.co/image/ab67616d00001e02abc')).toBe(
+      'https://i.scdn.co/image/ab67616d0000b273abc',
+    )
+    expect(largerCover('https://other/x.jpg')).toBe('https://other/x.jpg')
+  })
+})

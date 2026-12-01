@@ -9,6 +9,7 @@ playlist's tracks by URL/ID.
 """
 import argparse
 import json
+import re
 import sys
 
 from ytmusicapi import YTMusic
@@ -23,7 +24,10 @@ def _thumbnail_url(thumbnails):
     """Largest of ytmusicapi's thumbnails list ([{url, width, height}, ...])."""
     if not thumbnails:
         return None
-    return max(thumbnails, key=lambda t: t.get("width") or 0).get("url")
+    url = max(thumbnails, key=lambda t: t.get("width") or 0).get("url")
+    # Google image URLs end in a size ("=w120-h120-l90-rj"); ask for full-size
+    # artwork instead of the tiny search thumbnail.
+    return re.sub(r"=w\d+-h\d+", "=w1200-h1200", url) if url else url
 
 
 def _parse_artist_track_title(title):

@@ -133,7 +133,10 @@ export const updateSettingsSchema = z.object({
   slskdUrl: z.string().max(500).nullable().optional(),
   slskdApiKey: z.string().max(500).nullable().optional(),
   slskdDownloadsPath: z.string().max(500).nullable().optional(),
-  youtubeEnabled: z.boolean().optional(),
+  downloaderDisabledSources: z
+    .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet']))
+    .max(4)
+    .optional(),
   downloaderSourceOrder: z
     .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet']))
     .min(1)

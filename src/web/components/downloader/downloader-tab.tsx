@@ -25,6 +25,11 @@ const SOURCE_LABELS: Record<SourceId, string> = {
   soulseek: 'Soulseek (slskd)',
   youtube: 'YouTube',
 }
+const SOURCE_HELP: Record<SourceId, string> = {
+  deezer: 'Free accounts give Standard; Premium gives High, HiFi gives Lossless.',
+  soulseek: 'Whatever peers share: anything from MP3 128 to 24-bit FLAC.',
+  youtube: 'Has almost everything, but always Standard quality.',
+}
 
 export type DownloaderSettings = {
   downloaderEnabled?: boolean
@@ -32,7 +37,7 @@ export type DownloaderSettings = {
   slskdUrl?: string | null
   slskdApiKey?: string | null
   slskdDownloadsPath?: string | null
-  youtubeEnabled?: boolean
+  downloaderDisabledSources?: string[]
   downloaderSourceOrder?: string[]
   qualityMinimum?: string
   qualityPreferred?: string
@@ -76,7 +81,9 @@ export function DownloaderTab({
   const [slskdPath, setSlskdPath] = useState(
     settings.slskdDownloadsPath ?? '/downloads/slskd/complete',
   )
-  const [youtube, setYoutube] = useState(settings.youtubeEnabled ?? true)
+  const [disabled, setDisabled] = useState<Set<string>>(
+    new Set(settings.downloaderDisabledSources ?? []),
+  )
   const [order, setOrder] = useState<SourceId[]>(
     ((settings.downloaderSourceOrder ?? ['deezer', 'soulseek', 'youtube']) as SourceId[]).filter(
       (s) => s in SOURCE_LABELS,
@@ -105,6 +112,20 @@ export function DownloaderTab({
     setOrder(next)
   }
 
+  function setSourceOn(id: SourceId, on: boolean) {
+    const next = new Set(disabled)
+    if (on) next.delete(id)
+    else next.add(id)
+    setDisabled(next)
+  }
+
+  // A switched-on source still does nothing until it's set up.
+  const missingSetup: Record<SourceId, string | null> = {
+    deezer: arl ? null : 'Add an ARL below to use Deezer.',
+    soulseek: slskdUrl && slskdPath ? null : 'Add the slskd URL below to use Soulseek.',
+    youtube: null,
+  }
+
   async function handleSave() {
     setSaving(true)
     try {
@@ -114,7 +135,7 @@ export function DownloaderTab({
         slskdUrl: slskdUrl || null,
         slskdApiKey: slskdKey || null,
         slskdDownloadsPath: slskdPath || null,
-        youtubeEnabled: youtube,
+        downloaderDisabledSources: order.filter((id) => disabled.has(id)),
         downloaderSourceOrder: order,
         qualityMinimum: quality.minimum,
         qualityPreferred: quality.preferred,
@@ -167,81 +188,105 @@ export function DownloaderTab({
 
       <CollapsibleCard
         title="Sources"
-        subtitle="Asked in this order; the first exact preferred-quality match wins."
+        subtitle="Asked top to bottom; the first one with your preferred quality wins. Switch a source off to skip it."
       >
-        <ol className="space-y-2 mb-4">
-          {order.map((id, i) => (
-            <li
-              key={id}
-              className="flex items-center gap-2 rounded-md border border-border px-3 py-2"
-            >
-              <span className="text-xs text-muted w-4">{i + 1}</span>
-              <span className="text-sm text-text flex-1">{SOURCE_LABELS[id]}</span>
-              {testResults?.[id] && (
-                <Badge
-                  variant={testResults[id].success ? 'success' : 'destructive'}
-                  title={testResults[id].message}
-                >
-                  {testResults[id].success ? 'OK' : 'Error'}
-                </Badge>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => move(i, -1)}
-                disabled={i === 0}
-                aria-label="Move up"
-              >
-                <ArrowUp size={14} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => move(i, 1)}
-                disabled={i === order.length - 1}
-                aria-label="Move down"
-              >
-                <ArrowDown size={14} />
-              </Button>
-            </li>
-          ))}
+        <ol className="space-y-2">
+          {order.map((id, i) => {
+            const on = !disabled.has(id)
+            const rank = order.slice(0, i + 1).filter((o) => !disabled.has(o)).length
+            return (
+              <li key={id} className="rounded-md border border-border">
+                <div className="flex items-center gap-3 px-3 py-2.5">
+                  <span className="text-xs text-muted w-4 tabular-nums" aria-hidden="true">
+                    {on ? rank : '–'}
+                  </span>
+                  <div className={`min-w-0 flex-1 ${on ? '' : 'opacity-50'}`}>
+                    <p className="text-sm text-text">{SOURCE_LABELS[id]}</p>
+                    <p className="text-xs text-muted">
+                      {on ? (missingSetup[id] ?? SOURCE_HELP[id]) : 'Off: never asked.'}
+                    </p>
+                  </div>
+                  {testResults?.[id] && (
+                    <Badge
+                      variant={testResults[id].success ? 'success' : 'destructive'}
+                      title={testResults[id].message}
+                    >
+                      {testResults[id].success ? 'OK' : 'Error'}
+                    </Badge>
+                  )}
+                  <Toggle
+                    checked={on}
+                    onChange={(v) => setSourceOn(id, v)}
+                    label={`Use ${SOURCE_LABELS[id]}`}
+                  />
+                  <div className="flex">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => move(i, -1)}
+                      disabled={i === 0}
+                      aria-label={`Move ${SOURCE_LABELS[id]} up`}
+                    >
+                      <ArrowUp size={14} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => move(i, 1)}
+                      disabled={i === order.length - 1}
+                      aria-label={`Move ${SOURCE_LABELS[id]} down`}
+                    >
+                      <ArrowDown size={14} />
+                    </Button>
+                  </div>
+                </div>
+                {on && id === 'deezer' && (
+                  <div className="border-t border-border px-3 py-3">
+                    <Row label="ARL" help="The arl cookie from a logged-in deezer.com session.">
+                      <Input
+                        type="password"
+                        value={arl}
+                        onChange={(e) => setArl(e.target.value)}
+                        autoComplete="off"
+                        aria-label="Deezer ARL"
+                      />
+                    </Row>
+                  </div>
+                )}
+                {on && id === 'soulseek' && (
+                  <div className="border-t border-border px-3 py-3 divide-y divide-border">
+                    <Row label="slskd URL" help="e.g. http://piavpn:5030">
+                      <Input
+                        value={slskdUrl}
+                        onChange={(e) => setSlskdUrl(e.target.value)}
+                        aria-label="slskd URL"
+                      />
+                    </Row>
+                    <Row label="API Key" help="Leave empty if slskd's web auth is disabled.">
+                      <Input
+                        type="password"
+                        value={slskdKey}
+                        onChange={(e) => setSlskdKey(e.target.value)}
+                        autoComplete="off"
+                        aria-label="slskd API key"
+                      />
+                    </Row>
+                    <Row
+                      label="Downloads Folder"
+                      help="slskd's finished-downloads folder, as mounted in DJ Llama."
+                    >
+                      <Input
+                        value={slskdPath}
+                        onChange={(e) => setSlskdPath(e.target.value)}
+                        aria-label="slskd downloads folder"
+                      />
+                    </Row>
+                  </div>
+                )}
+              </li>
+            )
+          })}
         </ol>
-        <div className="divide-y divide-border">
-          <Row
-            label="Deezer ARL"
-            help="The arl cookie from a logged-in deezer.com session. Free accounts give Standard."
-          >
-            <Input
-              type="password"
-              value={arl}
-              onChange={(e) => setArl(e.target.value)}
-              autoComplete="off"
-            />
-          </Row>
-          <Row label="slskd URL" help="e.g. http://piavpn:5030">
-            <Input value={slskdUrl} onChange={(e) => setSlskdUrl(e.target.value)} />
-          </Row>
-          <Row label="slskd API Key" help="Leave empty if slskd's web auth is disabled.">
-            <Input
-              type="password"
-              value={slskdKey}
-              onChange={(e) => setSlskdKey(e.target.value)}
-              autoComplete="off"
-            />
-          </Row>
-          <Row
-            label="slskd Downloads Folder"
-            help="slskd's finished-downloads folder, as mounted in DJ Llama."
-          >
-            <Input value={slskdPath} onChange={(e) => setSlskdPath(e.target.value)} />
-          </Row>
-          <Row
-            label="YouTube"
-            help="Last resort for songs nothing else has. Always Standard quality."
-          >
-            <Toggle checked={youtube} onChange={setYoutube} label="Use YouTube" />
-          </Row>
-        </div>
         {testResults && (
           <ul className="mt-3 space-y-1 text-xs">
             {Object.entries(testResults).map(([id, r]) => (

@@ -39,6 +39,7 @@ export type DownloadedFile = {
     title?: string
     artistName?: string
     albumTitle?: string
+    albumArtist?: string
     trackNumber?: number
     discNumber?: number
     isrc?: string

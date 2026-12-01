@@ -645,6 +645,20 @@
       "when": 1796145590715,
       "tag": "0091_downloader_failures",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1796161053145,
+      "tag": "0092_downloader_source_switches",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1796161054531,
+      "tag": "0093_drop_youtube_enabled",
+      "breakpoints": true
     }
   ]
 }

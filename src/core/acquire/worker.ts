@@ -85,6 +85,13 @@ type CatalogSnapshot = {
     durationMs?: number
     albumTitle?: string
   }
+  /** Artwork the source playlist gave (Spotify, etc.), used when nothing better is known. */
+  playlistCoverUrl?: string
+}
+
+/** Spotify's playlist art is 300px; the same image id also exists at 640px. */
+export function largerCover(url: string | undefined): string | undefined {
+  return url?.replace('/ab67616d00001e02', '/ab67616d0000b273')
 }
 
 /**
@@ -133,6 +140,9 @@ export function createDownloader(deps: DownloaderDeps) {
     artistName: string
     title: string
     durationMs?: number
+    /** The album/cover the playlist listed -- the fallback when no catalog knows the song. */
+    albumTitle?: string
+    coverUrl?: string
     playlistId?: number | null
     requestId?: number | null
   }): Promise<{
@@ -156,8 +166,9 @@ export function createDownloader(deps: DownloaderDeps) {
       title: wanted.title,
       isrc,
       durationMs,
-      albumTitle: resolved?.originalAlbum?.title,
+      albumTitle: resolved?.originalAlbum?.title ?? wanted.albumTitle,
     }
+    const playlistCoverUrl = largerCover(wanted.coverUrl)
     const album = resolved?.originalAlbum
     // Original album first -- unless the "album" is itself just the single.
     if (album && albumTier(album) !== 1) {
@@ -173,6 +184,7 @@ export function createDownloader(deps: DownloaderDeps) {
           durationMs: t.durationMs,
         })),
         song,
+        playlistCoverUrl,
       }
       const { row, created } = await enqueueDownload(deps.db, {
         kind: 'album',
@@ -195,6 +207,7 @@ export function createDownloader(deps: DownloaderDeps) {
       playlistId: wanted.playlistId,
       requestId: wanted.requestId,
       releaseDate: album?.releaseDate,
+      playlistCoverUrl,
     })
   }
 
@@ -207,6 +220,7 @@ export function createDownloader(deps: DownloaderDeps) {
       requestId?: number | null
       releaseDate?: string
       parentId?: number | null
+      playlistCoverUrl?: string
     },
   ) {
     const { row, created } = await enqueueDownload(deps.db, {
@@ -218,10 +232,12 @@ export function createDownloader(deps: DownloaderDeps) {
       isrc: song.isrc,
       durationMs: song.durationMs,
       releaseDate: ctx.releaseDate,
-      catalog: { provider: ctx.provider, album: ctx.album ?? null, song } as Record<
-        string,
-        unknown
-      >,
+      catalog: {
+        provider: ctx.provider,
+        album: ctx.album ?? null,
+        song,
+        playlistCoverUrl: ctx.playlistCoverUrl,
+      } as Record<string, unknown>,
       playlistId: ctx.playlistId,
       requestId: ctx.requestId,
     })
@@ -333,7 +349,9 @@ export function createDownloader(deps: DownloaderDeps) {
     const meta: TrackMeta = {
       artistName: row.kind === 'track' ? row.artistName : (hint.artistName ?? row.artistName),
       albumArtist: libraryAlbumArtist(
-        album?.artistName ?? (row.kind === 'album' ? row.artistName : undefined),
+        album?.artistName ??
+          hint.albumArtist ??
+          (row.kind === 'album' ? row.artistName : undefined),
         snap.song?.artistName ?? row.artistName,
       ),
       albumTitle: plainAlbumTitle(album?.title ?? hint.albumTitle ?? row.albumTitle ?? row.title),
@@ -346,7 +364,7 @@ export function createDownloader(deps: DownloaderDeps) {
         catalogTrack?.isrc ??
         hint.isrc ??
         (row.kind === 'track' ? (row.isrc ?? undefined) : undefined),
-      coverUrl: album?.coverUrl ?? hint.coverUrl,
+      coverUrl: album?.coverUrl ?? hint.coverUrl ?? snap.playlistCoverUrl,
     }
     return {
       meta,

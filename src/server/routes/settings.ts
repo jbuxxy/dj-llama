@@ -595,7 +595,7 @@ export function settingsRoutes(deps: AppDependencies) {
     'slskdUrl',
     'slskdApiKey',
     'slskdDownloadsPath',
-    'youtubeEnabled',
+    'downloaderDisabledSources',
     'downloaderSourceOrder',
     'qualityMinimum',
     'qualityPreferred',

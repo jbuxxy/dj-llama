@@ -1083,14 +1083,17 @@ async function autoRequestMissingPlaylistTracks(
   onProgress?: (message: string, current?: number, total?: number) => void,
 ): Promise<{ missing: number; requested: number }> {
   const settings = await getSettings(db)
-  if (!settings?.lidarrUrl || !settings?.lidarrApiKey) return { missing: 0, requested: 0 }
+  const useDownloader = await downloaderService.isEnabled()
+  if (!useDownloader && (!settings?.lidarrUrl || !settings?.lidarrApiKey)) {
+    return { missing: 0, requested: 0 }
+  }
 
   const missing = await listPlaylistMissingTracks(db, playlistId)
   if (missing.length === 0) return { missing: 0, requested: 0 }
 
   // Built-in downloader: queue each missing song itself (original album
   // first, then the single) instead of resolving albums for Lidarr.
-  if (await downloaderService.isEnabled()) {
+  if (useDownloader) {
     let queued = 0
     let checked = 0
     for (const track of missing) {
@@ -1100,6 +1103,9 @@ async function autoRequestMissingPlaylistTracks(
         const res = await downloaderService.downloader.planMissingSong({
           artistName: track.artistName,
           title: track.trackName,
+          // What the playlist itself says, for songs no catalog lists.
+          albumTitle: track.albumTitle ?? undefined,
+          coverUrl: track.coverUrl ?? undefined,
           playlistId,
         })
         if (res.outcome === 'queued') queued++
@@ -1116,6 +1122,8 @@ async function autoRequestMissingPlaylistTracks(
     return { missing: missing.length, requested: queued }
   }
 
+  if (!settings?.lidarrUrl || !settings.lidarrApiKey)
+    return { missing: missing.length, requested: 0 }
   const owner = await getUserById(db, ownerId)
   if (!owner) return { missing: missing.length, requested: 0 }
 

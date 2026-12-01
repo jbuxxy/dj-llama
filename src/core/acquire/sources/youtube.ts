@@ -26,6 +26,7 @@ type BridgeSong = {
   title: string
   artists: string[]
   albumTitle?: string | null
+  albumId?: string | null
   durationSeconds?: number | null
   videoType?: string | null
   trackNumber?: number | null
@@ -171,6 +172,7 @@ export function createYoutubeSource(): AcquireSource {
             label: `YouTube Music: ${hit.artists.join(', ')} - ${hit.title}`,
             ref: {
               coverUrl: hit.coverUrl ?? undefined,
+              albumId: hit.albumId ?? undefined,
               videos: [
                 {
                   videoId: hit.videoId,
@@ -236,6 +238,21 @@ export function createYoutubeSource(): AcquireSource {
         trackNumber?: number | null
       }>
       await mkdir(destDir, { recursive: true })
+      const ref = { ...candidate.ref }
+      // A song hit carries only a small thumbnail and no year: read its album
+      // for the release year, full artwork, album artist and track number.
+      if (typeof ref.albumId === 'string' && videos.length === 1) {
+        const album = await bridge<BridgeAlbum>(['album', ref.albumId]).catch(() => null)
+        if (album) {
+          const v = videos[0] as (typeof videos)[number]
+          const track = album.tracks.find((t) => t.videoId === v.videoId)
+          ref.albumTitle = album.title
+          ref.year = album.year
+          ref.coverUrl = album.coverUrl ?? ref.coverUrl
+          ref.albumArtist = album.artists[0]
+          if (track?.trackNumber) videos[0] = { ...v, trackNumber: track.trackNumber }
+        }
+      }
       const files: DownloadedFile[] = []
       for (let i = 0; i < videos.length; i++) {
         const v = videos[i] as (typeof videos)[number]
@@ -248,10 +265,11 @@ export function createYoutubeSource(): AcquireSource {
           hint: {
             title: v.title,
             artistName: v.artists[0],
-            albumTitle: (candidate.ref.albumTitle as string | undefined) ?? v.album ?? undefined,
+            albumTitle: (ref.albumTitle as string | undefined) ?? v.album ?? undefined,
+            albumArtist: ref.albumArtist as string | undefined,
             trackNumber: v.trackNumber ?? undefined,
-            coverUrl: candidate.ref.coverUrl as string | undefined,
-            releaseDate: candidate.ref.year as string | undefined,
+            coverUrl: ref.coverUrl as string | undefined,
+            releaseDate: ref.year as string | undefined,
           },
         })
         onProgress?.(Math.round(((i + 1) / videos.length) * 100))

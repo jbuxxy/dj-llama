@@ -70,7 +70,11 @@ export const settings = pgTable('settings', {
   slskdApiKey: text('slskd_api_key'),
   // Where slskd's finished downloads appear inside DJ Llama's container.
   slskdDownloadsPath: text('slskd_downloads_path'),
-  youtubeEnabled: boolean('youtube_enabled').notNull().default(true),
+  // Sources switched off in Settings; they keep their place in the order.
+  downloaderDisabledSources: text('downloader_disabled_sources')
+    .array()
+    .notNull()
+    .default(sql`ARRAY[]::text[]`),
   downloaderSourceOrder: text('downloader_source_order')
     .array()
     .notNull()
