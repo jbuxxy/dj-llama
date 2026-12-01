@@ -18,6 +18,7 @@ import { queryKeys } from '@/web/lib/query-keys'
 import { ConfirmDialog } from '../components/confirm-dialog'
 import { LibraryAlbumCoverageBadge } from '../components/library-album-coverage-badge'
 import { PagerBar } from '../components/pager-bar'
+import { ActivitySection } from '../components/requests/activity-section'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Segmented } from '../components/ui/segmented'
@@ -627,7 +628,7 @@ export function RequestsPage() {
       <div>
         <h1 className="text-2xl font-display tracking-wide text-text mb-1">{'Search & Request'}</h1>
         <p className="text-sm text-muted">
-          Find an artist, album or song and request it from Lidarr.
+          Find an artist, album or song and request it. Follow what's downloading below.
         </p>
       </div>
 
@@ -1001,7 +1002,10 @@ export function RequestsPage() {
         </div>
       )}
 
+      <ActivitySection isAdmin={!!currentUser?.isAdmin} />
+
       <div className="space-y-2">
+        <h2 className="text-sm font-semibold text-text">Lidarr Requests</h2>
         <div className="flex items-center justify-between gap-2">
           <Segmented
             label="Your requests"

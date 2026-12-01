@@ -1553,3 +1553,73 @@ export const queueDownloadApi = (body: { artistName: string; title: string }) =>
     method: 'POST',
     body: JSON.stringify(body),
   })
+
+// Requests page: built-in downloader activity, grouped by what it needs.
+export type ActivityBucket = 'progress' | 'attention' | 'waiting' | 'done'
+export type ActivityItem = DownloadRecord & {
+  coverUrl: string | null
+  playlistName: string | null
+  childCount: number
+  triedCount: number
+  parentId: number | null
+  isrc: string | null
+}
+export type SourceHealthInfo = {
+  ok: boolean
+  consecutiveFailures: number
+  lastError?: string
+  sidelinedUntil?: string
+  needsAttention?: boolean
+}
+export type ActivityResponse = {
+  items: ActivityItem[]
+  counts: Record<ActivityBucket, number>
+  sourceHealth: Record<string, SourceHealthInfo>
+}
+export const getRequestActivity = (bucket: ActivityBucket, limit = 25, offset = 0) =>
+  fetchApi<ActivityResponse>(`/requests/activity?bucket=${bucket}&limit=${limit}&offset=${offset}`)
+
+// Library page
+export type LibrarySummary = {
+  artists: number
+  albums: number
+  tracks: number
+  addedThisWeek: number
+  qualityBreakdown: Array<{ tier: string; count: number }>
+}
+export type LibraryArtistCard = {
+  key: string
+  name: string
+  mbid: string | null
+  albumCount: number
+  imageUrl: string | null
+  genres: string[]
+}
+export type RecentAddition = {
+  id: number
+  kind: 'album' | 'track'
+  title: string
+  artistName: string
+  coverUrl: string | null
+  fileCount: number
+  source: string | null
+  qualityTier: string | null
+  playlistName: string | null
+  completedAt: string
+}
+export const getLibrarySummary = () => fetchApi<LibrarySummary>('/library/browse/summary')
+export const getLibraryArtists = (opts: {
+  q?: string
+  letter?: string
+  limit?: number
+  offset?: number
+}) => {
+  const p = new URLSearchParams()
+  if (opts.q) p.set('q', opts.q)
+  if (opts.letter) p.set('letter', opts.letter)
+  p.set('limit', String(opts.limit ?? 60))
+  p.set('offset', String(opts.offset ?? 0))
+  return fetchApi<{ items: LibraryArtistCard[]; total: number }>(`/library/browse/artists?${p}`)
+}
+export const getLibraryRecent = (limit = 18) =>
+  fetchApi<RecentAddition[]>(`/library/browse/recent?limit=${limit}`)

@@ -3,6 +3,7 @@ import {
   Compass,
   Download,
   LayoutDashboard,
+  Library as LibraryIcon,
   ListMusic,
   Lock,
   LogOut,
@@ -66,6 +67,7 @@ const routeChunks = {
   playlistDetail: () => import('./pages/playlist-detail'),
   playlists: () => import('./pages/playlists'),
   requests: () => import('./pages/requests'),
+  library: () => import('./pages/library'),
   settings: () => import('./pages/settings'),
 }
 const ArtistDiscographyPage = lazy(() =>
@@ -83,6 +85,7 @@ const PlaylistsPage = lazy(() =>
   routeChunks.playlists().then((m) => ({ default: m.PlaylistsPage })),
 )
 const RequestsPage = lazy(() => routeChunks.requests().then((m) => ({ default: m.RequestsPage })))
+const LibraryPage = lazy(() => routeChunks.library().then((m) => ({ default: m.LibraryPage })))
 const SettingsPage = lazy(() => routeChunks.settings().then((m) => ({ default: m.SettingsPage })))
 
 function usePrefetchRouteChunks() {
@@ -216,6 +219,15 @@ function UserMenu({
             </p>
           </div>
           <ThemeSection mode={mode} onModeChange={onModeChange} />
+          {/* Phones: the bottom bar is full, so Library lives here (md+ has it in the top bar). */}
+          <NavLink
+            to="/library"
+            onClick={() => setOpen(false)}
+            className="md:hidden w-full flex items-center gap-2 px-3 py-2 text-sm text-muted hover:text-text hover:bg-bg transition-colors"
+          >
+            <LibraryIcon size={14} />
+            Library
+          </NavLink>
           {/* Only needed below xl -- from xl up Taste Map is in the top bar. */}
           <NavLink
             to="/taste-map"
@@ -385,6 +397,12 @@ function AppShell({ children, aiRequired }: { children: React.ReactNode; aiRequi
                         <span className="sr-only"> awaiting approval</span>
                       </span>
                     )}
+                  </span>
+                </NavLink>
+                <NavLink to="/library" className={navLinkClass} title="Library">
+                  <span className="flex items-center gap-1">
+                    <LibraryIcon size={14} aria-hidden="true" />
+                    <span className="sr-only lg:not-sr-only">Library</span>
                   </span>
                 </NavLink>
                 <NavLink to="/discover" end className={navLinkClass} title="Discover">
@@ -587,6 +605,7 @@ function InnerApp() {
                 <Route path="/subscriptions" element={<Navigate to="/playlists" replace />} />
                 <Route path="/search" element={<Navigate to="/requests" replace />} />
                 <Route path="/requests" element={<RequestsPage />} />
+                <Route path="/library" element={<LibraryPage />} />
                 <Route path="/requests/artist/:mbid" element={<ArtistDiscographyPage />} />
                 <Route path="/requests/album/:mbid" element={<AlbumDetailsPage />} />
                 <Route
