@@ -96,3 +96,23 @@ describe('tagArgs', () => {
     ])
   })
 })
+
+describe('verifyDownloaded length margin', () => {
+  const range: QualityRange = { minimum: 'standard', preferred: 'standard', maximum: 'lossless' }
+  it('allows master-to-master drift on longer tracks', () => {
+    expect(
+      verifyDownloaded(
+        { codec: 'mp3', bitrateKbps: 320, durationMs: 234_000, tags: {} },
+        { range, expectedDurationMs: 229_307 },
+      ).ok,
+    ).toBe(true)
+  })
+  it('still rejects an edit that is clearly different', () => {
+    expect(
+      verifyDownloaded(
+        { codec: 'mp3', bitrateKbps: 320, durationMs: 215_000, tags: {} },
+        { range, expectedDurationMs: 229_307 },
+      ).ok,
+    ).toBe(false)
+  })
+})

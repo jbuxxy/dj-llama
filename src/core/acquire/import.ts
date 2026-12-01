@@ -151,7 +151,12 @@ export function verifyDownloaded(
   if (!inRange(tier, opts.range))
     return { ok: false, reason: `quality ${tier} is outside the allowed range` }
   if (p.durationMs < 20_000) return { ok: false, reason: 'file is too short to be the song' }
-  const tol = opts.toleranceMs ?? 3_000
+  // Different masters of the same recording drift by a few seconds (Celebrate!
+  // "Morning Star": 229 s on Apple, 234 s on a real rip), so the margin grows
+  // with length: the larger of 3 s or 2.5%. Radio edits vs album versions
+  // still differ by far more than that.
+  const tol =
+    opts.toleranceMs ?? Math.max(3_000, Math.round((opts.expectedDurationMs ?? 0) * 0.025))
   if (opts.expectedDurationMs && Math.abs(p.durationMs - opts.expectedDurationMs) > tol) {
     return {
       ok: false,
