@@ -99,7 +99,11 @@ function StatusBadge({
   if (status === 'added_to_lidarr') {
     return (
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs text-approve font-medium">Added to Lidarr</span>
+        <span className="text-xs text-approve font-medium">
+          {Object.keys(targetActions ?? {}).some((k) => k.startsWith('downloader-'))
+            ? 'Sent to Downloader'
+            : 'Added to Lidarr'}
+        </span>
         {libraryConfirmedAt && (
           <span className="text-xs font-medium px-1.5 py-0.5 rounded-full bg-approve/15 text-approve">
             In Library

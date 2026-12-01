@@ -26,6 +26,7 @@ import {
   writeTagged,
 } from './import'
 import { isPreferred, type QualityRange, rankByQuality, sourceCanSatisfy } from './quality'
+import { type RequestAlbumDeps, resolveRequestedAlbum } from './request-album'
 import {
   candidateKey,
   cleanWorkRoot,
@@ -50,6 +51,8 @@ const LOW_DISK_RETRY_MS = 30 * 60_000
 export type DownloaderDeps = {
   db: Database
   catalog: Catalog
+  /** MusicBrainz lookups for album requests (release group -> barcodes/tracklist). */
+  mb?: RequestAlbumDeps['mb']
   /** In priority order (Deezer -> Soulseek -> YouTube by default). */
   sources: () => Promise<AcquireSource[]>
   range: () => Promise<QualityRange>
@@ -87,6 +90,8 @@ type CatalogSnapshot = {
   }
   /** Artwork the source playlist gave (Spotify, etc.), used when nothing better is known. */
   playlistCoverUrl?: string
+  /** MusicBrainz ids of a requested album, written into the file tags. */
+  musicbrainz?: { releaseGroupId: string; artistId?: string }
 }
 
 /** Spotify's playlist art is 300px; the same image id also exists at 640px. */
@@ -248,6 +253,105 @@ export function createDownloader(deps: DownloaderDeps) {
     }
   }
 
+  /**
+   * Queue a whole album named by its MusicBrainz release group (album
+   * requests, recommendation approvals, followed artists' new releases).
+   */
+  async function planAlbum(req: {
+    artistName: string
+    artistMbid?: string
+    releaseGroupMbid: string
+    title?: string
+    requestId?: number | null
+    requestedByUserId?: number | null
+  }): Promise<{
+    outcome: 'owned' | 'queued' | 'already-queued' | 'unknown'
+    downloadId?: number
+    albumTitle?: string
+  }> {
+    if (!deps.mb) throw new Error('planAlbum: no MusicBrainz client configured')
+    const planned = await resolveRequestedAlbum({ catalog: deps.catalog, mb: deps.mb, log }, req)
+    if (!planned) return { outcome: 'unknown' }
+    return queueAlbum({ ...planned, artistName: req.artistName }, req)
+  }
+
+  /**
+   * Queue a catalog album as-is -- a followed artist's new release, which
+   * MusicBrainz usually doesn't list yet.
+   */
+  async function planCatalogAlbum(
+    album: CatalogAlbum,
+    ctx: { artistMbid?: string; requestedByUserId?: number | null },
+  ) {
+    const tracks = await deps.catalog.albumTracks(album)
+    if (tracks.length === 0) return { outcome: 'unknown' as const }
+    return queueAlbum(
+      {
+        album,
+        artistName: album.artistName,
+        tracks: tracks.map((t) => ({
+          title: t.title,
+          trackNumber: t.trackNumber,
+          discNumber: t.discNumber,
+          isrc: t.isrc,
+          durationMs: t.durationMs,
+        })),
+      },
+      ctx,
+    )
+  }
+
+  async function queueAlbum(
+    planned: {
+      album: CatalogAlbum
+      artistName: string
+      tracks: NonNullable<CatalogSnapshot['albumTracks']>
+      musicbrainz?: CatalogSnapshot['musicbrainz']
+    },
+    req: { requestId?: number | null; requestedByUserId?: number | null },
+  ): Promise<{
+    outcome: 'owned' | 'queued' | 'already-queued'
+    downloadId?: number
+    albumTitle?: string
+  }> {
+    const { album, tracks, musicbrainz } = planned
+    let owned = 0
+    for (const t of tracks) {
+      const hit = await findOwnedTrack(deps.db, {
+        isrc: t.isrc,
+        matchKey: matchKeyFor(planned.artistName, t.title),
+        durationMs: t.durationMs,
+      })
+      if (hit) owned++
+    }
+    if (tracks.length > 0 && owned === tracks.length) {
+      return { outcome: 'owned', albumTitle: album.title }
+    }
+
+    const snapshot: CatalogSnapshot = {
+      provider: album.provider,
+      album,
+      albumTracks: tracks,
+      musicbrainz,
+    }
+    const { row, created } = await enqueueDownload(deps.db, {
+      kind: 'album',
+      artistName: album.artistName || planned.artistName,
+      title: album.title,
+      albumTitle: album.title,
+      upc: album.upc,
+      releaseDate: album.releaseDate,
+      catalog: snapshot as Record<string, unknown>,
+      requestId: req.requestId,
+      requestedByUserId: req.requestedByUserId,
+    })
+    return {
+      outcome: created ? 'queued' : 'already-queued',
+      downloadId: row.id,
+      albumTitle: album.title,
+    }
+  }
+
   // ----------------------------------------------------------- source search
 
   function wantedFor(row: DownloadRow): Wanted {
@@ -371,6 +475,8 @@ export function createDownloader(deps: DownloaderDeps) {
         hint.isrc ??
         (row.kind === 'track' ? (row.isrc ?? undefined) : undefined),
       coverUrl: album?.coverUrl ?? hint.coverUrl ?? snap.playlistCoverUrl,
+      releaseGroupMbid: snap.musicbrainz?.releaseGroupId,
+      albumArtistMbid: snap.musicbrainz?.artistId,
     }
     return {
       meta,
@@ -436,6 +542,9 @@ export function createDownloader(deps: DownloaderDeps) {
         qualityTier: check.tier,
         source: candidate.source,
         downloadId: row.id,
+        releaseGroupMbid: meta.releaseGroupMbid,
+        albumArtistMbid: meta.albumArtistMbid,
+        releaseYear: meta.year ? Number.parseInt(meta.year, 10) || undefined : undefined,
       })
       placed.push(dest)
     }
@@ -533,9 +642,10 @@ export function createDownloader(deps: DownloaderDeps) {
       }
 
       if (candidates.length === 0) {
-        if (row.kind === 'album') {
+        const albumSnap = (row.catalog ?? {}) as CatalogSnapshot
+        if (row.kind === 'album' && albumSnap.song) {
           // Original album first, then the single.
-          const snap = (row.catalog ?? {}) as CatalogSnapshot
+          const snap = albumSnap
           await set(row, {
             status: 'not_found',
             error:
@@ -653,6 +763,8 @@ export function createDownloader(deps: DownloaderDeps) {
 
   return {
     planMissingSong,
+    planAlbum,
+    planCatalogAlbum,
 
     /** Starts the worker slots; requeues anything a previous process left mid-flight. */
     async start() {

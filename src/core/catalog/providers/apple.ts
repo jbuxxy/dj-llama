@@ -43,20 +43,20 @@ type AmpSong = {
 
 const cover = (art?: AmpArtwork) => art?.url?.replace('{w}', '1200').replace('{h}', '1200')
 
-function toAlbum(a: AmpAlbum | undefined, song: AmpSong): CatalogAlbum | undefined {
+function toAlbum(a: AmpAlbum | undefined, song?: AmpSong): CatalogAlbum | undefined {
   if (!a) return undefined
   const at = a.attributes
   return {
     provider: 'apple',
     id: a.id,
-    title: at?.name ?? song.attributes.albumName ?? '',
-    artistName: at?.artistName ?? song.attributes.artistName,
-    releaseDate: at?.releaseDate ?? song.attributes.releaseDate,
+    title: at?.name ?? song?.attributes.albumName ?? '',
+    artistName: at?.artistName ?? song?.attributes.artistName ?? '',
+    releaseDate: at?.releaseDate ?? song?.attributes.releaseDate,
     upc: at?.upc,
     isCompilation: at?.isCompilation,
     isSingle: at?.isSingle,
     trackCount: at?.trackCount,
-    coverUrl: cover(at?.artwork ?? song.attributes.artwork),
+    coverUrl: cover(at?.artwork ?? song?.attributes.artwork),
   }
 }
 
@@ -134,6 +134,50 @@ export function createAppleCatalogProvider(): CatalogProvider {
       const songs = res.data ?? []
       const albums = await hydrateAlbums(songs)
       return songs.map((s) => toTrack(s, albums))
+    },
+
+    async albumsByUpc(upcs) {
+      const out: CatalogAlbum[] = []
+      // One UPC per request: Apple's filter[upc] takes a list, but returns
+      // nothing at all when any one of them is unknown.
+      for (const upc of upcs.slice(0, 8)) {
+        const res = await get<{ data?: AmpAlbum[] }>(
+          `/v1/catalog/${STOREFRONT}/albums?filter[upc]=${encodeURIComponent(upc)}`,
+        ).catch(() => ({ data: [] as AmpAlbum[] }))
+        for (const a of res.data ?? []) {
+          const album = toAlbum(a)
+          if (album && !out.some((o) => o.id === album.id)) out.push(album)
+        }
+      }
+      return out
+    },
+
+    async searchAlbum(artistName, title) {
+      const term = encodeURIComponent(`${artistName} ${title}`)
+      const res = await get<{ results?: { albums?: { data?: AmpAlbum[] } } }>(
+        `/v1/catalog/${STOREFRONT}/search?types=albums&limit=25&term=${term}`,
+      )
+      return (res.results?.albums?.data ?? [])
+        .map((a) => toAlbum(a))
+        .filter((a): a is CatalogAlbum => !!a)
+    },
+
+    async artistAlbums(artistName) {
+      const term = encodeURIComponent(artistName)
+      const found = await get<{
+        results?: { artists?: { data?: Array<{ id: string; attributes?: { name: string } }> } }
+      }>(`/v1/catalog/${STOREFRONT}/search?types=artists&limit=5&term=${term}`)
+      const artist = (found.results?.artists?.data ?? []).find(
+        (a) => a.attributes?.name.toLowerCase() === artistName.toLowerCase(),
+      )
+      if (!artist) return []
+      const res = await get<{ data?: AmpAlbum[] }>(
+        `/v1/catalog/${STOREFRONT}/artists/${artist.id}/albums?limit=100`,
+      )
+      return (res.data ?? [])
+        .map((a) => toAlbum(a))
+        .filter((a): a is CatalogAlbum => !!a)
+        .sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
     },
 
     async albumTracks(albumId) {

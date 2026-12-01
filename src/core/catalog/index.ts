@@ -85,6 +85,20 @@ export function createCatalog(providers: CatalogProvider[]) {
     return { provider: provider.id, track, isrc: track.isrc, originalAlbum, versions }
   }
 
+  async function firstAnswer<T>(
+    call: (p: CatalogProvider) => Promise<T[]> | undefined,
+  ): Promise<T[]> {
+    for (const provider of providers) {
+      try {
+        const out = await call(provider)
+        if (out && out.length > 0) return out
+      } catch (err) {
+        markFailed(provider.id, err)
+      }
+    }
+    return []
+  }
+
   return {
     providers: () => providers.map((p) => p.id),
     health: () => Object.fromEntries(health),
@@ -104,6 +118,17 @@ export function createCatalog(providers: CatalogProvider[]) {
         }
       }
       return null
+    },
+
+    /** Album lookups, first provider that answers (see request-album.ts). */
+    async albumsByUpc(upcs: string[]): Promise<CatalogAlbum[]> {
+      return firstAnswer((p) => p.albumsByUpc?.(upcs))
+    },
+    async searchAlbum(artistName: string, title: string): Promise<CatalogAlbum[]> {
+      return firstAnswer((p) => p.searchAlbum?.(artistName, title))
+    },
+    async artistAlbums(artistName: string): Promise<CatalogAlbum[]> {
+      return firstAnswer((p) => p.artistAlbums?.(artistName))
     },
 
     /** Tracklist of an album from the provider that listed it. */

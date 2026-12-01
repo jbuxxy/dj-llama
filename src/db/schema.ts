@@ -88,6 +88,16 @@ export const settings = pgTable('settings', {
   musicRootPath: text('music_root_path'),
   plexMusicRootPath: text('plex_music_root_path'),
   downloaderWorkPath: text('downloader_work_path'),
+  // Usenet (phase 2, albums only): Prowlarr searches the indexers, SABnzbd
+  // downloads; finished folders are read from usenetDownloadsPath.
+  prowlarrUrl: text('prowlarr_url'),
+  prowlarrApiKey: text('prowlarr_api_key'),
+  sabnzbdUrl: text('sabnzbd_url'),
+  sabnzbdApiKey: text('sabnzbd_api_key'),
+  sabnzbdCategory: text('sabnzbd_category').notNull().default('music'),
+  usenetDownloadsPath: text('usenet_downloads_path'),
+  // Replace files kept below the preferred quality when a closer copy appears.
+  upgradesEnabled: boolean('upgrades_enabled').notNull().default(true),
   digestLastSentAt: timestamp('digest_last_sent_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -1275,6 +1285,13 @@ export const downloads = pgTable(
     parentId: integer('parent_id').references((): AnyPgColumn => downloads.id, {
       onDelete: 'set null',
     }),
+    // Who asked (album/artist requests and recommendation approvals), so
+    // they see it on their Requests page.
+    requestedByUserId: integer('requested_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    // An upgrade: the library file this download replaces once it imports.
+    replacesPath: text('replaces_path'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true }),
@@ -1313,11 +1330,38 @@ export const libraryTracks = pgTable(
     source: text('source'), // 'deezer' | 'soulseek' | 'youtube' | 'usenet' | 'scan'
     downloadId: integer('download_id').references(() => downloads.id, { onDelete: 'set null' }),
     fileMtime: timestamp('file_mtime', { withTimezone: true }),
+    // From the file's MusicBrainz tags (Lidarr/Picard/DJ Llama write them).
+    artistMbid: uuid('artist_mbid'),
+    albumArtistMbid: uuid('album_artist_mbid'),
+    releaseGroupMbid: uuid('release_group_mbid'),
+    releaseYear: integer('release_year'),
+    // Labelled lossless but its spectrum says it was made from an MP3.
+    suspectTranscode: boolean('suspect_transcode'),
+    // Last time an upgrade search ran for this file (null = never).
+    upgradeCheckedAt: timestamp('upgrade_checked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => ({
     pathIdx: uniqueIndex('library_tracks_path_idx').on(table.path),
     isrcIdx: index('library_tracks_isrc_idx').on(table.isrc),
     matchKeyIdx: index('library_tracks_match_key_idx').on(table.matchKey),
+    releaseGroupIdx: index('library_tracks_release_group_idx').on(table.releaseGroupMbid),
+  }),
+)
+
+// Artists approved with "new releases only": checked weekly, and anything
+// released after followedAt is fetched as an album.
+export const followedArtists = pgTable(
+  'followed_artists',
+  {
+    id: serial('id').primaryKey(),
+    artistMbid: uuid('artist_mbid').notNull(),
+    artistName: text('artist_name').notNull(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    followedAt: timestamp('followed_at', { withTimezone: true }).defaultNow().notNull(),
+    lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+  },
+  (table) => ({
+    artistIdx: uniqueIndex('followed_artists_artist_idx').on(table.artistMbid),
   }),
 )

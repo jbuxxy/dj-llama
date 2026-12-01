@@ -1,10 +1,21 @@
 import { dirname } from 'node:path'
 import { createCatalog } from '@/core/catalog'
+import { artistCreditMatches } from '@/core/catalog/match'
 import { createAppleCatalogProvider } from '@/core/catalog/providers/apple'
+import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { createPlexClient } from '@/core/clients/plex'
+import { createDownloaderTarget } from '@/core/targets/downloader'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
-import type { DownloadRow } from '@/db/queries/downloads'
+import {
+  cancelArtistDownloads,
+  cancelDownload,
+  type DownloadRow,
+  followArtist,
+  listFollowedArtists,
+  markFollowChecked,
+  unfollowArtist,
+} from '@/db/queries/downloads'
 import { getSettings } from '@/db/queries/settings'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
 import type { QualityRange, QualityTier } from './quality'
@@ -166,9 +177,11 @@ export function createDownloaderService(deps: {
     }
   }
 
+  const mb = createMusicBrainzClient()
   const downloader = createDownloader({
     db: deps.db,
     catalog,
+    mb,
     sourceHealth,
     concurrency: 2,
     async sources() {
@@ -204,9 +217,80 @@ export function createDownloaderService(deps: {
     },
   })
 
+  // Album/artist requests and recommendation approvals (core/targets/downloader.ts).
+  const target = createDownloaderTarget({
+    planAlbum: (req) => downloader.planAlbum(req),
+    async studioAlbums(artistMbid) {
+      const groups = await mb.getReleaseGroups(artistMbid, ['Album', 'EP'])
+      return groups.filter((g) => !g.secondaryTypes?.length)
+    },
+    follow: (artist, userId) => followArtist(deps.db, artist, userId),
+    unfollow: (mbid) => unfollowArtist(deps.db, mbid),
+    cancelDownload: (id) => cancelDownload(deps.db, id),
+    cancelArtistDownloads: (mbid) => cancelArtistDownloads(deps.db, mbid),
+    async testConnection() {
+      const results = Object.values(await testSourcesNow())
+      const ok = results.filter((r) => r.success).length
+      return {
+        success: ok > 0,
+        message: `${ok} of ${results.length} download sources working`,
+      }
+    },
+  })
+
+  // Followed artists ("new releases only" approvals): once a day, queue any
+  // album or EP released since the follow. Apple lists new releases the day
+  // they're out; MusicBrainz often lags by weeks.
+  const FOLLOW_CHECK_MS = 24 * 60 * 60_000
+  async function checkFollowedArtists(): Promise<number> {
+    if (!(await settings())?.downloaderEnabled) return 0
+    const today = new Date().toISOString().slice(0, 10)
+    let queued = 0
+    for (const f of await listFollowedArtists(deps.db)) {
+      if (f.lastCheckedAt && Date.now() - f.lastCheckedAt.getTime() < FOLLOW_CHECK_MS) continue
+      try {
+        const since = f.followedAt.toISOString().slice(0, 10)
+        const fresh = (await catalog.artistAlbums(f.artistName)).filter(
+          (a) =>
+            !!a.releaseDate &&
+            a.releaseDate > since &&
+            a.releaseDate <= today &&
+            !a.isSingle &&
+            !a.isCompilation &&
+            artistCreditMatches(a.artistName, f.artistName),
+        )
+        for (const album of fresh) {
+          const res = await downloader.planCatalogAlbum(album, {
+            artistMbid: f.artistMbid,
+            requestedByUserId: f.userId,
+          })
+          if (res.outcome === 'queued') {
+            queued++
+            console.log(`[downloader] new release from ${f.artistName}: ${album.title}`)
+          }
+        }
+        await markFollowChecked(deps.db, f.id)
+      } catch (err) {
+        console.warn(`[downloader] new-release check for ${f.artistName} failed:`, errMsg(err))
+      }
+    }
+    return queued
+  }
+  let followTimer: ReturnType<typeof setInterval> | null = null
+
+  async function testSourcesNow(): Promise<Record<string, { success: boolean; message: string }>> {
+    const s = await settings()
+    if (!s) return {}
+    const out: Record<string, { success: boolean; message: string }> = {}
+    for (const [id, src] of sourcesFor(s)) out[id] = await src.testConnection()
+    return out
+  }
+
   return {
     downloader,
     catalog,
+    /** Request target used instead of Lidarr while the downloader is on. */
+    target,
 
     /** True when missing songs should go to the built-in downloader instead of Lidarr. */
     async isEnabled(): Promise<boolean> {
@@ -224,15 +308,24 @@ export function createDownloaderService(deps: {
     /** Circuit-breaker state per source (sidelined, needs attention, last error). */
     sourceHealth: () => sourceHealth.snapshot(),
 
-    async testSources(): Promise<Record<string, { success: boolean; message: string }>> {
-      const s = await settings()
-      if (!s) return {}
-      const out: Record<string, { success: boolean; message: string }> = {}
-      for (const [id, src] of sourcesFor(s)) out[id] = await src.testConnection()
-      return out
+    testSources: testSourcesNow,
+
+    checkFollowedArtists,
+
+    /** Daily jobs (new releases from followed artists). Called once at boot. */
+    startSchedules() {
+      if (followTimer) return
+      const run = () =>
+        checkFollowedArtists().catch((err) =>
+          console.warn('[downloader] followed-artist check failed:', errMsg(err)),
+        )
+      setTimeout(run, 60_000)
+      followTimer = setInterval(run, 6 * 60 * 60_000)
     },
 
     stop() {
+      if (followTimer) clearInterval(followTimer)
+      followTimer = null
       for (const t of pendingResync.values()) clearTimeout(t)
       pendingResync.clear()
       // A slot can be mid-download for minutes; don't hold shutdown for it --

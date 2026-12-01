@@ -48,6 +48,8 @@ export async function listDispatchedUnconfirmedAlbumRequests(
         isNull(requests.libraryConfirmedAt),
         isNull(requests.dismissedAt),
         lt(requests.createdAt, createdBefore),
+        // Only requests Lidarr took; the built-in downloader tracks its own.
+        sql`exists (select 1 from jsonb_object_keys(coalesce(${requests.targetActions}, '{}'::jsonb)) k where k like 'lidarr-%')`,
       ),
     )
     .orderBy(desc(requests.createdAt))

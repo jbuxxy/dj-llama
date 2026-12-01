@@ -34,8 +34,9 @@ type DispatchContext = {
   recommendationId?: number
 }
 
-/** The target type that owns the library -- its outcome decides the status. */
-const LIBRARY_TARGET_TYPE: TargetType = 'lidarr'
+/** Target types that own the library -- their outcome decides the status. */
+const LIBRARY_TARGET_TYPES: readonly TargetType[] = ['lidarr', 'downloader']
+const isLibraryType = (t: TargetType | undefined) => !!t && LIBRARY_TARGET_TYPES.includes(t)
 
 export function isTargetSuccess(action: { status?: string } | null | undefined): boolean {
   return action?.status === 'added' || action?.status === 'queued'
@@ -55,7 +56,7 @@ export function deriveDispatchStatus(
   targetTypeOf: (id: string) => TargetType | undefined,
 ): DispatchStatus {
   const entries = Object.entries(actions)
-  const library = entries.filter(([id]) => targetTypeOf(id) === LIBRARY_TARGET_TYPE)
+  const library = entries.filter(([id]) => isLibraryType(targetTypeOf(id)))
   if (library.length > 0) {
     return library.some(([, a]) => isTargetSuccess(a)) ? 'added_to_lidarr' : 'add_failed'
   }
@@ -67,7 +68,9 @@ export function targetTypeResolver(
   targets: ReadonlyArray<Pick<DestinationTarget, 'id' | 'type'>>,
 ): (id: string) => TargetType | undefined {
   const byId = new Map(targets.map((t) => [t.id, t.type]))
-  return (id) => byId.get(id) ?? (id.startsWith(`${LIBRARY_TARGET_TYPE}-`) ? 'lidarr' : undefined)
+  return (id) =>
+    byId.get(id) ??
+    (id.startsWith('lidarr-') ? 'lidarr' : id.startsWith('downloader-') ? 'downloader' : undefined)
 }
 
 function itemLabel(item: DispatchItem) {
@@ -163,7 +166,7 @@ export async function dispatchToTargets(
       error: result.error,
       ...(result.warning ? { warning: result.warning } : {}),
     }
-    if (target.type === LIBRARY_TARGET_TYPE) {
+    if (target.type === 'lidarr') {
       if (result.success && item.kind === 'artist') lidarrArtistId = result.externalId
       if (result.error) lidarrError = result.error
     }

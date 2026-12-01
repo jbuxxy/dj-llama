@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import type { Database } from '@/db'
-import { downloads, libraryTracks } from '@/db/schema'
+import { downloads, followedArtists, libraryTracks } from '@/db/schema'
 
 export type DownloadRow = typeof downloads.$inferSelect
 export type DownloadStatus =
@@ -31,6 +31,7 @@ export type EnqueueInput = {
   requestId?: number | null
   playlistId?: number | null
   parentId?: number | null
+  requestedByUserId?: number | null
 }
 
 /**
@@ -42,12 +43,16 @@ export async function enqueueDownload(
   db: Database,
   input: EnqueueInput,
 ): Promise<{ row: DownloadRow; created: boolean }> {
+  const releaseGroupId = (input.catalog?.musicbrainz as { releaseGroupId?: string } | undefined)
+    ?.releaseGroupId
   const key =
     input.kind === 'album' && input.upc
       ? eq(downloads.upc, input.upc)
-      : input.isrc
-        ? eq(downloads.isrc, input.isrc)
-        : null
+      : input.kind === 'album' && releaseGroupId
+        ? sql`${downloads.catalog}->'musicbrainz'->>'releaseGroupId' = ${releaseGroupId}`
+        : input.isrc
+          ? eq(downloads.isrc, input.isrc)
+          : null
   if (key) {
     const [existing] = await db
       .select()
@@ -210,7 +215,7 @@ function visibleTo(userId: number | null) {
   // or requests.
   return userId == null
     ? sql`true`
-    : sql`(p.user_id = ${userId} OR r.requested_by_user_id = ${userId})`
+    : sql`(p.user_id = ${userId} OR r.requested_by_user_id = ${userId} OR d.requested_by_user_id = ${userId})`
 }
 
 export type ActivityRow = DownloadRow & {
@@ -282,4 +287,58 @@ function toActivityRow(raw: Record<string, unknown>): ActivityRow {
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(raw)) out[camel(k)] = v
   return out as ActivityRow
+}
+
+/** Stop retrying a download (the Cancel button and request cancellation). */
+export async function cancelDownload(db: Database, id: number): Promise<void> {
+  await db
+    .update(downloads)
+    .set({ status: 'failed', error: 'Cancelled', nextAttemptAt: null, updatedAt: new Date() })
+    .where(eq(downloads.id, id))
+}
+
+/** Cancel every not-yet-finished album download for an artist (artist request cancelled). */
+export async function cancelArtistDownloads(db: Database, artistMbid: string): Promise<number> {
+  const rows = await db
+    .update(downloads)
+    .set({ status: 'failed', error: 'Cancelled', nextAttemptAt: null, updatedAt: new Date() })
+    .where(
+      and(
+        sql`${downloads.catalog}->'musicbrainz'->>'artistId' = ${artistMbid}`,
+        inArray(downloads.status, [...ACTIVE, 'not_found', 'failed']),
+        sql`coalesce(${downloads.error}, '') <> 'Cancelled'`,
+      ),
+    )
+    .returning({ id: downloads.id })
+  return rows.length
+}
+
+// ---------------------------------------------------------------------------
+// followed_artists ("new releases only" approvals)
+// ---------------------------------------------------------------------------
+
+export async function followArtist(
+  db: Database,
+  artist: { mbid: string; name: string },
+  userId?: number,
+): Promise<void> {
+  await db
+    .insert(followedArtists)
+    .values({ artistMbid: artist.mbid, artistName: artist.name, userId })
+    .onConflictDoNothing({ target: followedArtists.artistMbid })
+}
+
+export async function unfollowArtist(db: Database, artistMbid: string): Promise<void> {
+  await db.delete(followedArtists).where(eq(followedArtists.artistMbid, artistMbid))
+}
+
+export async function listFollowedArtists(db: Database) {
+  return db.select().from(followedArtists).orderBy(followedArtists.lastCheckedAt)
+}
+
+export async function markFollowChecked(db: Database, id: number): Promise<void> {
+  await db
+    .update(followedArtists)
+    .set({ lastCheckedAt: new Date() })
+    .where(eq(followedArtists.id, id))
 }

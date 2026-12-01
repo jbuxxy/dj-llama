@@ -237,6 +237,7 @@ async function dispatchRequest(
       selectedAlbumIds,
     },
   )
+  addOptions.requestId = request.id
 
   const result = await dispatchToTargets(
     request.kind === 'album' && request.releaseGroupMbid

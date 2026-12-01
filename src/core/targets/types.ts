@@ -2,7 +2,7 @@ import type { ServiceTestResult } from '@/core/types'
 
 export type TargetCapability = 'addArtist' | 'addAlbum' | 'createPlaylist' | 'deletePlaylist'
 
-export const TARGET_TYPES = ['lidarr', 'plex-playlist', 'export'] as const
+export const TARGET_TYPES = ['lidarr', 'downloader', 'plex-playlist', 'export'] as const
 export type TargetType = (typeof TARGET_TYPES)[number]
 
 export type TargetAddOptions = {
@@ -13,6 +13,8 @@ export type TargetAddOptions = {
   rootFolderId?: number
   userId?: number
   recommendationId?: number
+  /** The request being dispatched, so the built-in downloader can link its downloads to it. */
+  requestId?: number
   lidarrArtistId?: number
 }
 

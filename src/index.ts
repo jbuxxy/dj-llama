@@ -790,6 +790,13 @@ async function getEnabledTargets(): Promise<import('./core/targets/types').Desti
 
   const targets: import('./core/targets/types').DestinationTarget[] = []
 
+  // The built-in downloader takes album/artist requests while it's on;
+  // Lidarr only gets them when it's off.
+  if (await downloaderService.isEnabled()) {
+    targets.push(downloaderService.target)
+    return targets
+  }
+
   const lidarrRow = await getSystemTarget(db, 'lidarr')
   if (lidarrRow?.enabled) {
     targets.push(getCachedOrFreshLidarrTarget(lidarrRow, prefs))
@@ -3088,6 +3095,7 @@ const server = serve({ fetch: app.fetch, port })
     void downloaderService.downloader
       .start()
       .catch((err) => console.error('[downloader] failed to start:', err))
+    downloaderService.startSchedules()
 
     void backfillImportedPlaylistArt().catch((err) =>
       console.error('[playlist-art] Backfill failed:', err),

@@ -4,6 +4,7 @@ import { logAndSanitize } from '@/core/validation'
 import {
   type ActivityBucket,
   activityCounts,
+  cancelDownload,
   canUserSeeDownload,
   type DownloadStatus,
   getDownload,
@@ -130,11 +131,7 @@ export function downloadsRoutes(deps: AppDependencies) {
         'Download not found',
         'errors.download.notFound',
       )
-    await updateDownload(deps.db, id, {
-      status: 'failed',
-      error: 'Cancelled',
-      nextAttemptAt: null,
-    })
+    await cancelDownload(deps.db, id)
     return c.body(null, 204)
   })
 

@@ -248,8 +248,8 @@ describe('plex library section selection', () => {
     const client = createPlexClient(TEST_URL, TEST_TOKEN)
     const sections = await client.getMusicSections()
     expect(sections).toEqual([
-      { key: '3', title: 'Audiobooks' },
-      { key: '5', title: 'Music' },
+      { key: '3', title: 'Audiobooks', locations: [] },
+      { key: '5', title: 'Music', locations: [] },
     ])
   })
 
@@ -282,8 +282,8 @@ describe('plex library section selection', () => {
     expect(result.details).toEqual({
       sectionId: '5',
       sections: [
-        { key: '3', title: 'Audiobooks' },
-        { key: '5', title: 'Music' },
+        { key: '3', title: 'Audiobooks', locations: [] },
+        { key: '5', title: 'Music', locations: [] },
       ],
     })
   })

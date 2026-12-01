@@ -40,4 +40,10 @@ export interface CatalogProvider {
   byIsrc?(isrc: string): Promise<CatalogTrack[]>
   /** An album's full tracklist (used to confirm an album really contains the song). */
   albumTracks?(albumId: string): Promise<CatalogTrack[]>
+  /** Albums by barcode -- the exact edition a MusicBrainz release names. */
+  albumsByUpc?(upcs: string[]): Promise<CatalogAlbum[]>
+  /** Free-text album search (requests whose barcode the provider doesn't list). */
+  searchAlbum?(artistName: string, title: string): Promise<CatalogAlbum[]>
+  /** An artist's albums, newest first (following an artist for new releases). */
+  artistAlbums?(artistName: string): Promise<CatalogAlbum[]>
 }

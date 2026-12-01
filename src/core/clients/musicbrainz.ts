@@ -59,6 +59,23 @@ export type MBReleaseGroup = {
   secondaryTypes?: string[]
 }
 
+/** A release group with its editions -- for finding the exact album elsewhere by barcode. */
+export type MBReleaseGroupDetail = {
+  id: string
+  title: string
+  primaryType?: string
+  secondaryTypes: string[]
+  firstReleaseDate?: string
+  releases: Array<{
+    id: string
+    title: string
+    barcode?: string
+    date?: string
+    status?: string
+    trackCount: number
+  }>
+}
+
 export type MBRecording = {
   id: string
   title: string
@@ -439,6 +456,52 @@ export function createMusicBrainzClient() {
     )
   }
 
+  async function getReleaseGroupDetail(
+    releaseGroupMbid: string,
+  ): Promise<MBReleaseGroupDetail | null> {
+    const params = new URLSearchParams({
+      'release-group': releaseGroupMbid,
+      inc: 'release-groups media',
+      fmt: 'json',
+      limit: '100',
+    })
+    const data = await request<{
+      releases?: Array<{
+        id: string
+        title: string
+        barcode?: string | null
+        date?: string
+        status?: string
+        media?: Array<{ 'track-count'?: number }>
+        'release-group'?: {
+          id: string
+          title: string
+          'primary-type'?: string
+          'secondary-types'?: string[]
+          'first-release-date'?: string
+        }
+      }>
+    }>(`/release?${params}`)
+    const releases = data.releases ?? []
+    const rg = releases.find((r) => r['release-group'])?.['release-group']
+    if (!rg) return null
+    return {
+      id: rg.id,
+      title: rg.title,
+      primaryType: rg['primary-type'],
+      secondaryTypes: rg['secondary-types'] ?? [],
+      firstReleaseDate: rg['first-release-date'] || undefined,
+      releases: releases.map((r) => ({
+        id: r.id,
+        title: r.title,
+        barcode: r.barcode || undefined,
+        date: r.date || undefined,
+        status: r.status,
+        trackCount: (r.media ?? []).reduce((n, m) => n + (m['track-count'] ?? 0), 0),
+      })),
+    }
+  }
+
   async function lookupRecording(mbid: string): Promise<RecordingArtistCredit | null> {
     const params = new URLSearchParams({ inc: 'artist-credits', fmt: 'json' })
     let data: MBRecordingLookup
@@ -752,6 +815,7 @@ export function createMusicBrainzClient() {
     searchReleaseGroupByTitle,
     getRecordings,
     getReleaseTracks,
+    getReleaseGroupDetail,
     lookupRecording,
     lookupRecordingWithReleaseGroups,
     searchRecording,

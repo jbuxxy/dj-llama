@@ -23,6 +23,8 @@ export type TrackMeta = {
   year?: string
   isrc?: string
   coverUrl?: string
+  releaseGroupMbid?: string
+  albumArtistMbid?: string
 }
 
 export type ProbeResult = AudioFormat & {
@@ -179,7 +181,16 @@ async function fetchCover(url: string, dest: string): Promise<string | null> {
   }
 }
 
-export function tagArgs(meta: TrackMeta): string[] {
+// MusicBrainz ids under the names Picard and Lidarr write: ID3 TXXX
+// descriptions for MP3/M4A, Vorbis comment keys for FLAC/Ogg/Opus.
+function mbTagNames(ext: string) {
+  return /^\.?(flac|ogg|opus)$/i.test(ext)
+    ? { rg: 'MUSICBRAINZ_RELEASEGROUPID', albumArtist: 'MUSICBRAINZ_ALBUMARTISTID' }
+    : { rg: 'MusicBrainz Release Group Id', albumArtist: 'MusicBrainz Album Artist Id' }
+}
+
+export function tagArgs(meta: TrackMeta, ext = ''): string[] {
+  const mb = mbTagNames(ext)
   const m: Array<[string, string | undefined]> = [
     ['artist', meta.artistName],
     ['album_artist', meta.albumArtist ?? meta.artistName],
@@ -189,6 +200,8 @@ export function tagArgs(meta: TrackMeta): string[] {
     ['disc', meta.discNumber != null ? String(meta.discNumber) : undefined],
     ['date', meta.year],
     ['ISRC', meta.isrc],
+    [mb.rg, meta.releaseGroupMbid],
+    [mb.albumArtist, meta.albumArtistMbid],
   ]
   return m.flatMap(([k, v]) => (v ? ['-metadata', `${k}=${v}`] : []))
 }
@@ -238,7 +251,11 @@ export async function writeTagged(
       ]
     : ['-i', src, '-map', '0:a', '-c', 'copy']
   if (ext === '.mp3') args.push('-id3v2_version', '3')
-  await runFfmpeg([...args, ...tagArgs(meta), dest])
+  // MP4 can only take custom keys by switching every tag to mdta atoms,
+  // which players read poorly; its MusicBrainz ids live in library_tracks.
+  const tagMeta =
+    ext === '.m4a' ? { ...meta, releaseGroupMbid: undefined, albumArtistMbid: undefined } : meta
+  await runFfmpeg([...args, ...tagArgs(tagMeta, ext), dest])
 }
 
 /** Move across filesystems (downloads and the library are separate mounts). */
