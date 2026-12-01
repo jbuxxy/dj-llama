@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { QUALITY_TIERS } from '@/core/acquire/quality'
 import type { NotificationChannel } from '@/core/notifications/types'
 
 // Inner preferences object. Enforces numeric ranges where they exist and
@@ -125,6 +126,25 @@ export const updateSettingsSchema = z.object({
   lidarrApiKey: z.string().optional(),
   skipTlsVerify: z.boolean().optional(),
   librarySyncIntervalHours: z.number().int().min(1).max(24).optional(),
+
+  // Built-in downloader (global, admin-only)
+  downloaderEnabled: z.boolean().optional(),
+  deezerArl: z.string().max(1000).nullable().optional(),
+  slskdUrl: z.string().max(500).nullable().optional(),
+  slskdApiKey: z.string().max(500).nullable().optional(),
+  slskdDownloadsPath: z.string().max(500).nullable().optional(),
+  youtubeEnabled: z.boolean().optional(),
+  downloaderSourceOrder: z
+    .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet']))
+    .min(1)
+    .max(4)
+    .optional(),
+  qualityMinimum: z.enum(QUALITY_TIERS).optional(),
+  qualityPreferred: z.enum(QUALITY_TIERS).optional(),
+  qualityMaximum: z.enum(QUALITY_TIERS).optional(),
+  musicRootPath: z.string().max(500).nullable().optional(),
+  plexMusicRootPath: z.string().max(500).nullable().optional(),
+  downloaderWorkPath: z.string().max(500).nullable().optional(),
 
   // AI (global, admin-only)
   aiProvider: z.string().optional(),

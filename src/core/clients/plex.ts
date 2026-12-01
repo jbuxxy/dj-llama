@@ -171,6 +171,8 @@ export type PlexClient = {
   getRecentlyAddedAlbums: (limit?: number) => Promise<PlexRecentlyAddedAlbum[]>
   getFavoriteTracks: (limit?: number) => Promise<PlexFavoriteTrack[]>
   getServerName: () => Promise<string | null>
+  /** Ask Plex to scan just one folder of a library section (after the downloader imports files). */
+  refreshSectionPath: (sectionId: string, path: string) => Promise<void>
   testConnection: () => Promise<ServiceTestResult>
 }
 
@@ -758,6 +760,11 @@ export function createPlexClient(
     }
   }
 
+  async function refreshSectionPath(sectionId: string, path: string): Promise<void> {
+    const params = new URLSearchParams({ path })
+    await get(`/library/sections/${encodeURIComponent(sectionId)}/refresh?${params}`)
+  }
+
   async function getServerName(): Promise<string | null> {
     try {
       const res = await get<PlexServerInfoResponse>('/')
@@ -810,6 +817,7 @@ export function createPlexClient(
     getRecentlyAddedAlbums,
     getFavoriteTracks,
     getServerName,
+    refreshSectionPath,
     testConnection,
   }
 }

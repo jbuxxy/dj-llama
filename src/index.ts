@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { Cron } from 'croner'
 import { and, eq, isNotNull, isNull, or } from 'drizzle-orm'
 import { canAutoSetup, envConfig } from './config/env'
+import { createDownloaderService } from './core/acquire/service'
 import { analyzeInBackground, ensureFeatures } from './core/audio/analyzer'
 import {
   refreshPlexSonic,
@@ -427,6 +428,13 @@ const orchestrator = new PipelineOrchestrator()
 bridgePipelineActivity(orchestrator, activityTracker)
 const scheduler = new CronScheduler('[scheduler]')
 const playlistScheduler = new PlaylistScheduler()
+
+// Built-in downloader (core/acquire): off until enabled in Settings; while
+// off, missing playlist songs keep going to Lidarr exactly as before.
+const downloaderService = createDownloaderService({
+  db,
+  resyncPlaylist: (playlistId) => generatePlaylistNow(playlistId),
+})
 
 const providerRegistry = createDefaultRegistry()
 // Every metered AI call writes an ai_usage row (cost from the price table plus
@@ -1079,6 +1087,34 @@ async function autoRequestMissingPlaylistTracks(
 
   const missing = await listPlaylistMissingTracks(db, playlistId)
   if (missing.length === 0) return { missing: 0, requested: 0 }
+
+  // Built-in downloader: queue each missing song itself (original album
+  // first, then the single) instead of resolving albums for Lidarr.
+  if (await downloaderService.isEnabled()) {
+    let queued = 0
+    let checked = 0
+    for (const track of missing) {
+      checked++
+      onProgress?.(`Queuing "${track.trackName}"`, checked, missing.length)
+      try {
+        const res = await downloaderService.downloader.planMissingSong({
+          artistName: track.artistName,
+          title: track.trackName,
+          playlistId,
+        })
+        if (res.outcome === 'queued') queued++
+      } catch (err) {
+        console.warn(
+          `[downloader] could not plan '${track.artistName} - ${track.trackName}':`,
+          errMsg(err),
+        )
+      }
+    }
+    console.log(
+      `[downloader] playlist ${playlistId}: ${missing.length} missing, ${queued} newly queued`,
+    )
+    return { missing: missing.length, requested: queued }
+  }
 
   const owner = await getUserById(db, ownerId)
   if (!owner) return { missing: missing.length, requested: 0 }
@@ -3040,6 +3076,10 @@ const server = serve({ fetch: app.fetch, port })
 
     await restartPlaylistScheduler()
 
+    void downloaderService.downloader
+      .start()
+      .catch((err) => console.error('[downloader] failed to start:', err))
+
     void backfillImportedPlaylistArt().catch((err) =>
       console.error('[playlist-art] Backfill failed:', err),
     )
@@ -3201,6 +3241,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     }
     await waitForGenreWarmers()
     await waitForImageBackfill()
+    await downloaderService.stop().catch(() => {})
     await closeDb()
     clearTimeout(deadline)
     process.exit(0)

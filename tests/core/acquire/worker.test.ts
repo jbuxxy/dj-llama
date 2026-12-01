@@ -78,8 +78,7 @@ function downloader(sources: AcquireSource[]) {
     catalog: { resolveRecording: vi.fn(), albumTracks: vi.fn(async () => []) } as never,
     sources: async () => sources,
     range: async () => mine,
-    musicRoot: '/music',
-    workRoot: '/tmp/claude-1000/dj-llama-worker-test',
+    paths: async () => ({ musicRoot: '/music', workRoot: '/tmp/claude-1000/dj-llama-worker-test' }),
     log: () => {},
   })
 }

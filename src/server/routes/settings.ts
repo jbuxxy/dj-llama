@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import * as z from 'zod'
 import { envConfig } from '@/config/env'
+import { assertValidRange, type QualityTier } from '@/core/acquire/quality'
 import {
   buildPlexAuthAppUrl,
   checkPlexPin,
@@ -26,6 +27,7 @@ import { dispatch } from '@/core/notifications'
 import type { NotificationChannel, NotificationEvent } from '@/core/notifications/types'
 import { redactSecrets } from '@/core/providers/retry'
 import { validateAiBaseUrl } from '@/core/url-safety'
+import { errMsg } from '@/core/validation'
 import { disableSystemTarget, upsertSystemTarget } from '@/db/queries/targets'
 import { getUserConnections, updateUserConnections } from '@/db/queries/users'
 import { mergePreferences, type Preferences } from '@/db/schema'
@@ -89,6 +91,8 @@ const SECRET_FIELDS = [
   'audiodbApiKey',
   'lastfmApiKey',
   'plexToken',
+  'deezerArl',
+  'slskdApiKey',
 ] as const
 
 type SettingsResponse = Record<string, unknown>
@@ -585,6 +589,20 @@ export function settingsRoutes(deps: AppDependencies) {
     'audiodbProxyImages',
     'wikidataEnabled',
     'preferences',
+    // Built-in downloader (core/acquire)
+    'downloaderEnabled',
+    'deezerArl',
+    'slskdUrl',
+    'slskdApiKey',
+    'slskdDownloadsPath',
+    'youtubeEnabled',
+    'downloaderSourceOrder',
+    'qualityMinimum',
+    'qualityPreferred',
+    'qualityMaximum',
+    'musicRootPath',
+    'plexMusicRootPath',
+    'downloaderWorkPath',
   ])
 
   // plexUrl/plexToken/plexSectionId are intentionally excluded -- auto-managed
@@ -600,6 +618,8 @@ export function settingsRoutes(deps: AppDependencies) {
     const sanitized: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
       if (value === undefined) continue
+      // A masked secret echoed back by the client means "unchanged".
+      if ((SECRET_FIELDS as readonly string[]).includes(key) && value === '***') continue
       if (ALL_MUTABLE_FIELDS.has(key)) {
         sanitized[key] = value
       }
@@ -646,6 +666,30 @@ export function settingsRoutes(deps: AppDependencies) {
 
     if (!isAdmin && Object.keys(globalFields).length > 0) {
       return apiError(c, 403, 'Admin access required to modify global settings')
+    }
+
+    // Quality slider: validate the post-save combination, not just the fields sent.
+    if (
+      'qualityMinimum' in globalFields ||
+      'qualityPreferred' in globalFields ||
+      'qualityMaximum' in globalFields
+    ) {
+      const current = await deps.getSettings()
+      try {
+        assertValidRange({
+          minimum: (globalFields.qualityMinimum ??
+            current?.qualityMinimum ??
+            'standard') as QualityTier,
+          preferred: (globalFields.qualityPreferred ??
+            current?.qualityPreferred ??
+            'high') as QualityTier,
+          maximum: (globalFields.qualityMaximum ??
+            current?.qualityMaximum ??
+            'lossless') as QualityTier,
+        })
+      } catch (err) {
+        return problem(c, 'invalid-quality-range', 'Invalid quality range', 400, errMsg(err))
+      }
     }
 
     if (typeof globalFields.aiBaseUrl === 'string' && globalFields.aiBaseUrl.length > 0) {

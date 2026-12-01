@@ -62,6 +62,28 @@ export const settings = pgTable('settings', {
   preferences: jsonb('preferences').$type<Preferences>(),
   setupComplete: boolean('setup_complete').default(false).notNull(),
   librarySyncIntervalHours: integer('library_sync_interval_hours').notNull().default(6),
+  // Built-in downloader (core/acquire). Off until an admin enables it; while
+  // off, missing songs keep going to Lidarr exactly as before.
+  downloaderEnabled: boolean('downloader_enabled').notNull().default(false),
+  deezerArl: text('deezer_arl'),
+  slskdUrl: text('slskd_url'),
+  slskdApiKey: text('slskd_api_key'),
+  // Where slskd's finished downloads appear inside DJ Llama's container.
+  slskdDownloadsPath: text('slskd_downloads_path'),
+  youtubeEnabled: boolean('youtube_enabled').notNull().default(true),
+  downloaderSourceOrder: text('downloader_source_order')
+    .array()
+    .notNull()
+    .default(sql`ARRAY['deezer','soulseek','youtube']::text[]`),
+  // Quality slider (core/acquire/quality.ts): minimum <= preferred <= maximum.
+  qualityMinimum: text('quality_minimum').notNull().default('standard'),
+  qualityPreferred: text('quality_preferred').notNull().default('high'),
+  qualityMaximum: text('quality_maximum').notNull().default('lossless'),
+  // Library root as DJ Llama sees it, and as Plex sees the same folder (for
+  // targeted Plex scans after an import).
+  musicRootPath: text('music_root_path'),
+  plexMusicRootPath: text('plex_music_root_path'),
+  downloaderWorkPath: text('downloader_work_path'),
   digestLastSentAt: timestamp('digest_last_sent_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

@@ -43,9 +43,12 @@ export type DownloaderDeps = {
   /** In priority order (Deezer -> Soulseek -> YouTube by default). */
   sources: () => Promise<AcquireSource[]>
   range: () => Promise<QualityRange>
-  musicRoot: string
-  /** Scratch space for in-progress downloads (one subfolder per download). */
-  workRoot: string
+  /**
+   * Library root and scratch space (one subfolder per download), read fresh
+   * per job so settings changes apply without a restart. Null = the
+   * downloader is disabled or not configured: the worker idles.
+   */
+  paths: () => Promise<{ musicRoot: string; workRoot: string } | null>
   concurrency?: number
   /** Files landed in the library: trigger a Plex scan / playlist re-push. */
   onImported?: (row: DownloadRow, files: string[]) => Promise<void>
@@ -309,6 +312,7 @@ export function createDownloader(deps: DownloaderDeps) {
     files: DownloadedFile[],
     workDir: string,
     range: QualityRange,
+    musicRoot: string,
   ): Promise<string[]> {
     const placed: string[] = []
     let rejected = 0
@@ -328,7 +332,7 @@ export function createDownloader(deps: DownloaderDeps) {
         continue
       }
       const ext = extname(file.path).slice(1).toLowerCase()
-      const dest = await resolveLibraryPath(deps.musicRoot, libraryRelativePath(meta, ext))
+      const dest = await resolveLibraryPath(musicRoot, libraryRelativePath(meta, ext))
       if (await exists(dest)) {
         log(`file already exists, skipping: ${dest}`)
         continue
@@ -368,7 +372,12 @@ export function createDownloader(deps: DownloaderDeps) {
   // ----------------------------------------------------------------- worker
 
   async function process(row: DownloadRow): Promise<void> {
-    const workDir = join(deps.workRoot, `download-${row.id}`)
+    const paths = await deps.paths()
+    if (!paths) {
+      await set(row, { status: 'queued', attempts: Math.max(0, row.attempts - 1) })
+      return
+    }
+    const workDir = join(paths.workRoot, `download-${row.id}`)
     const range = await deps.range()
     try {
       const wanted = wantedFor(row)
@@ -427,7 +436,7 @@ export function createDownloader(deps: DownloaderDeps) {
             }
           })
           await set(row, { status: 'importing', progress: 100 })
-          const placed = await importFiles(row, candidate, files, workDir, range)
+          const placed = await importFiles(row, candidate, files, workDir, range, paths.musicRoot)
           await set(row, {
             status: 'imported',
             files: placed,
@@ -461,6 +470,11 @@ export function createDownloader(deps: DownloaderDeps) {
     while (!stopRequested) {
       let row: DownloadRow | null = null
       try {
+        // Don't claim work while disabled -- queued rows simply wait.
+        if (!(await deps.paths())) {
+          await new Promise((r) => setTimeout(r, POLL_IDLE_MS * 6))
+          continue
+        }
         row = await claimNextDownload(deps.db)
       } catch (err) {
         log(`claim failed (slot ${slot}): ${errMsg(err)}`)
