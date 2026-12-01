@@ -132,6 +132,13 @@ export const updateSettingsSchema = z.object({
   deezerArl: z.string().max(1000).nullable().optional(),
   slskdUrl: z.string().max(500).nullable().optional(),
   slskdApiKey: z.string().max(500).nullable().optional(),
+  prowlarrUrl: z.string().max(500).nullable().optional(),
+  prowlarrApiKey: z.string().max(500).nullable().optional(),
+  sabnzbdUrl: z.string().max(500).nullable().optional(),
+  sabnzbdApiKey: z.string().max(500).nullable().optional(),
+  sabnzbdCategory: z.string().min(1).max(100).optional(),
+  usenetDownloadsPath: z.string().max(500).nullable().optional(),
+  upgradesEnabled: z.boolean().optional(),
   slskdDownloadsPath: z.string().max(500).nullable().optional(),
   downloaderDisabledSources: z
     .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet']))

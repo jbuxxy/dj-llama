@@ -20,16 +20,31 @@ import { Input } from '../ui/input'
 import { Segmented } from '../ui/segmented'
 import { QualitySlider, type QualityValue, TIERS } from './quality-slider'
 
-type SourceId = 'deezer' | 'soulseek' | 'youtube'
+type SourceId = 'deezer' | 'soulseek' | 'usenet' | 'youtube'
+const ALL_SOURCES: SourceId[] = ['deezer', 'soulseek', 'usenet', 'youtube']
 const SOURCE_LABELS: Record<SourceId, string> = {
   deezer: 'Deezer',
   soulseek: 'Soulseek (slskd)',
+  usenet: 'Usenet (Prowlarr + SABnzbd)',
   youtube: 'YouTube',
 }
 const SOURCE_HELP: Record<SourceId, string> = {
   deezer: 'Free accounts give Standard; Premium gives High, HiFi gives Lossless.',
   soulseek: 'Whatever peers share: anything from MP3 128 to 24-bit FLAC.',
+  usenet: 'Whole albums only, usually FLAC or 320. Your Prowlarr indexers do the searching.',
   youtube: 'Built in, nothing to set up. Has almost everything, but always Standard quality.',
+}
+
+/** Saved order plus any source it predates, slotted in before YouTube (as the server does). */
+function completeOrder(saved: readonly string[] | undefined): SourceId[] {
+  const out = [...new Set((saved ?? []).filter((s): s is SourceId => s in SOURCE_LABELS))]
+  for (const s of ALL_SOURCES) {
+    if (out.includes(s)) continue
+    const yt = out.indexOf('youtube')
+    if (s !== 'youtube' && yt >= 0) out.splice(yt, 0, s)
+    else out.push(s)
+  }
+  return out
 }
 
 export type DownloaderSettings = {
@@ -38,6 +53,13 @@ export type DownloaderSettings = {
   slskdUrl?: string | null
   slskdApiKey?: string | null
   slskdDownloadsPath?: string | null
+  prowlarrUrl?: string | null
+  prowlarrApiKey?: string | null
+  sabnzbdUrl?: string | null
+  sabnzbdApiKey?: string | null
+  sabnzbdCategory?: string
+  usenetDownloadsPath?: string | null
+  upgradesEnabled?: boolean
   downloaderDisabledSources?: string[]
   downloaderSourceOrder?: string[]
   qualityMinimum?: string
@@ -85,11 +107,12 @@ export function DownloaderTab({
   const [disabled, setDisabled] = useState<Set<string>>(
     new Set(settings.downloaderDisabledSources ?? []),
   )
-  const [order, setOrder] = useState<SourceId[]>(
-    ((settings.downloaderSourceOrder ?? ['deezer', 'soulseek', 'youtube']) as SourceId[]).filter(
-      (s) => s in SOURCE_LABELS,
-    ),
-  )
+  const [order, setOrder] = useState<SourceId[]>(completeOrder(settings.downloaderSourceOrder))
+  const [prowlarrUrl, setProwlarrUrl] = useState(settings.prowlarrUrl ?? '')
+  const [prowlarrKey, setProwlarrKey] = useState(settings.prowlarrApiKey ?? '')
+  const [sabUrl, setSabUrl] = useState(settings.sabnzbdUrl ?? '')
+  const [sabKey, setSabKey] = useState(settings.sabnzbdApiKey ?? '')
+  const [sabCategory, setSabCategory] = useState(settings.sabnzbdCategory ?? 'djllama')
   const [quality, setQuality] = useState<QualityValue>({
     minimum: (settings.qualityMinimum ?? 'standard') as QualityValue['minimum'],
     preferred: (settings.qualityPreferred ?? 'high') as QualityValue['preferred'],
@@ -125,6 +148,10 @@ export function DownloaderTab({
   const missingSetup: Record<SourceId, string | null> = {
     deezer: arl ? null : 'Not set up: add your Deezer ARL.',
     soulseek: slskdUrl && slskdPath ? null : 'Not set up: add the slskd URL and folder.',
+    usenet:
+      prowlarrUrl && prowlarrKey && sabUrl && sabKey
+        ? null
+        : 'Not set up: add Prowlarr and SABnzbd below.',
     youtube: null,
   }
   const needsSetup = order.filter((id) => !disabled.has(id) && missingSetup[id])
@@ -148,6 +175,11 @@ export function DownloaderTab({
         slskdUrl: slskdUrl || null,
         slskdApiKey: slskdKey || null,
         slskdDownloadsPath: slskdPath || null,
+        prowlarrUrl: prowlarrUrl || null,
+        prowlarrApiKey: prowlarrKey || null,
+        sabnzbdUrl: sabUrl || null,
+        sabnzbdApiKey: sabKey || null,
+        sabnzbdCategory: sabCategory || 'djllama',
         downloaderDisabledSources: order.filter((id) => disabled.has(id)),
         downloaderSourceOrder: order,
         qualityMinimum: quality.minimum,
@@ -327,6 +359,55 @@ export function DownloaderTab({
                         value={slskdPath}
                         onChange={(e) => setSlskdPath(e.target.value)}
                         aria-label="slskd downloads folder"
+                      />
+                    </Row>
+                  </div>
+                )}
+                {open && id === 'usenet' && (
+                  <div
+                    id={panelId}
+                    className="border-t border-border px-3 py-3 divide-y divide-border"
+                  >
+                    <Row label="Prowlarr URL" help="e.g. http://piavpn:9696">
+                      <Input
+                        value={prowlarrUrl}
+                        onChange={(e) => setProwlarrUrl(e.target.value)}
+                        aria-label="Prowlarr URL"
+                      />
+                    </Row>
+                    <Row label="Prowlarr API Key" help="Prowlarr → Settings → General.">
+                      <Input
+                        type="password"
+                        value={prowlarrKey}
+                        onChange={(e) => setProwlarrKey(e.target.value)}
+                        autoComplete="off"
+                        aria-label="Prowlarr API key"
+                      />
+                    </Row>
+                    <Row label="SABnzbd URL" help="e.g. http://piavpn:8085">
+                      <Input
+                        value={sabUrl}
+                        onChange={(e) => setSabUrl(e.target.value)}
+                        aria-label="SABnzbd URL"
+                      />
+                    </Row>
+                    <Row label="SABnzbd API Key" help="SABnzbd → Config → General.">
+                      <Input
+                        type="password"
+                        value={sabKey}
+                        onChange={(e) => setSabKey(e.target.value)}
+                        autoComplete="off"
+                        aria-label="SABnzbd API key"
+                      />
+                    </Row>
+                    <Row
+                      label="Category"
+                      help="Keep this separate from Lidarr's, so Lidarr never grabs DJ Llama's downloads."
+                    >
+                      <Input
+                        value={sabCategory}
+                        onChange={(e) => setSabCategory(e.target.value)}
+                        aria-label="SABnzbd category"
                       />
                     </Row>
                   </div>

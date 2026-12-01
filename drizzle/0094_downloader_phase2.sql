@@ -19,7 +19,7 @@ ALTER TABLE "settings" ADD COLUMN "prowlarr_url" text;--> statement-breakpoint
 ALTER TABLE "settings" ADD COLUMN "prowlarr_api_key" text;--> statement-breakpoint
 ALTER TABLE "settings" ADD COLUMN "sabnzbd_url" text;--> statement-breakpoint
 ALTER TABLE "settings" ADD COLUMN "sabnzbd_api_key" text;--> statement-breakpoint
-ALTER TABLE "settings" ADD COLUMN "sabnzbd_category" text DEFAULT 'music' NOT NULL;--> statement-breakpoint
+ALTER TABLE "settings" ADD COLUMN "sabnzbd_category" text DEFAULT 'djllama' NOT NULL;--> statement-breakpoint
 ALTER TABLE "settings" ADD COLUMN "usenet_downloads_path" text;--> statement-breakpoint
 ALTER TABLE "settings" ADD COLUMN "upgrades_enabled" boolean DEFAULT true NOT NULL;--> statement-breakpoint
 ALTER TABLE "followed_artists" ADD CONSTRAINT "followed_artists_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

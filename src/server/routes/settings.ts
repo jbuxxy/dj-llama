@@ -93,6 +93,8 @@ const SECRET_FIELDS = [
   'plexToken',
   'deezerArl',
   'slskdApiKey',
+  'prowlarrApiKey',
+  'sabnzbdApiKey',
 ] as const
 
 type SettingsResponse = Record<string, unknown>
@@ -594,6 +596,13 @@ export function settingsRoutes(deps: AppDependencies) {
     'deezerArl',
     'slskdUrl',
     'slskdApiKey',
+    'prowlarrUrl',
+    'prowlarrApiKey',
+    'sabnzbdUrl',
+    'sabnzbdApiKey',
+    'sabnzbdCategory',
+    'usenetDownloadsPath',
+    'upgradesEnabled',
     'slskdDownloadsPath',
     'downloaderDisabledSources',
     'downloaderSourceOrder',

@@ -78,7 +78,7 @@ export const settings = pgTable('settings', {
   downloaderSourceOrder: text('downloader_source_order')
     .array()
     .notNull()
-    .default(sql`ARRAY['deezer','soulseek','youtube']::text[]`),
+    .default(sql`ARRAY['deezer','soulseek','usenet','youtube']::text[]`),
   // Quality slider (core/acquire/quality.ts): minimum <= preferred <= maximum.
   qualityMinimum: text('quality_minimum').notNull().default('standard'),
   qualityPreferred: text('quality_preferred').notNull().default('high'),
@@ -94,7 +94,7 @@ export const settings = pgTable('settings', {
   prowlarrApiKey: text('prowlarr_api_key'),
   sabnzbdUrl: text('sabnzbd_url'),
   sabnzbdApiKey: text('sabnzbd_api_key'),
-  sabnzbdCategory: text('sabnzbd_category').notNull().default('music'),
+  sabnzbdCategory: text('sabnzbd_category').notNull().default('djllama'),
   usenetDownloadsPath: text('usenet_downloads_path'),
   // Replace files kept below the preferred quality when a closer copy appears.
   upgradesEnabled: boolean('upgrades_enabled').notNull().default(true),

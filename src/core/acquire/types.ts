@@ -13,6 +13,8 @@ export type Wanted = {
   isrc?: string
   upc?: string
   durationMs?: number
+  /** Release year (YYYY), when the catalog knows it. */
+  year?: string
   /** For albums: the expected tracklist from the catalog (titles, numbers, ISRCs, durations). */
   tracks?: Array<{
     title: string
@@ -62,4 +64,22 @@ export interface AcquireSource {
     onProgress?: (percent: number) => void,
   ): Promise<DownloadedFile[]>
   testConnection(): Promise<{ success: boolean; message: string }>
+}
+
+export const ALL_SOURCES: SourceId[] = ['deezer', 'soulseek', 'usenet', 'youtube']
+
+/**
+ * The admin's source order with any source it doesn't mention yet (one
+ * added in a later version) slotted in before YouTube, the last resort.
+ */
+export function completeSourceOrder(order: readonly string[] | null | undefined): SourceId[] {
+  const known = (order ?? []).filter((s): s is SourceId => ALL_SOURCES.includes(s as SourceId))
+  const out = [...new Set(known)]
+  for (const s of ALL_SOURCES) {
+    if (out.includes(s)) continue
+    const yt = out.indexOf('youtube')
+    if (s !== 'youtube' && yt >= 0) out.splice(yt, 0, s)
+    else out.push(s)
+  }
+  return out
 }

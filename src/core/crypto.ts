@@ -167,6 +167,8 @@ export const SENSITIVE_SETTINGS = [
   'integrationsApiKey',
   'deezerArl',
   'slskdApiKey',
+  'prowlarrApiKey',
+  'sabnzbdApiKey',
 ] as const
 export const SENSITIVE_OAUTH = ['accessToken', 'refreshToken', 'clientSecret'] as const
 export const SENSITIVE_PREFERENCES = ['fanartApiKey'] as const

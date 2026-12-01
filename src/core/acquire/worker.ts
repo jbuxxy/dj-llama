@@ -365,6 +365,7 @@ export function createDownloader(deps: DownloaderDeps) {
       isrc: row.kind === 'track' ? (row.isrc ?? undefined) : undefined,
       upc: row.upc ?? undefined,
       durationMs: row.durationMs ?? undefined,
+      year: row.releaseDate?.match(/^\d{4}/)?.[0],
       tracks: snap.albumTracks?.map((t) => ({
         title: t.title,
         trackNumber: t.trackNumber,

@@ -22,8 +22,9 @@ import type { QualityRange, QualityTier } from './quality'
 import { createSourceHealth } from './resilience'
 import { createDeezerSource } from './sources/deezer'
 import { createSlskdSource } from './sources/slskd'
+import { createUsenetSource } from './sources/usenet'
 import { createYoutubeSource } from './sources/youtube'
-import type { AcquireSource, SourceId } from './types'
+import { type AcquireSource, completeSourceOrder, type SourceId } from './types'
 import { createDownloader } from './worker'
 
 // Builds the built-in downloader from the live settings row: which sources
@@ -50,7 +51,18 @@ export function createDownloaderService(deps: {
   let cache: { key: string; sources: Map<SourceId, AcquireSource> } | null = null
 
   function sourcesFor(s: Settings): Map<SourceId, AcquireSource> {
-    const key = JSON.stringify([s.deezerArl, s.slskdUrl, s.slskdApiKey, s.slskdDownloadsPath])
+    const key = JSON.stringify([
+      s.deezerArl,
+      s.slskdUrl,
+      s.slskdApiKey,
+      s.slskdDownloadsPath,
+      s.prowlarrUrl,
+      s.prowlarrApiKey,
+      s.sabnzbdUrl,
+      s.sabnzbdApiKey,
+      s.sabnzbdCategory,
+      s.usenetDownloadsPath,
+    ])
     if (cache?.key === key) return cache.sources
     // Config changed (e.g. a fresh Deezer ARL): give every source a clean slate.
     if (cache) sourceHealth.reset()
@@ -63,6 +75,19 @@ export function createDownloaderService(deps: {
           baseUrl: s.slskdUrl,
           apiKey: s.slskdApiKey ?? undefined,
           downloadsDir: s.slskdDownloadsPath,
+        }),
+      )
+    }
+    if (s.prowlarrUrl && s.prowlarrApiKey && s.sabnzbdUrl && s.sabnzbdApiKey) {
+      map.set(
+        'usenet',
+        createUsenetSource({
+          prowlarrUrl: s.prowlarrUrl,
+          prowlarrApiKey: s.prowlarrApiKey,
+          sabnzbdUrl: s.sabnzbdUrl,
+          sabnzbdApiKey: s.sabnzbdApiKey,
+          category: s.sabnzbdCategory || 'djllama',
+          downloadsPath: s.usenetDownloadsPath ?? undefined,
         }),
       )
     }
@@ -189,7 +214,7 @@ export function createDownloaderService(deps: {
       if (!s) return []
       const map = sourcesFor(s)
       const off = new Set(s.downloaderDisabledSources ?? [])
-      return (s.downloaderSourceOrder ?? ['deezer', 'soulseek', 'youtube'])
+      return completeSourceOrder(s.downloaderSourceOrder)
         .filter((id) => !off.has(id))
         .map((id) => map.get(id as SourceId))
         .filter((src): src is AcquireSource => !!src)

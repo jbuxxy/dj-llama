@@ -1,0 +1,1 @@
+ALTER TABLE "settings" ALTER COLUMN "downloader_source_order" SET DEFAULT ARRAY['deezer','soulseek','usenet','youtube']::text[];
