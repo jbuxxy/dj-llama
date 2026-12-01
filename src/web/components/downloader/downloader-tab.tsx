@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, RotateCcw, X } from 'lucide-react'
+import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -28,7 +28,7 @@ const SOURCE_LABELS: Record<SourceId, string> = {
 const SOURCE_HELP: Record<SourceId, string> = {
   deezer: 'Free accounts give Standard; Premium gives High, HiFi gives Lossless.',
   soulseek: 'Whatever peers share: anything from MP3 128 to 24-bit FLAC.',
-  youtube: 'Has almost everything, but always Standard quality.',
+  youtube: 'Built in, nothing to set up. Has almost everything, but always Standard quality.',
 }
 
 export type DownloaderSettings = {
@@ -121,9 +121,20 @@ export function DownloaderTab({
 
   // A switched-on source still does nothing until it's set up.
   const missingSetup: Record<SourceId, string | null> = {
-    deezer: arl ? null : 'Add an ARL below to use Deezer.',
-    soulseek: slskdUrl && slskdPath ? null : 'Add the slskd URL below to use Soulseek.',
+    deezer: arl ? null : 'Not set up: add your Deezer ARL.',
+    soulseek: slskdUrl && slskdPath ? null : 'Not set up: add the slskd URL and folder.',
     youtube: null,
+  }
+  const needsSetup = order.filter((id) => !disabled.has(id) && missingSetup[id])
+  // Settings start folded away once a source is set up.
+  const [expanded, setExpanded] = useState<Set<SourceId>>(
+    () => new Set(order.filter((id) => missingSetup[id])),
+  )
+  function toggleExpanded(id: SourceId) {
+    const next = new Set(expanded)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setExpanded(next)
   }
 
   async function handleSave() {
@@ -189,11 +200,22 @@ export function DownloaderTab({
       <CollapsibleCard
         title="Sources"
         subtitle="Asked top to bottom; the first one with your preferred quality wins. Switch a source off to skip it."
+        headerExtra={
+          needsSetup.length > 0 ? (
+            <Badge variant="destructive">
+              {needsSetup.length === 1 ? '1 needs setup' : `${needsSetup.length} need setup`}
+            </Badge>
+          ) : undefined
+        }
       >
         <ol className="space-y-2">
           {order.map((id, i) => {
             const on = !disabled.has(id)
             const rank = order.slice(0, i + 1).filter((o) => !disabled.has(o)).length
+            const problem = on ? missingSetup[id] : null
+            const configurable = id !== 'youtube'
+            const open = configurable && expanded.has(id)
+            const panelId = `source-settings-${id}`
             return (
               <li key={id} className="rounded-md border border-border">
                 <div className="flex items-center gap-3 px-3 py-2.5">
@@ -201,9 +223,29 @@ export function DownloaderTab({
                     {on ? rank : '–'}
                   </span>
                   <div className={`min-w-0 flex-1 ${on ? '' : 'opacity-50'}`}>
-                    <p className="text-sm text-text">{SOURCE_LABELS[id]}</p>
-                    <p className="text-xs text-muted">
-                      {on ? (missingSetup[id] ?? SOURCE_HELP[id]) : 'Off: never asked.'}
+                    {configurable ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(id)}
+                        aria-expanded={open}
+                        aria-controls={panelId}
+                        className="flex items-center gap-1.5 text-sm text-text hover:text-accent"
+                      >
+                        <ChevronDown
+                          size={14}
+                          className={`text-muted transition-transform ${open ? '' : '-rotate-90'}`}
+                          aria-hidden="true"
+                        />
+                        {SOURCE_LABELS[id]}
+                        {problem && (
+                          <AlertCircle size={14} className="text-reject" aria-label="Not set up" />
+                        )}
+                      </button>
+                    ) : (
+                      <p className="text-sm text-text pl-5">{SOURCE_LABELS[id]}</p>
+                    )}
+                    <p className={`text-xs pl-5 ${problem ? 'text-reject' : 'text-muted'}`}>
+                      {on ? (problem ?? SOURCE_HELP[id]) : 'Off: never asked.'}
                     </p>
                   </div>
                   {testResults?.[id] && (
@@ -240,8 +282,8 @@ export function DownloaderTab({
                     </Button>
                   </div>
                 </div>
-                {on && id === 'deezer' && (
-                  <div className="border-t border-border px-3 py-3">
+                {open && id === 'deezer' && (
+                  <div id={panelId} className="border-t border-border px-3 py-3">
                     <Row label="ARL" help="The arl cookie from a logged-in deezer.com session.">
                       <Input
                         type="password"
@@ -253,8 +295,11 @@ export function DownloaderTab({
                     </Row>
                   </div>
                 )}
-                {on && id === 'soulseek' && (
-                  <div className="border-t border-border px-3 py-3 divide-y divide-border">
+                {open && id === 'soulseek' && (
+                  <div
+                    id={panelId}
+                    className="border-t border-border px-3 py-3 divide-y divide-border"
+                  >
                     <Row label="slskd URL" help="e.g. http://piavpn:5030">
                       <Input
                         value={slskdUrl}
@@ -305,15 +350,15 @@ export function DownloaderTab({
 
       <CollapsibleCard
         title="Folders"
-        subtitle="Where files land, as DJ Llama and Plex each see them."
+        subtitle="Paths differ because DJ Llama and Plex each see your drives under their own names."
       >
         <div className="divide-y divide-border">
-          <Row label="Music Library" help="Your library root inside DJ Llama's container.">
+          <Row label="Music Library" help="Where finished music is saved, as DJ Llama sees it.">
             <Input value={musicRoot} onChange={(e) => setMusicRoot(e.target.value)} />
           </Row>
           <Row
             label="Same Folder in Plex"
-            help="How Plex sees that folder, so new files can be scanned right away."
+            help="The same folder as Plex sees it, so Plex picks up new files right away."
           >
             <Input
               value={plexRoot}
@@ -321,7 +366,10 @@ export function DownloaderTab({
               placeholder="/data/music"
             />
           </Row>
-          <Row label="Work Folder" help="Scratch space for downloads in progress.">
+          <Row
+            label="Work Folder"
+            help="Downloads are assembled and checked here, then moved into the library, so half-finished files never reach Plex."
+          >
             <Input value={workPath} onChange={(e) => setWorkPath(e.target.value)} />
           </Row>
         </div>
