@@ -59,7 +59,11 @@ Your data stays on your server: one container, an embedded database by default, 
 - **Previews** from Spotify, YouTube, Apple Music, and Deezer on every card.
 
 **Library and requests**
+- **Built-in downloader.** Missing songs are fetched directly from Deezer, Soulseek (slskd) or YouTube, with no Lidarr needed: the album a song first appeared on, or just the single when that's all there is. Every file is checked (real quality, length, full decode), tagged, filed with your existing folder layout and scanned into Plex, and duplicates of songs you already own are never downloaded.
+- **Quality you choose.** A three-handle slider sets the minimum, preferred and maximum quality (Standard, High, Lossless, Hi-Res); each song is fetched as close to preferred as any source allows, never below the minimum.
+- **Failures fix themselves.** Rejected copies are never retried, incomplete albums fetch their missing songs as singles, a broken source (expired login, unreachable server) is set aside while the others keep working, and anything not available yet is checked again automatically. The Requests page shows what's in progress, waiting, done or needs you, in plain words.
 - **Search and request** any artist or album from MusicBrainz straight into Lidarr, and track it until it lands.
+- **Library page.** Every artist and album you own, A-Z, with what was recently added and the quality of downloaded songs.
 - **Identify song.** Tap the mic, let it hear what's playing, and DJ Llama (via Shazam) finds the track and offers to request the album.
 - **Library sync and health.** Background Lidarr and Plex sync, plus health checks for requests Lidarr isn't searching for (album or artist left unmonitored), monitored albums with no files, and artists missing genres, each with a one-click fix.
 - **No Lidarr required.** Run discovery-only and approve into Plex playlists instead.
@@ -70,7 +74,7 @@ Your data stays on your server: one container, an embedded database by default, 
 - **Curated playlists** (Weekly Digest, Genre Focus, Mood Mix, Rediscover) on their own schedules.
 - **Seasonal playlists** (Halloween, Christmas, Summer, and more) appear when the season starts and retire when it ends.
 - **Discover Mix**: describe a vibe and the AI picks albums from your library and approved recommendations.
-- **Import a playlist** from Spotify, Deezer, YouTube Music, or Apple Music; songs Plex already has are added in the source's order, and the rest are listed as missing. Missing songs are traced to the album they first appeared on and requested from Lidarr, and they fill in on the next sync once they download. Matching copes with featured-artist credits and censored titles.
+- **Import a playlist** from Spotify, Deezer, YouTube Music, or Apple Music; songs Plex already has are added in the source's order, and the rest are listed as missing. Missing songs are traced to the album they first appeared on (Apple Music's catalog, keyed by ISRC) and downloaded by the built-in downloader, or requested from Lidarr when it's off, and they fill in on the playlist automatically. Matching copes with featured-artist credits and censored titles.
 
 **Running it**
 - **Multi-user through Plex.** Anyone with access to your Plex server signs in with their Plex account and gets their own queue, weights, and playlists. Their album requests wait for an admin's approval unless you mark them trusted.
@@ -124,7 +128,8 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 | --- | --- | --- |
 | **Plex** | Yes | Sign-in, listening history, library sync, playlist export. Plex Pass sonic analysis improves playlist ordering when present |
 | **AI provider** | Yes | Anthropic, OpenAI, Gemini, Ollama, or any OpenAI-compatible endpoint |
-| **Lidarr** | Optional | Requests and automatic downloads; leave it out to run discovery-only |
+| **Lidarr** | Optional | Requests and automatic downloads; leave it out to run discovery-only or use the built-in downloader |
+| **slskd** | Optional | Soulseek source for the built-in downloader |
 | **Database** | Built in | Embedded PGlite by default, or external PostgreSQL via `DATABASE_URL` / `DB_*` |
 
 ### Integrations
