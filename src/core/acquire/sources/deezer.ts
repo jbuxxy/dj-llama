@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { titleMatches } from '@/core/catalog/match'
 import { errMsg } from '@/core/validation'
 import type { QualityTier } from '../quality'
-import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
+import type { AcquireSource, DownloadedFile, Wanted } from '../types'
 
 // Deezer source: the same protocol Lidarr's Deezer plugin and deemix use.
 // An ARL session cookie unlocks the private gateway (gw-light) for track
