@@ -180,3 +180,23 @@ describe('library naming helpers', () => {
     expect(libraryAlbumArtist('Kanye West & JAŸ-Z', 'Rihanna')).toBe('Kanye West & JAŸ-Z')
   })
 })
+
+describe('search failures', () => {
+  it('a failed source search is a retryable error, not "not found" or a single fallback', async () => {
+    const broken = {
+      ...source('soulseek', []),
+      search: vi.fn(async () => {
+        throw new Error('Soulseek search failed (Errored)')
+      }),
+    } as unknown as AcquireSource
+    await downloader([broken]).processOne(
+      row({ kind: 'album', title: 'Album', catalog: { song: { artistName: 'A', title: 'S' } } }),
+    )
+    expect(db.updateDownload).toHaveBeenLastCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'failed' }),
+    )
+    expect(db.enqueueDownload).not.toHaveBeenCalled()
+  })
+})

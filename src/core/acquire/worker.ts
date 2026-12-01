@@ -249,9 +249,10 @@ export function createDownloader(deps: DownloaderDeps) {
   async function findCandidates(
     wanted: Wanted,
     range: QualityRange,
-  ): Promise<Array<SourceCandidate & { sourcePriority: number }>> {
+  ): Promise<{ ranked: Array<SourceCandidate & { sourcePriority: number }>; errors: string[] }> {
     const sources = await deps.sources()
     const all: Array<SourceCandidate & { sourcePriority: number }> = []
+    const errors: string[] = []
     for (let i = 0; i < sources.length; i++) {
       const source = sources[i] as AcquireSource
       try {
@@ -260,12 +261,13 @@ export function createDownloader(deps: DownloaderDeps) {
         all.push(...found)
         if (found.some((c) => isPreferred(c.tier, range))) break
       } catch (err) {
+        errors.push(`${source.id}: ${errMsg(err)}`)
         log(
           `${source.id} search failed for "${wanted.artistName} - ${wanted.title}": ${errMsg(err)}`,
         )
       }
     }
-    return rankByQuality(all, range)
+    return { ranked: rankByQuality(all, range), errors }
   }
 
   // ----------------------------------------------------------------- import
@@ -407,7 +409,19 @@ export function createDownloader(deps: DownloaderDeps) {
     const range = await deps.range()
     try {
       const wanted = wantedFor(row)
-      const candidates = await findCandidates(wanted, range)
+      const { ranked: candidates, errors } = await findCandidates(wanted, range)
+
+      // Nothing found *because a source failed* is a retryable error, not a
+      // genuine "nobody has it" -- don't fall back to the single or wait as
+      // not_found on the strength of a broken search.
+      if (candidates.length === 0 && errors.length > 0) {
+        await set(row, {
+          status: 'failed',
+          error: `Search failed: ${errors.join('; ')}`,
+          nextAttemptAt: retryAt(row.attempts),
+        })
+        return
+      }
 
       if (candidates.length === 0) {
         if (row.kind === 'album') {

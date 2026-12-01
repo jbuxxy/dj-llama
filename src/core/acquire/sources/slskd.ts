@@ -20,7 +20,10 @@ const POLL_MS = 2_000
 const DOWNLOAD_STALL_MS = 5 * 60_000
 const DOWNLOAD_MAX_MS = 30 * 60_000
 const DURATION_TOLERANCE_S = 3
-const MAX_CANDIDATES = 8
+// Kept per quality tier, not overall: a popular song has dozens of FLACs, and
+// a plain "top 8 by quality" dropped every 320 before the quality slider
+// (which may prefer High) ever saw one -- confirmed in testing 2026-12-01.
+const MAX_PER_TIER = 3
 
 type SlskFile = {
   filename: string
@@ -46,6 +49,15 @@ type Transfer = {
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+function perTierLimit() {
+  const seen = new Map<string, number>()
+  return (c: { tier: string }) => {
+    const n = (seen.get(c.tier) ?? 0) + 1
+    seen.set(c.tier, n)
+    return n <= MAX_PER_TIER
+  }
+}
 
 /** Remote paths use backslashes: "@@abc\\Music\\Artist\\Album\\01 - Song.flac". */
 export function remoteParts(filename: string): { dir: string; base: string } {
@@ -109,7 +121,7 @@ export function trackCandidates(responses: SlskResponse[], wanted: Wanted): Sour
   }
   return found
     .sort((a, b) => tierRank(b.tier) - tierRank(a.tier) || b.score - a.score)
-    .slice(0, MAX_CANDIDATES)
+    .filter(perTierLimit())
     .map(({ score: _score, ...c }) => c)
 }
 
@@ -163,7 +175,7 @@ export function albumCandidates(responses: SlskResponse[], wanted: Wanted): Sour
   }
   return found
     .sort((a, b) => tierRank(b.tier) - tierRank(a.tier) || b.score - a.score)
-    .slice(0, MAX_CANDIDATES)
+    .filter(perTierLimit())
     .map(({ score: _score, ...c }) => c)
 }
 
@@ -206,13 +218,21 @@ export function createSlskdSource(opts: {
       }),
     })
     const deadline = Date.now() + SEARCH_TIMEOUT_MS + 10_000
+    let state = ''
     while (Date.now() < deadline) {
       await sleep(POLL_MS)
       const s = await api<{ isComplete?: boolean; state?: string }>(`/searches/${id}`)
+      state = s?.state ?? state
       if (s?.isComplete || s?.state?.startsWith('Completed')) break
     }
     const responses = await api<SlskResponse[]>(`/searches/${id}/responses`)
     await api(`/searches/${id}`, { method: 'DELETE' }).catch(() => {})
+    // slskd reports a throttled/failed search as "Completed, Errored" with no
+    // responses (seen while Lidarr was flooding it with album searches). That
+    // is a search failure to retry, not "nobody has this song".
+    if ((responses ?? []).length === 0 && /Errored|TimedOut/i.test(state)) {
+      throw new Error(`Soulseek search failed (${state.replace('Completed, ', '')})`)
+    }
     return responses ?? []
   }
 

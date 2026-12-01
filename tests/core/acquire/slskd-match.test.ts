@@ -101,3 +101,17 @@ describe('albumCandidates', () => {
     expect(c).toHaveLength(0)
   })
 })
+
+describe('candidate diversity', () => {
+  it('keeps lower tiers even when many FLACs exist (so a High preference can win)', () => {
+    const flacs = Array.from({ length: 12 }, (_, i) =>
+      file(`d${i}\\Celebration.flac`, { bitDepth: 16 }),
+    )
+    const c = trackCandidates(
+      [peer('many', flacs), peer('mp3', [file('m\\Celebration.mp3', { bitRate: 320 })])],
+      { kind: 'track', artistName: 'Kool & The Gang', title: 'Celebration' },
+    )
+    expect(c.filter((x) => x.tier === 'lossless')).toHaveLength(3)
+    expect(c.some((x) => x.tier === 'high')).toBe(true)
+  })
+})
