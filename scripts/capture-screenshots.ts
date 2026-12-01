@@ -82,7 +82,9 @@ const specs: PageSpec[] = [
   { path: '/', file: 'dashboard-dark.png', theme: 'dark' },
   { path: '/', file: 'dashboard-light.png', theme: 'light' },
   { path: '/discover', file: 'discover.png', theme: 'dark' },
-  { path: '/requests', file: 'requests.png', theme: 'dark' },
+  { path: '/requests', file: 'requests.png', theme: 'dark', onPage: scrollToHeading('Downloads') },
+  { path: '/library', file: 'library.png', theme: 'dark' },
+  { path: '/settings?tab=downloader', file: 'downloader.png', theme: 'dark' },
   {
     path: '/requests',
     file: 'search.png',

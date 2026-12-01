@@ -30,8 +30,10 @@ Your data stays on your server: one container, an embedded database by default, 
 | Discover | Search & request |
 | --- | --- |
 | ![Discover: pending recommendations as cards with genre tags, streaming previews, and approve/reject](docs/screenshots/discover.png) | ![Searching MusicBrainz for an album to request into Lidarr](docs/screenshots/search.png) |
-| **Playlists** | **Open requests** |
-| ![Playlists: Daily Mixes, curated, imported and seasonal playlists in one filterable list, each on its own schedule](docs/screenshots/playlists.png) | ![Requested albums and their Lidarr status](docs/screenshots/requests.png) |
+| **Playlists** | **Downloads** |
+| ![Playlists: Daily Mixes, curated, imported and seasonal playlists in one filterable list, each on its own schedule](docs/screenshots/playlists.png) | ![Downloads on the Requests page: in progress, needs attention, waiting and done, each explained in plain words](docs/screenshots/requests.png) |
+| **Library** | **Downloader settings** |
+| ![Library: artist and album counts, quality of downloaded songs, recently added covers and an A-Z artist grid](docs/screenshots/library.png) | ![Downloader settings: quality slider with minimum, preferred and maximum, source order and folders](docs/screenshots/downloader.png) |
 | **Taste Map** | **AI usage** |
 | ![Taste Map: every library artist and recommendation plotted by how they sound](docs/screenshots/taste-map.png) | ![AI usage: spend this month, spend per day, and cost by feature, with an optional budget](docs/screenshots/ai-usage.png) |
 | **Analytics** | **Library health** |
