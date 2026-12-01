@@ -342,6 +342,12 @@ export function createDownloader(deps: DownloaderDeps) {
             )
           : undefined)
     }
+    // Last resort when no catalog or source named an album: the file's own
+    // tags (a Soulseek rip usually carries them). With nothing at all the
+    // song is filed as its own single, track 1.
+    const fileAlbum = probed.tags.album?.trim() || undefined
+    const fileYear = (probed.tags.date ?? probed.tags.year)?.match(/\b(19|20)\d{2}\b/)?.[0]
+    const knownAlbum = album?.title ?? hint.albumTitle ?? row.albumTitle ?? fileAlbum
     const discCount = snap.albumTracks
       ? Math.max(1, ...snap.albumTracks.map((t) => t.discNumber ?? 1))
       : undefined
@@ -354,12 +360,12 @@ export function createDownloader(deps: DownloaderDeps) {
           (row.kind === 'album' ? row.artistName : undefined),
         snap.song?.artistName ?? row.artistName,
       ),
-      albumTitle: plainAlbumTitle(album?.title ?? hint.albumTitle ?? row.albumTitle ?? row.title),
+      albumTitle: plainAlbumTitle(knownAlbum ?? row.title),
       title: catalogTrack?.title ?? (row.kind === 'track' ? row.title : title),
-      trackNumber: catalogTrack?.trackNumber ?? trackNo,
+      trackNumber: catalogTrack?.trackNumber ?? (knownAlbum ? trackNo : 1),
       discNumber: catalogTrack?.discNumber ?? hint.discNumber,
       discCount,
-      year: album?.releaseDate ?? row.releaseDate ?? hint.releaseDate ?? undefined,
+      year: album?.releaseDate ?? row.releaseDate ?? hint.releaseDate ?? fileYear,
       isrc:
         catalogTrack?.isrc ??
         hint.isrc ??

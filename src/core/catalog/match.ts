@@ -96,21 +96,34 @@ export function matchingRecordings(
   // Live/acoustic/karaoke versions are excluded -- unless that version is
   // exactly what was asked for ("Supalonely (made popular by BENEE)
   // [Karaoke Version]" from an imported playlist).
+  //
+  // The track's own title ("Kiss - Live") is decisive. An album title is
+  // only a hint -- Drake's "Dark Lane Demo Tapes" is a studio mixtape, not
+  // demos -- so those results are dropped only when a plain one also matched.
   const wantsAlternate = /\b(live|unplugged|acoustic|karaoke|demo)\b/i.test(wanted.title)
   const sameSong = (r: CatalogTrack) =>
     titleMatches(r.title, wanted.title) &&
-    (wantsAlternate || !isAlternateVersionCandidate({ title: r.title, album: r.album?.title }))
+    (wantsAlternate || !isAlternateVersionCandidate({ title: r.title }))
+  const preferPlainAlbums = (found: CatalogTrack[]) => {
+    if (wantsAlternate) return found
+    const plain = found.filter(
+      (r) => !isAlternateVersionCandidate({ title: r.title, album: r.album?.title }),
+    )
+    return plain.length > 0 ? plain : found
+  }
   const strict = results.filter(
     (r) => artistCreditMatches(r.artistName, wanted.artistName) && sameSong(r) && lengthOk(r),
   )
-  if (strict.length > 0 || target == null) return strict
+  if (strict.length > 0 || target == null) return preferPlainAlbums(strict)
   // Renamed/differently-credited artist: accept only with a confirmed length.
-  return results.filter(
-    (r) =>
-      r.durationMs != null &&
-      artistPrefixMatch(r.artistName, wanted.artistName) &&
-      sameSong(r) &&
-      lengthOk(r),
+  return preferPlainAlbums(
+    results.filter(
+      (r) =>
+        r.durationMs != null &&
+        artistPrefixMatch(r.artistName, wanted.artistName) &&
+        sameSong(r) &&
+        lengthOk(r),
+    ),
   )
 }
 

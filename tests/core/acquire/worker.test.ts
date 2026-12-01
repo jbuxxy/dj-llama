@@ -343,3 +343,41 @@ describe('songs no catalog lists (karaoke covers, obscure releases)', () => {
     expect(largerCover('https://other/x.jpg')).toBe('https://other/x.jpg')
   })
 })
+
+describe('album folder when no catalog knows the song', () => {
+  it("uses the file's own album and year tags", async () => {
+    db.findOwnedTrack.mockResolvedValue(null)
+    io.probe.mockResolvedValue({
+      codec: 'mp3',
+      bitrateKbps: 320,
+      durationMs: 180_500,
+      tags: { album: 'Dark Lane Demo Tapes', date: '2020-05-01', track: '10/14' },
+    })
+    const slsk = source('soulseek', [cand('soulseek', 'standard', 'sk')], ['standard'])
+    slsk.download.mockResolvedValueOnce([{ path: '/work/sk.mp3', hint: { trackNumber: 10 } }])
+    await downloader([slsk]).processOne(row())
+    expect(io.writeTagged).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        albumTitle: 'Dark Lane Demo Tapes',
+        year: '2020',
+        trackNumber: 10,
+      }),
+      expect.anything(),
+    )
+  })
+
+  it('with no album anywhere, files the song as its own single, track 1', async () => {
+    db.findOwnedTrack.mockResolvedValue(null)
+    const slsk = source('soulseek', [cand('soulseek', 'standard', 'sk')], ['standard'])
+    slsk.download.mockResolvedValueOnce([{ path: '/work/sk.mp3', hint: { trackNumber: 10 } }])
+    await downloader([slsk]).processOne(row())
+    expect(io.writeTagged).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ albumTitle: 'Song', trackNumber: 1 }),
+      expect.anything(),
+    )
+  })
+})

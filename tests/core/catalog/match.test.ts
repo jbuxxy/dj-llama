@@ -106,3 +106,24 @@ describe('version spellings', () => {
     expect(matchingRecordings(r, { artistName: 'Party Tyme', title: 'Supalonely' })).toHaveLength(0)
   })
 })
+
+describe('album titles are only a hint', () => {
+  const rec = (title: string, album: string, id = album) =>
+    ({ id, title, artistName: 'Drake', album: { id, title: album }, durationMs: 149_000 }) as never
+
+  it('still finds a studio song on an album whose name says "Demo"', () => {
+    const found = matchingRecordings(
+      [rec('Pain 1993 (feat. Playboi Carti)', 'Dark Lane Demo Tapes')],
+      { artistName: 'Drake', title: 'Pain 1993 (with Playboi Carti)' },
+    )
+    expect(found).toHaveLength(1)
+  })
+
+  it('prefers the plain album when a live album also matches', () => {
+    const found = matchingRecordings(
+      [rec('Hold On', 'Live at the O2'), rec('Hold On', 'Nothing Was the Same')],
+      { artistName: 'Drake', title: 'Hold On' },
+    )
+    expect(found.map((r) => r.album?.title)).toEqual(['Nothing Was the Same'])
+  })
+})
