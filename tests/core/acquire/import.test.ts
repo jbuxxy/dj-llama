@@ -1,0 +1,98 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { cleanName, libraryRelativePath, tagArgs, verifyDownloaded } from '@/core/acquire/import'
+import type { QualityRange } from '@/core/acquire/quality'
+
+describe('cleanName (Lidarr rules)', () => {
+  it('uses smart colon replacement and the bad-character table', () => {
+    expect(cleanName('Spider-Man: Into the Spider-Verse')).toBe(
+      'Spider-Man - Into the Spider-Verse',
+    )
+    expect(cleanName('Who? What*')).toBe('Who! What-')
+    expect(cleanName('AC/DC')).toBe('AC+DC')
+    expect(cleanName('"Quoted" <x>|')).toBe('Quoted x')
+    expect(cleanName('Mr.')).toBe('Mr')
+  })
+})
+
+describe('libraryRelativePath', () => {
+  it('matches the existing library layout', () => {
+    expect(
+      libraryRelativePath(
+        {
+          artistName: 'Offset',
+          albumTitle: 'KIARI',
+          title: 'Different Species',
+          trackNumber: 5,
+          year: '2025-08-22',
+        },
+        'mp3',
+      ),
+    ).toBe('Offset/(2025) KIARI/Offset_KIARI_05_Different Species.mp3')
+  })
+
+  it('uses disc-track numbering on multi-disc albums', () => {
+    expect(
+      libraryRelativePath(
+        {
+          artistName: 'Michael Jackson',
+          albumTitle: 'HIStory - Past, Present and Future, Book I',
+          title: 'Man in the Mirror',
+          trackNumber: 8,
+          discNumber: 1,
+          discCount: 2,
+          year: '1995',
+        },
+        'flac',
+      ),
+    ).toBe(
+      'Michael Jackson/(1995) HIStory - Past, Present and Future, Book I/Michael Jackson_HIStory - Past, Present and Future, Book I_01-08_Man in the Mirror.flac',
+    )
+  })
+})
+
+describe('verifyDownloaded', () => {
+  const range: QualityRange = { minimum: 'standard', preferred: 'standard', maximum: 'lossless' }
+
+  it('accepts the right length and an in-range tier', () => {
+    const r = verifyDownloaded(
+      { codec: 'mp3', bitrateKbps: 128, durationMs: 184_346, tags: {} },
+      { range, expectedDurationMs: 184_000 },
+    )
+    expect(r).toEqual({ ok: true, tier: 'standard' })
+  })
+
+  it('rejects a wrong length, a too-low bitrate and an out-of-range tier', () => {
+    expect(
+      verifyDownloaded(
+        { codec: 'mp3', bitrateKbps: 128, durationMs: 240_000, tags: {} },
+        { range, expectedDurationMs: 184_000 },
+      ).ok,
+    ).toBe(false)
+    expect(
+      verifyDownloaded({ codec: 'mp3', bitrateKbps: 64, durationMs: 184_000, tags: {} }, { range })
+        .ok,
+    ).toBe(false)
+    expect(
+      verifyDownloaded({ codec: 'flac', bitDepth: 24, durationMs: 184_000, tags: {} }, { range })
+        .ok,
+    ).toBe(false)
+  })
+})
+
+describe('tagArgs', () => {
+  it('writes only known fields', () => {
+    expect(tagArgs({ artistName: 'A', albumTitle: 'B', title: 'C', isrc: 'X1' })).toEqual([
+      '-metadata',
+      'artist=A',
+      '-metadata',
+      'album_artist=A',
+      '-metadata',
+      'album=B',
+      '-metadata',
+      'title=C',
+      '-metadata',
+      'ISRC=X1',
+    ])
+  })
+})
