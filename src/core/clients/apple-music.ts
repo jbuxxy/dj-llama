@@ -57,7 +57,7 @@ function decodeJwtPayload(token: string): { iss?: string; exp?: number } {
 }
 
 /** Finds and caches the anonymous developer token the web player uses for public catalog reads. */
-async function getDeveloperToken(): Promise<string> {
+export async function getDeveloperToken(): Promise<string> {
   const now = Date.now()
   if (cachedToken && cachedToken.expiresAt - 60_000 > now) return cachedToken.token
 
@@ -114,7 +114,7 @@ type AmpPlaylistResponse = {
   errors?: Array<{ detail?: string; title?: string }>
 }
 
-async function fetchCatalog<T>(path: string, token: string): Promise<T> {
+export async function fetchCatalog<T>(path: string, token: string): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 15_000)
   let res: Response

@@ -1,0 +1,111 @@
+import {
+  artistNamesMatch,
+  censoredTitleMatcher,
+  isAlternateVersionCandidate,
+  normalize,
+  stripFeaturing,
+} from '@/core/targets/playlist-match'
+import type { CatalogTrack } from './types'
+
+// Deciding that a catalog result is the song the user asked for. Shared by
+// every provider so "same song" means the same thing everywhere.
+
+/** Catalogs credit collaborations as one string ("Offset & Gunna", "A, B & C"). */
+export function splitArtists(credit: string): string[] {
+  return credit
+    .split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?|\bwith\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+export function artistCreditMatches(credit: string, wanted: string): boolean {
+  if (artistNamesMatch(credit, wanted)) return true
+  const parts = splitArtists(credit)
+  return splitArtists(wanted).some((w) => parts.some((p) => artistNamesMatch(p, w)))
+}
+
+// Edition/master qualifiers that name the same song, not a different
+// recording type: Apple titles Kool & The Gang's album cut "Celebration
+// (Single Version)", which used to fail the title check and let a later
+// greatest-hits win. Live/remix/acoustic stay distinct (isAlternateVersionCandidate).
+const SAME_SONG_QUALIFIER =
+  /\s*[-([]\s*(single version|album version|radio edit|single edit|original mix|mono|stereo|explicit|clean|(\d{4}\s*)?remaster(ed)?(\s*\d{4})?(\s*version)?)\s*[)\]]?\s*$/i
+
+function songTitle(value: string): string {
+  let s = stripFeaturing(value)
+  for (let i = 0; i < 3; i++) {
+    const next = s.replace(SAME_SONG_QUALIFIER, '').trim()
+    if (next === s || !next) break
+    s = next
+  }
+  return normalize(s)
+}
+
+export function titleMatches(candidate: string, wanted: string): boolean {
+  const c = songTitle(candidate)
+  const w = songTitle(wanted)
+  if (c === w) return true // includes identically-censored titles ("Ni**as in Paris")
+  const censored = censoredTitleMatcher(wanted)
+  return censored ? censored(c) || censored(stripFeaturing(candidate)) : false
+}
+
+const DURATION_TOLERANCE_MS = 3_000
+
+/**
+ * Every catalog result that is the requested song: same artist and title,
+ * not a live/remix/karaoke version, and within 3 s of the requested length
+ * when one is known. A hit is often released as several recordings (original
+ * master, remaster, single edit), each with its own ISRC -- the original
+ * album can sit under any of them (Def Leppard "Hysteria" vs "Hysteria
+ * (Deluxe)", Kool & The Gang "Celebrate!").
+ */
+export function matchingRecordings(
+  results: CatalogTrack[],
+  wanted: { artistName: string; title: string; durationMs?: number },
+): CatalogTrack[] {
+  const matching = results.filter(
+    (r) =>
+      artistCreditMatches(r.artistName, wanted.artistName) &&
+      titleMatches(r.title, wanted.title) &&
+      !isAlternateVersionCandidate({ title: r.title, album: r.album?.title }),
+  )
+  if (wanted.durationMs == null) return matching
+  const target = wanted.durationMs
+  return matching.filter(
+    (r) => r.durationMs == null || Math.abs(r.durationMs - target) <= DURATION_TOLERANCE_MS,
+  )
+}
+
+/**
+ * The best catalog result for (artist, title): same artist and title, not a
+ * live/remix/karaoke version, and -- when the source playlist gave a length
+ * -- within 3 s of it. Null when nothing qualifies.
+ */
+export function pickRecording(
+  results: CatalogTrack[],
+  wanted: { artistName: string; title: string; durationMs?: number },
+): CatalogTrack | null {
+  return matchingRecordings(results, wanted)[0] ?? null
+}
+
+/**
+ * Query texts to try, most specific first. A censored title ("Ni**as In
+ * Paris") returns nothing from catalog search, and a "(feat. X)" credit
+ * narrows results needlessly -- same fallbacks the Plex matcher uses.
+ */
+export function searchQueries(artistName: string, title: string): Array<[string, string]> {
+  const folded = artistName.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const plain = stripFeaturing(title)
+  const out: Array<[string, string]> = [[artistName, title]]
+  if (plain !== title) out.push([artistName, plain])
+  if (title.includes('*')) {
+    const words = plain
+      .split(/\s+/)
+      .filter((w) => !w.includes('*'))
+      .join(' ')
+    if (words) out.push([folded, words])
+  } else if (folded !== artistName) {
+    out.push([folded, plain])
+  }
+  return out
+}
