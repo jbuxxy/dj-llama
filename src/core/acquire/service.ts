@@ -6,6 +6,7 @@ import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
 import type { DownloadRow } from '@/db/queries/downloads'
 import { getSettings } from '@/db/queries/settings'
+import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
 import type { QualityRange, QualityTier } from './quality'
 import { createSourceHealth } from './resilience'
 import { createDeezerSource } from './sources/deezer'
@@ -80,18 +81,84 @@ export function createDownloaderService(deps: {
     )
   }
 
+  // Where Plex sees DJ Llama's music folder: the admin's override if set,
+  // otherwise detected by matching artist folders (plex-folder.ts). Cached;
+  // a miss is retried sooner in case the folder was just empty.
+  type PlexFolderStatus = {
+    plexPath: string | null
+    sectionKeys: string[]
+    sectionTitle?: string
+    source: 'manual' | 'detected' | 'none'
+    problem?: string
+  }
+  let plexFolderCache: { key: string; at: number; value: PlexFolderStatus } | null = null
+
+  async function plexFolder(s: Settings, fresh = false): Promise<PlexFolderStatus> {
+    if (!s.plexAdminUrl || !s.plexAdminToken) {
+      return { plexPath: null, sectionKeys: [], source: 'none', problem: 'Plex is not connected.' }
+    }
+    if (!s.musicRootPath) {
+      return { plexPath: null, sectionKeys: [], source: 'none', problem: 'No music folder set.' }
+    }
+    const key = JSON.stringify([s.plexAdminUrl, s.musicRootPath, s.plexMusicRootPath])
+    const ttl = plexFolderCache?.value.plexPath ? 6 * 60 * 60_000 : 10 * 60_000
+    if (!fresh && plexFolderCache?.key === key && Date.now() - plexFolderCache.at < ttl) {
+      return plexFolderCache.value
+    }
+    const plex = createPlexClient(s.plexAdminUrl, s.plexAdminToken)
+    let value: PlexFolderStatus
+    try {
+      const sections = await plex.getMusicSections()
+      if (s.plexMusicRootPath) {
+        const manual = s.plexMusicRootPath.replace(/\/+$/, '')
+        const owning = sections.filter((sec) =>
+          sec.locations.some((l) => manual === l || manual.startsWith(`${l.replace(/\/+$/, '')}/`)),
+        )
+        value = {
+          plexPath: manual,
+          sectionKeys: owning.length ? owning.map((x) => x.key) : (s.plexMusicSectionIds ?? []),
+          sectionTitle: owning[0]?.title,
+          source: 'manual',
+        }
+      } else {
+        const match = await detectPlexMusicFolder({
+          local: await localFolders(s.musicRootPath).catch(() => []),
+          sections,
+          listPlexFolders: plex.listFolders,
+        })
+        value = match
+          ? {
+              plexPath: match.plexPath,
+              sectionKeys: [match.sectionKey],
+              sectionTitle: match.sectionTitle,
+              source: 'detected',
+            }
+          : {
+              plexPath: null,
+              sectionKeys: [],
+              source: 'none',
+              problem:
+                "Couldn't find this folder in any Plex music library yet. New music still arrives; Plex just picks it up on its next scheduled scan.",
+            }
+      }
+    } catch (err) {
+      value = { plexPath: null, sectionKeys: [], source: 'none', problem: `Plex: ${errMsg(err)}` }
+    }
+    plexFolderCache = { key, at: Date.now(), value }
+    return value
+  }
+
   async function scanInPlex(s: Settings, files: string[]) {
-    if (!s.plexAdminUrl || !s.plexAdminToken || !s.musicRootPath || !s.plexMusicRootPath) return
-    const sections = s.plexMusicSectionIds?.length ? s.plexMusicSectionIds : []
-    if (sections.length === 0) return
+    const target = await plexFolder(s)
+    if (!target.plexPath || !s.musicRootPath || !s.plexAdminUrl || !s.plexAdminToken) return
     const plex = createPlexClient(s.plexAdminUrl, s.plexAdminToken)
     const folders = new Set(
       files.map((f) =>
-        dirname(f).replace(s.musicRootPath as string, s.plexMusicRootPath as string),
+        toPlexPath(dirname(f), s.musicRootPath as string, target.plexPath as string),
       ),
     )
     for (const folder of folders) {
-      for (const section of sections) {
+      for (const section of target.sectionKeys) {
         await plex
           .refreshSectionPath(section, folder)
           .catch((err) => console.warn(`[downloader] Plex scan of ${folder} failed:`, errMsg(err)))
@@ -145,6 +212,13 @@ export function createDownloaderService(deps: {
     async isEnabled(): Promise<boolean> {
       const s = await settings()
       return Boolean(s?.downloaderEnabled && s.musicRootPath)
+    },
+
+    /** Where Plex sees the music folder (for Settings); `fresh` re-detects now. */
+    async plexFolder(fresh = false) {
+      const s = await settings()
+      if (!s) return { plexPath: null, sectionKeys: [], source: 'none' as const }
+      return plexFolder(s, fresh)
     },
 
     /** Circuit-breaker state per source (sidelined, needs attention, last error). */

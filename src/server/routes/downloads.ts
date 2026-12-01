@@ -142,6 +142,11 @@ export function downloadsRoutes(deps: AppDependencies) {
     return c.json(deps.downloaderService?.sourceHealth() ?? {})
   })
 
+  router.get('/api/v1/downloads/plex-folder', guard, async (c) => {
+    if (!deps.downloaderService) return c.json({ plexPath: null, sectionKeys: [], source: 'none' })
+    return c.json(await deps.downloaderService.plexFolder(c.req.query('fresh') === '1'))
+  })
+
   router.get('/api/v1/downloads/sources/test', guard, async (c) => {
     if (!deps.downloaderService) return c.json({})
     return c.json(await deps.downloaderService.testSources())

@@ -36,6 +36,7 @@ describe('createPlexSource()', () => {
       getFavoriteTracks: vi.fn().mockResolvedValue([]),
       getServerName: vi.fn().mockResolvedValue(null),
       refreshSectionPath: vi.fn(),
+      listFolders: vi.fn(),
       testConnection: vi.fn().mockResolvedValue({ success: true, message: 'Connected' }),
     }
     vi.mocked(createPlexClient).mockReturnValue(client)

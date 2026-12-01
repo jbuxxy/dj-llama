@@ -1548,6 +1548,14 @@ export const cancelDownloadApi = (id: number) =>
   fetchApi<void>(`/downloads/${id}/cancel`, { method: 'POST' })
 export const testDownloaderSources = () =>
   fetchApi<Record<string, { success: boolean; message: string }>>('/downloads/sources/test')
+export type PlexFolderStatus = {
+  plexPath: string | null
+  sectionTitle?: string
+  source: 'manual' | 'detected' | 'none'
+  problem?: string
+}
+export const getPlexFolder = (fresh = false) =>
+  fetchApi<PlexFolderStatus>(`/downloads/plex-folder${fresh ? '?fresh=1' : ''}`)
 export const queueDownloadApi = (body: { artistName: string; title: string }) =>
   fetchApi<{ outcome: string; downloadId?: number; kind?: string }>('/downloads/queue', {
     method: 'POST',

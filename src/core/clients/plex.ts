@@ -34,7 +34,12 @@ export type PlexRecentlyAddedAlbum = {
 
 type PlexSectionsResponse = {
   MediaContainer: {
-    Directory: Array<{ key: string; type: string; title: string }>
+    Directory: Array<{
+      key: string
+      type: string
+      title: string
+      Location?: Array<{ id?: number; path: string }>
+    }>
   }
 }
 
@@ -145,6 +150,8 @@ export type PlexOwnedTrack = {
 export type PlexMusicSection = {
   key: string
   title: string
+  /** Folders this library reads, as Plex's own filesystem sees them. */
+  locations: string[]
 }
 
 export type PlexClient = {
@@ -173,6 +180,7 @@ export type PlexClient = {
   getServerName: () => Promise<string | null>
   /** Ask Plex to scan just one folder of a library section (after the downloader imports files). */
   refreshSectionPath: (sectionId: string, path: string) => Promise<void>
+  listFolders: (path: string) => Promise<string[]>
   testConnection: () => Promise<ServiceTestResult>
 }
 
@@ -271,7 +279,18 @@ export function createPlexClient(
     return res.MediaContainer.Directory.filter((d) => d.type === 'artist').map((d) => ({
       key: d.key,
       title: d.title,
+      locations: (d.Location ?? []).map((l) => l.path),
     }))
+  }
+
+  // Plex's own folder browser (the one its "Add folder" dialog uses): names
+  // of the sub-folders of `path` on the Plex server's filesystem.
+  async function listFolders(path: string): Promise<string[]> {
+    const key = Buffer.from(path).toString('base64')
+    const res = await get<{ MediaContainer: { Path?: Array<{ title: string }> } }>(
+      `/services/browse/${key}?includeFiles=0`,
+    )
+    return (res.MediaContainer.Path ?? []).map((p) => p.title)
   }
 
   async function getMusicSectionId(): Promise<string> {
@@ -818,6 +837,7 @@ export function createPlexClient(
     getFavoriteTracks,
     getServerName,
     refreshSectionPath,
+    listFolders,
     testConnection,
   }
 }

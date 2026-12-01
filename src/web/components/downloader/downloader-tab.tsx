@@ -6,6 +6,7 @@ import {
   cancelDownloadApi,
   type DownloadRecord,
   type DownloadStatus,
+  getPlexFolder,
   listDownloadsApi,
   retryDownloadApi,
   testDownloaderSources,
@@ -97,6 +98,7 @@ export function DownloaderTab({
   const [musicRoot, setMusicRoot] = useState(settings.musicRootPath ?? '/music')
   const [plexRoot, setPlexRoot] = useState(settings.plexMusicRootPath ?? '')
   const [workPath, setWorkPath] = useState(settings.downloaderWorkPath ?? '/downloads/djllama')
+  const qc = useQueryClient()
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResults, setTestResults] = useState<Record<
@@ -156,6 +158,7 @@ export function DownloaderTab({
         downloaderWorkPath: workPath || null,
       })
       toast.success('Downloader settings saved')
+      await qc.invalidateQueries({ queryKey: ['plex-folder'] })
       onSaved()
     } catch (err) {
       toast.error(`Failed to save: ${err instanceof Error ? err.message : 'unknown error'}`)
@@ -350,22 +353,13 @@ export function DownloaderTab({
 
       <CollapsibleCard
         title="Folders"
-        subtitle="Paths differ because DJ Llama and Plex each see your drives under their own names."
+        subtitle="Where finished music goes. Plex's view of the same folder is found automatically."
       >
         <div className="divide-y divide-border">
           <Row label="Music Library" help="Where finished music is saved, as DJ Llama sees it.">
             <Input value={musicRoot} onChange={(e) => setMusicRoot(e.target.value)} />
           </Row>
-          <Row
-            label="Same Folder in Plex"
-            help="The same folder as Plex sees it, so Plex picks up new files right away."
-          >
-            <Input
-              value={plexRoot}
-              onChange={(e) => setPlexRoot(e.target.value)}
-              placeholder="/data/music"
-            />
-          </Row>
+          <PlexFolderRow value={plexRoot} onChange={setPlexRoot} />
           <Row
             label="Work Folder"
             help="Downloads are assembled and checked here, then moved into the library, so half-finished files never reach Plex."
@@ -382,6 +376,76 @@ export function DownloaderTab({
       </div>
 
       <DownloadsList />
+    </div>
+  )
+}
+
+// --- Plex's view of the music folder ---------------------------------------
+
+/**
+ * Plex sees the music folder under its own path; DJ Llama finds it by
+ * matching artist folders, so this is normally hands-off. The manual field
+ * is only for when detection can't work.
+ */
+function PlexFolderRow({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [manual, setManual] = useState(value !== '')
+  const { data, isFetching, refetch } = useQuery({
+    queryKey: ['plex-folder'],
+    queryFn: () => getPlexFolder(),
+  })
+  const detected = data?.source === 'detected' && data.plexPath
+  return (
+    <div className="py-3 last:pb-0 space-y-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          <p className="text-sm text-text">Plex</p>
+          <p className="text-xs text-muted mt-0.5">
+            So Plex picks up new files right away instead of on its next scan.
+          </p>
+        </div>
+        <div className="sm:w-80 shrink-0 text-xs">
+          {manual ? (
+            <Input
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              placeholder="The same folder, as Plex sees it"
+              aria-label="Music folder as Plex sees it"
+            />
+          ) : isFetching && !data ? (
+            <p className="text-muted">Looking for it in Plex...</p>
+          ) : detected ? (
+            <p className="text-approve">
+              Found: Plex library "{data.sectionTitle}" at <code>{data.plexPath}</code>
+            </p>
+          ) : (
+            <p className="text-reject flex gap-1.5">
+              <AlertCircle size={14} className="shrink-0 mt-px" aria-hidden="true" />
+              {data?.problem ?? 'Not found in Plex.'}
+            </p>
+          )}
+          <div className="flex gap-3 mt-1.5">
+            {!manual && (
+              <button
+                type="button"
+                className="text-muted hover:text-text underline-offset-2 hover:underline"
+                onClick={() => getPlexFolder(true).then(() => refetch())}
+              >
+                Check again
+              </button>
+            )}
+            <button
+              type="button"
+              className="text-muted hover:text-text underline-offset-2 hover:underline"
+              onClick={() => {
+                if (manual) onChange('')
+                setManual(!manual)
+              }}
+            >
+              {manual ? 'Detect automatically' : 'Set manually'}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
