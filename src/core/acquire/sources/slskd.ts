@@ -1,0 +1,326 @@
+import { stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { titleMatches } from '@/core/catalog/match'
+import { stripFeaturing } from '@/core/targets/playlist-match'
+import { errMsg } from '@/core/validation'
+import { type QualityTier, tierOf, tierRank } from '../quality'
+import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
+
+// Soulseek through slskd's REST API. Searches are peer-to-peer and slow to
+// settle (results trickle in for ~15 s), files are whatever peers share --
+// so every candidate is checked against the wanted song (title, length
+// within 3 s, real audio extension) and quality is read from the file's own
+// reported format/bitrate/bit depth. slskd saves finished files to
+// <downloadsDir>/<remote parent folder>/<file>; DJ Llama mounts that folder
+// at the same path slskd sees it.
+
+const AUDIO_EXT = new Set(['mp3', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'alac', 'wav'])
+const SEARCH_TIMEOUT_MS = 20_000
+const POLL_MS = 2_000
+const DOWNLOAD_STALL_MS = 5 * 60_000
+const DOWNLOAD_MAX_MS = 30 * 60_000
+const DURATION_TOLERANCE_S = 3
+const MAX_CANDIDATES = 8
+
+type SlskFile = {
+  filename: string
+  size: number
+  bitRate?: number
+  bitDepth?: number
+  length?: number // seconds
+  extension?: string
+  isLocked?: boolean
+}
+type SlskResponse = {
+  username: string
+  hasFreeUploadSlot: boolean
+  uploadSpeed: number
+  queueLength: number
+  files: SlskFile[]
+}
+type Transfer = {
+  filename: string
+  state: string
+  percentComplete?: number
+  bytesTransferred?: number
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+/** Remote paths use backslashes: "@@abc\\Music\\Artist\\Album\\01 - Song.flac". */
+export function remoteParts(filename: string): { dir: string; base: string } {
+  const parts = filename.split(/[\\/]/)
+  const base = parts.pop() ?? filename
+  return { dir: parts.pop() ?? '', base }
+}
+
+function extOf(file: SlskFile): string {
+  return (file.extension || remoteParts(file.filename).base.split('.').pop() || '').toLowerCase()
+}
+
+export function fileTier(file: SlskFile): QualityTier | null {
+  const ext = extOf(file)
+  if (!AUDIO_EXT.has(ext)) return null
+  const codec = ext === 'm4a' ? 'aac' : ext === 'ogg' ? 'vorbis' : ext
+  return tierOf({ codec, bitrateKbps: file.bitRate, bitDepth: file.bitDepth })
+}
+
+/** "03 - Artist - Song Title (feat. X).flac" -> "Song Title (feat. X)" */
+export function titleFromFilename(base: string, artistName: string): string {
+  let t = base.replace(/\.[^.]+$/, '')
+  t = t.replace(/^\s*(\d{1,3}|[a-d]\d{1,2})[\s.\-_)]+/i, '') // track number
+  const artistPrefix = new RegExp(
+    `^${artistName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*-\\s*`,
+    'i',
+  )
+  t = t.replace(artistPrefix, '')
+  return t.replace(/_/g, ' ').trim()
+}
+
+function peerScore(r: SlskResponse): number {
+  // Free slot first, then speed, then short queue.
+  return (r.hasFreeUploadSlot ? 1e12 : 0) + r.uploadSpeed - r.queueLength * 1e6
+}
+
+export function trackCandidates(responses: SlskResponse[], wanted: Wanted): SourceCandidate[] {
+  const found: Array<SourceCandidate & { score: number }> = []
+  for (const r of responses) {
+    for (const file of r.files) {
+      if (file.isLocked) continue
+      const tier = fileTier(file)
+      if (!tier) continue
+      const { base: fname } = remoteParts(file.filename)
+      if (!titleMatches(titleFromFilename(fname, wanted.artistName), wanted.title)) continue
+      if (
+        wanted.durationMs &&
+        file.length &&
+        Math.abs(file.length - wanted.durationMs / 1000) > DURATION_TOLERANCE_S
+      ) {
+        continue
+      }
+      found.push({
+        source: 'soulseek',
+        tier,
+        label: `Soulseek ${r.username}: ${fname}`,
+        ref: { username: r.username, files: [{ filename: file.filename, size: file.size }] },
+        score: peerScore(r),
+      })
+    }
+  }
+  return found
+    .sort((a, b) => tierRank(b.tier) - tierRank(a.tier) || b.score - a.score)
+    .slice(0, MAX_CANDIDATES)
+    .map(({ score: _score, ...c }) => c)
+}
+
+export function albumCandidates(responses: SlskResponse[], wanted: Wanted): SourceCandidate[] {
+  const expected = wanted.tracks ?? []
+  const found: Array<SourceCandidate & { score: number }> = []
+  for (const r of responses) {
+    const byDir = new Map<string, SlskFile[]>()
+    for (const file of r.files) {
+      if (file.isLocked || !fileTier(file)) continue
+      const dir = file.filename.slice(
+        0,
+        file.filename.length - remoteParts(file.filename).base.length,
+      )
+      byDir.set(dir, [...(byDir.get(dir) ?? []), file])
+    }
+    for (const [dir, files] of byDir) {
+      const titles = files.map((fl) =>
+        titleFromFilename(remoteParts(fl.filename).base, wanted.artistName),
+      )
+      // Must contain the song that triggered the album fetch...
+      if (
+        wanted.wantedTrackTitle &&
+        !titles.some((t) => titleMatches(t, wanted.wantedTrackTitle as string))
+      ) {
+        continue
+      }
+      // ...and look like the same album: at least 80% of the expected tracklist present.
+      if (expected.length > 0) {
+        const hits = expected.filter((e) => titles.some((t) => titleMatches(t, e.title))).length
+        if (hits / expected.length < 0.8) continue
+        // A box set / super deluxe folder is a different release, even if it
+        // contains the album (confirmed: a 51-file Appetite Super Deluxe
+        // outranked the plain 12-track album).
+        if (files.length > expected.length * 1.5 + 2) continue
+      }
+      // An album's quality is its worst file.
+      const tiers = files.map((fl) => fileTier(fl) as QualityTier)
+      const tier = tiers.reduce((lo, t) => (tierRank(t) < tierRank(lo) ? t : lo))
+      found.push({
+        source: 'soulseek',
+        tier,
+        label: `Soulseek ${r.username}: ${remoteParts(dir.replace(/[\\/]$/, '')).base} (${files.length} files)`,
+        ref: {
+          username: r.username,
+          files: files.map((fl) => ({ filename: fl.filename, size: fl.size })),
+        },
+        score: peerScore(r),
+      })
+    }
+  }
+  return found
+    .sort((a, b) => tierRank(b.tier) - tierRank(a.tier) || b.score - a.score)
+    .slice(0, MAX_CANDIDATES)
+    .map(({ score: _score, ...c }) => c)
+}
+
+export function createSlskdSource(opts: {
+  baseUrl: string
+  apiKey?: string
+  /** Where slskd's "complete" folder is mounted inside DJ Llama. */
+  downloadsDir: string
+  fetchImpl?: typeof fetch
+}): AcquireSource {
+  const f = opts.fetchImpl ?? fetch
+  const base = opts.baseUrl.replace(/\/+$/, '')
+
+  async function api<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await f(`${base}/api/v0${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(opts.apiKey ? { 'X-API-Key': opts.apiKey } : {}),
+        ...(init?.headers ?? {}),
+      },
+    })
+    if (!res.ok) throw new Error(`slskd ${path}: HTTP ${res.status}`)
+    const text = await res.text()
+    return (text ? JSON.parse(text) : undefined) as T
+  }
+
+  async function runSearch(searchText: string): Promise<SlskResponse[]> {
+    const id = crypto.randomUUID()
+    await api('/searches', {
+      method: 'POST',
+      body: JSON.stringify({
+        id,
+        searchText,
+        searchTimeout: SEARCH_TIMEOUT_MS,
+        filterResponses: true,
+        minimumResponseFileCount: 1,
+        responseLimit: 200,
+        fileLimit: 5000,
+      }),
+    })
+    const deadline = Date.now() + SEARCH_TIMEOUT_MS + 10_000
+    while (Date.now() < deadline) {
+      await sleep(POLL_MS)
+      const s = await api<{ isComplete?: boolean; state?: string }>(`/searches/${id}`)
+      if (s?.isComplete || s?.state?.startsWith('Completed')) break
+    }
+    const responses = await api<SlskResponse[]>(`/searches/${id}/responses`)
+    await api(`/searches/${id}`, { method: 'DELETE' }).catch(() => {})
+    return responses ?? []
+  }
+
+  function queryText(...parts: string[]): string {
+    // Soulseek matches on whole words; punctuation and feat. credits only hurt.
+    return parts
+      .map((p) => stripFeaturing(p))
+      .join(' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  async function waitForTransfers(
+    username: string,
+    filenames: string[],
+    onProgress?: (percent: number) => void,
+  ): Promise<void> {
+    const started = Date.now()
+    let lastProgressAt = Date.now()
+    let lastBytes = -1
+    const wanted = new Set(filenames)
+    for (;;) {
+      await sleep(POLL_MS)
+      const res = await api<{ directories?: Array<{ files?: Transfer[] }> }>(
+        `/transfers/downloads/${encodeURIComponent(username)}`,
+      )
+      const transfers = (res?.directories ?? [])
+        .flatMap((d) => d.files ?? [])
+        .filter((t) => wanted.has(t.filename))
+      const failed = transfers.find((t) =>
+        /Completed, (Errored|Rejected|TimedOut|Cancelled)/.test(t.state),
+      )
+      if (failed)
+        throw new Error(
+          `Soulseek transfer ${failed.state.replace('Completed, ', '').toLowerCase()}`,
+        )
+      const done = transfers.filter((t) => t.state === 'Completed, Succeeded').length
+      const bytes = transfers.reduce((n, t) => n + (t.bytesTransferred ?? 0), 0)
+      const pct =
+        transfers.reduce((n, t) => n + (t.percentComplete ?? 0), 0) / Math.max(1, wanted.size)
+      onProgress?.(Math.min(99, Math.round(pct)))
+      if (done === wanted.size) return
+      if (bytes !== lastBytes) {
+        lastBytes = bytes
+        lastProgressAt = Date.now()
+      }
+      if (Date.now() - lastProgressAt > DOWNLOAD_STALL_MS)
+        throw new Error('Soulseek transfer stalled')
+      if (Date.now() - started > DOWNLOAD_MAX_MS) throw new Error('Soulseek transfer timed out')
+    }
+  }
+
+  return {
+    id: 'soulseek',
+
+    async deliverable() {
+      return ['standard', 'high', 'lossless', 'hires']
+    },
+
+    async search(wanted) {
+      if (wanted.kind === 'track') {
+        const responses = await runSearch(queryText(wanted.artistName, wanted.title))
+        return trackCandidates(responses, wanted)
+      }
+      const responses = await runSearch(queryText(wanted.artistName, wanted.title))
+      return albumCandidates(responses, wanted)
+    },
+
+    async download(candidate, _destDir, onProgress) {
+      const username = candidate.ref.username as string
+      const files = candidate.ref.files as Array<{ filename: string; size: number }>
+      await api(`/transfers/downloads/${encodeURIComponent(username)}`, {
+        method: 'POST',
+        body: JSON.stringify(files),
+      })
+      await waitForTransfers(
+        username,
+        files.map((fl) => fl.filename),
+        onProgress,
+      )
+      const out: DownloadedFile[] = []
+      for (const fl of files) {
+        const { dir, base: fname } = remoteParts(fl.filename)
+        const path = join(opts.downloadsDir, dir, fname)
+        // slskd appends a suffix on name collisions; fall back to a lookup if needed.
+        await stat(path).catch(() => {
+          throw new Error(`Soulseek file not found where expected: ${basename(path)}`)
+        })
+        out.push({ path })
+      }
+      onProgress?.(100)
+      return out
+    },
+
+    async testConnection() {
+      try {
+        const app = await api<{ server?: { state?: string }; version?: { current?: string } }>(
+          '/application',
+        )
+        const state = app?.server?.state ?? 'unknown'
+        return {
+          success: /Connected/i.test(state),
+          message: `slskd ${app?.version?.current ?? ''} -- Soulseek ${state}`.trim(),
+        }
+      } catch (err) {
+        return { success: false, message: errMsg(err) }
+      }
+    },
+  }
+}
