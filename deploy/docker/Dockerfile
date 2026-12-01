@@ -92,9 +92,16 @@ COPY deploy/docker/spotify_bridge.py /app/spotify_bridge.py
 # playlist read is shelled out to via its own bridge script and venv --
 # isolated from the spotify-scraper venv so the two scrapers' dependency
 # trees never collide.
+# The same venv also carries yt-dlp for the built-in downloader's YouTube
+# source (core/acquire/sources/youtube.ts), which replaces the lidatube
+# container. Unpinned on purpose: YouTube breaks old yt-dlp releases within
+# weeks (confirmed: a July build got HTTP 403 in December), so each image
+# build takes the current one. [default] pulls in yt-dlp-ejs, which runs
+# YouTube's player JS through Bun (already the runtime here).
 RUN python3 -m venv /opt/youtube-music-venv && \
-    /opt/youtube-music-venv/bin/pip install --no-cache-dir ytmusicapi==1.12.1
+    /opt/youtube-music-venv/bin/pip install --no-cache-dir ytmusicapi==1.12.1 "yt-dlp[default]"
 ENV YOUTUBE_MUSIC_SCRAPER_PYTHON=/opt/youtube-music-venv/bin/python3
+ENV YTDLP_PATH=/opt/youtube-music-venv/bin/yt-dlp
 COPY deploy/docker/youtube_music_bridge.py /app/youtube_music_bridge.py
 
 ENV NODE_ENV=production

@@ -94,6 +94,64 @@ def cmd_playlist(client, args):
     }
 
 
+def _song(t):
+    # Search results give album as {name, id}; get_album's tracks give a bare title string.
+    album = t.get("album") or {}
+    if isinstance(album, str):
+        album = {"name": album}
+    return {
+        "videoId": t.get("videoId"),
+        "title": t.get("title"),
+        "artists": [a["name"] for a in (t.get("artists") or []) if a.get("name")],
+        "albumTitle": album.get("name"),
+        "albumId": album.get("id"),
+        "durationSeconds": t.get("duration_seconds"),
+        "videoType": t.get("videoType"),
+        "trackNumber": t.get("trackNumber"),
+        "coverUrl": _thumbnail_url(t.get("thumbnails")),
+    }
+
+
+def cmd_search(client, args):
+    """Song or album search for the built-in downloader's YouTube source
+    (ported from lidatube: album search first, then songs)."""
+    if args.kind == "albums":
+        results = client.search(args.query, filter="albums", limit=args.limit)
+        return {
+            "albums": [
+                {
+                    "browseId": r.get("browseId"),
+                    "title": r.get("title"),
+                    "artists": [a["name"] for a in (r.get("artists") or []) if a.get("name")],
+                    "year": r.get("year"),
+                    "type": r.get("type"),
+                    "coverUrl": _thumbnail_url(r.get("thumbnails")),
+                }
+                for r in results
+                if r.get("browseId")
+            ]
+        }
+    results = client.search(args.query, filter="songs", limit=args.limit)
+    return {"songs": [_song(r) for r in results if r.get("videoId")]}
+
+
+def cmd_album(client, args):
+    album = client.get_album(args.value)
+    tracks = []
+    for i, t in enumerate(album.get("tracks") or []):
+        song = _song(t)
+        song["trackNumber"] = song.get("trackNumber") or i + 1
+        song["albumTitle"] = album.get("title")
+        tracks.append(song)
+    return {
+        "title": album.get("title"),
+        "artists": [a["name"] for a in (album.get("artists") or []) if a.get("name")],
+        "year": album.get("year"),
+        "coverUrl": _thumbnail_url(album.get("thumbnails")),
+        "tracks": tracks,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -102,11 +160,23 @@ def main():
     p_playlist.add_argument("value")
     p_playlist.add_argument("--max-tracks", type=int, default=500, dest="max_tracks")
 
+    p_search = sub.add_parser("search")
+    p_search.add_argument("query")
+    p_search.add_argument("--kind", choices=["songs", "albums"], default="songs")
+    p_search.add_argument("--limit", type=int, default=10)
+
+    p_album = sub.add_parser("album")
+    p_album.add_argument("value")
+
     args = parser.parse_args()
     client = YTMusic()
     try:
         if args.command == "playlist":
             result = cmd_playlist(client, args)
+        elif args.command == "search":
+            result = cmd_search(client, args)
+        elif args.command == "album":
+            result = cmd_album(client, args)
         else:
             raise ValueError(f"unknown command {args.command}")
     except (YTMusicServerError, PlaylistNotFoundError) as exc:

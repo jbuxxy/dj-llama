@@ -1,0 +1,275 @@
+import { execFile, spawn } from 'node:child_process'
+import { mkdir, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import PQueue from 'p-queue'
+import { artistCreditMatches, titleMatches } from '@/core/catalog/match'
+import { stripFeaturing } from '@/core/targets/playlist-match'
+import { errMsg } from '@/core/validation'
+import type { AcquireSource, DownloadedFile, SourceCandidate } from '../types'
+
+// YouTube source, replacing the lidatube container: YouTube Music search via
+// the ytmusicapi bridge (album first for album fetches, then songs -- the
+// same order lidatube used), downloads via yt-dlp. Always the 'standard'
+// tier (~128 kbps AAC, taken as-is with no re-encode), and the lowest
+// source priority: used when Deezer and Soulseek both miss -- which is
+// exactly the regional/new music (BabyNyca, Sonsi) the others lack.
+
+const PYTHON = process.env.YOUTUBE_MUSIC_SCRAPER_PYTHON ?? 'python3'
+const BRIDGE = process.env.YOUTUBE_MUSIC_BRIDGE_SCRIPT ?? '/app/youtube_music_bridge.py'
+const YTDLP = process.env.YTDLP_PATH ?? 'yt-dlp'
+const DURATION_TOLERANCE_S = 3
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000
+const queue = new PQueue({ concurrency: 2 })
+
+type BridgeSong = {
+  videoId: string
+  title: string
+  artists: string[]
+  albumTitle?: string | null
+  durationSeconds?: number | null
+  videoType?: string | null
+  trackNumber?: number | null
+  coverUrl?: string | null
+}
+type BridgeAlbumHit = {
+  browseId: string
+  title: string
+  artists: string[]
+  type?: string
+  year?: string
+}
+type BridgeAlbum = {
+  title: string
+  artists: string[]
+  year?: string
+  coverUrl?: string
+  tracks: BridgeSong[]
+}
+
+function bridge<T>(args: string[]): Promise<T> {
+  return queue.add(
+    () =>
+      new Promise<T>((resolve, reject) => {
+        execFile(
+          PYTHON,
+          [BRIDGE, ...args],
+          { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 },
+          (err, stdout, stderr) => {
+            if (err) {
+              let message = stderr.trim() || errMsg(err)
+              try {
+                message = (JSON.parse(stderr) as { error?: string }).error ?? message
+              } catch {}
+              reject(new Error(`YouTube Music: ${message}`))
+              return
+            }
+            try {
+              resolve(JSON.parse(stdout) as T)
+            } catch (parseErr) {
+              reject(new Error(`YouTube Music bridge returned invalid JSON: ${errMsg(parseErr)}`))
+            }
+          },
+        )
+      }),
+  ) as Promise<T>
+}
+
+export function songMatches(
+  song: BridgeSong,
+  wanted: { artistName: string; title: string; durationMs?: number },
+) {
+  if (!artistCreditMatches(song.artists.join(', '), wanted.artistName)) return false
+  if (!titleMatches(song.title, wanted.title)) return false
+  if (wanted.durationMs && song.durationSeconds) {
+    return Math.abs(song.durationSeconds - wanted.durationMs / 1000) <= DURATION_TOLERANCE_S
+  }
+  return true
+}
+
+/** Official audio ("ATV") before music videos, which can carry intros/skits. */
+const officialFirst = (a: BridgeSong, b: BridgeSong) =>
+  Number(b.videoType === 'MUSIC_VIDEO_TYPE_ATV') - Number(a.videoType === 'MUSIC_VIDEO_TYPE_ATV')
+
+export function createYoutubeSource(): AcquireSource {
+  function query(...parts: string[]) {
+    // Punctuation is stripped: YouTube treats "-word" as an exclusion
+    // operator, so "Cypher A -RAPSTAR 2026-" hid the very song searched for.
+    return parts
+      .map((p) => stripFeaturing(p))
+      .join(' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  async function downloadVideo(videoId: string, dest: string): Promise<string> {
+    const outTemplate = `${dest}.%(ext)s`
+    await new Promise<void>((resolve, reject) => {
+      const proc = spawn(
+        YTDLP,
+        [
+          '-f',
+          'bestaudio[ext=m4a]/bestaudio',
+          '--no-playlist',
+          // YouTube extraction needs a JS runtime (yt-dlp EJS); Bun is already
+          // in the image, so point yt-dlp at the one running DJ Llama.
+          '--js-runtimes',
+          `bun:${process.execPath}`,
+          '--no-progress',
+          '--quiet',
+          '-o',
+          outTemplate,
+          `https://music.youtube.com/watch?v=${videoId}`,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] },
+      )
+      let stderr = ''
+      proc.stderr.on('data', (d) => {
+        stderr += String(d)
+      })
+      const timer = setTimeout(() => proc.kill('SIGKILL'), DOWNLOAD_TIMEOUT_MS)
+      proc.on('error', (err) => {
+        clearTimeout(timer)
+        reject(err)
+      })
+      proc.on('close', (code) => {
+        clearTimeout(timer)
+        if (code === 0) resolve()
+        else reject(new Error(`yt-dlp failed (${code}): ${stderr.trim().split('\n').pop() ?? ''}`))
+      })
+    })
+    const dir = dest.slice(0, dest.lastIndexOf('/'))
+    const prefix = dest.slice(dest.lastIndexOf('/') + 1)
+    const file = (await readdir(dir)).find(
+      (f) => f.startsWith(`${prefix}.`) && !f.endsWith('.part'),
+    )
+    if (!file) throw new Error('yt-dlp finished but produced no file')
+    return join(dir, file)
+  }
+
+  return {
+    id: 'youtube',
+
+    async deliverable() {
+      return ['standard']
+    },
+
+    async search(wanted) {
+      if (wanted.kind === 'track') {
+        const res = await bridge<{ songs: BridgeSong[] }>([
+          'search',
+          query(wanted.artistName, wanted.title),
+          '--limit',
+          '20',
+        ])
+        const hit = res.songs.filter((s) => songMatches(s, wanted)).sort(officialFirst)[0]
+        if (!hit) return []
+        return [
+          {
+            source: 'youtube',
+            tier: 'standard',
+            label: `YouTube Music: ${hit.artists.join(', ')} - ${hit.title}`,
+            ref: {
+              videos: [
+                {
+                  videoId: hit.videoId,
+                  title: hit.title,
+                  artists: hit.artists,
+                  album: hit.albumTitle,
+                },
+              ],
+            },
+          },
+        ]
+      }
+
+      const res = await bridge<{ albums: BridgeAlbumHit[] }>([
+        'search',
+        query(wanted.artistName, wanted.title),
+        '--kind',
+        'albums',
+        '--limit',
+        '10',
+      ])
+      const hit = res.albums.find(
+        (a) =>
+          titleMatches(a.title, wanted.title) &&
+          artistCreditMatches(a.artists.join(', '), wanted.artistName),
+      )
+      if (!hit) return []
+      const album = await bridge<BridgeAlbum>(['album', hit.browseId])
+      if (
+        wanted.wantedTrackTitle &&
+        !album.tracks.some((t) => titleMatches(t.title, wanted.wantedTrackTitle as string))
+      ) {
+        return []
+      }
+      const playable = album.tracks.filter((t) => t.videoId)
+      if (playable.length === 0) return []
+      return [
+        {
+          source: 'youtube',
+          tier: 'standard',
+          label: `YouTube Music album: ${album.title} (${playable.length} tracks)`,
+          ref: {
+            albumTitle: album.title,
+            year: album.year,
+            coverUrl: album.coverUrl,
+            videos: playable.map((t) => ({
+              videoId: t.videoId,
+              title: t.title,
+              artists: t.artists,
+              trackNumber: t.trackNumber,
+            })),
+          },
+        },
+      ]
+    },
+
+    async download(candidate: SourceCandidate, destDir, onProgress) {
+      const videos = candidate.ref.videos as Array<{
+        videoId: string
+        title: string
+        artists: string[]
+        album?: string | null
+        trackNumber?: number | null
+      }>
+      await mkdir(destDir, { recursive: true })
+      const files: DownloadedFile[] = []
+      for (let i = 0; i < videos.length; i++) {
+        const v = videos[i] as (typeof videos)[number]
+        const path = await downloadVideo(
+          v.videoId,
+          join(destDir, `${String(i + 1).padStart(3, '0')}-${v.videoId}`),
+        )
+        files.push({
+          path,
+          hint: {
+            title: v.title,
+            artistName: v.artists[0],
+            albumTitle: (candidate.ref.albumTitle as string | undefined) ?? v.album ?? undefined,
+            trackNumber: v.trackNumber ?? undefined,
+            coverUrl: candidate.ref.coverUrl as string | undefined,
+            releaseDate: candidate.ref.year as string | undefined,
+          },
+        })
+        onProgress?.(Math.round(((i + 1) / videos.length) * 100))
+      }
+      return files
+    },
+
+    async testConnection() {
+      try {
+        const version = await new Promise<string>((resolve, reject) =>
+          execFile(YTDLP, ['--version'], { timeout: 15_000 }, (err, out) =>
+            err ? reject(err) : resolve(out.trim()),
+          ),
+        )
+        await bridge(['search', 'test', '--limit', '1'])
+        return { success: true, message: `yt-dlp ${version}; YouTube Music search OK` }
+      } catch (err) {
+        return { success: false, message: errMsg(err) }
+      }
+    },
+  }
+}
