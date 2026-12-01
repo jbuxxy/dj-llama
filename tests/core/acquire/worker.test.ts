@@ -162,3 +162,21 @@ describe('downloader worker', () => {
     expect(io.moveFile).not.toHaveBeenCalled()
   })
 })
+
+import { libraryAlbumArtist, plainAlbumTitle } from '@/core/acquire/worker'
+
+describe('library naming helpers', () => {
+  it('drops Apple\'s " - Single" / " - EP" suffix', () => {
+    expect(plainAlbumTitle("Don't Chart (from GTAVI: The Album) - Single")).toBe(
+      "Don't Chart (from GTAVI: The Album)",
+    )
+    expect(plainAlbumTitle('KIARI')).toBe('KIARI')
+  })
+
+  it('files collaborations under the requested artist, keeps Various Artists', () => {
+    expect(libraryAlbumArtist('Sonsi & STUTS', 'Sonsi')).toBe('Sonsi')
+    expect(libraryAlbumArtist('Various Artists', 'BabyNyca')).toBe('Various Artists')
+    expect(libraryAlbumArtist('Offset', 'Offset')).toBe('Offset')
+    expect(libraryAlbumArtist('Kanye West & JAŸ-Z', 'Rihanna')).toBe('Kanye West & JAŸ-Z')
+  })
+})

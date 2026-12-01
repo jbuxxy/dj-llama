@@ -1,7 +1,7 @@
 import { mkdir, rm } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import type { Catalog, CatalogAlbum, CatalogTrack } from '@/core/catalog'
-import { matchKeyFor, titleMatches } from '@/core/catalog/match'
+import { artistCreditMatches, matchKeyFor, titleMatches } from '@/core/catalog/match'
 import { albumTier } from '@/core/catalog/original-album'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
@@ -73,6 +73,29 @@ type CatalogSnapshot = {
     durationMs?: number
     albumTitle?: string
   }
+}
+
+/**
+ * Apple titles singles/EPs "Song - Single" / "Song - EP"; Lidarr (and the
+ * existing library) use the plain release title.
+ */
+export function plainAlbumTitle(title: string): string {
+  return title.replace(/\s+-\s+(single|ep)$/i, '').trim() || title
+}
+
+/**
+ * The artist folder an import is filed under. A collaboration credit
+ * ("Sonsi & STUTS") goes under the artist that was asked for, so it lands
+ * beside that artist's other music instead of in a new folder; "Various
+ * Artists" compilations keep their own folder, as in the existing library.
+ */
+export function libraryAlbumArtist(
+  credit: string | undefined,
+  requested: string,
+): string | undefined {
+  if (!credit) return undefined
+  if (/^various artists$/i.test(credit.trim())) return credit
+  return artistCreditMatches(credit, requested) ? requested : credit
 }
 
 export function createDownloader(deps: DownloaderDeps) {
@@ -284,8 +307,11 @@ export function createDownloader(deps: DownloaderDeps) {
 
     const meta: TrackMeta = {
       artistName: row.kind === 'track' ? row.artistName : (hint.artistName ?? row.artistName),
-      albumArtist: album?.artistName ?? (row.kind === 'album' ? row.artistName : undefined),
-      albumTitle: album?.title ?? hint.albumTitle ?? row.albumTitle ?? row.title,
+      albumArtist: libraryAlbumArtist(
+        album?.artistName ?? (row.kind === 'album' ? row.artistName : undefined),
+        snap.song?.artistName ?? row.artistName,
+      ),
+      albumTitle: plainAlbumTitle(album?.title ?? hint.albumTitle ?? row.albumTitle ?? row.title),
       title: catalogTrack?.title ?? (row.kind === 'track' ? row.title : title),
       trackNumber: catalogTrack?.trackNumber ?? trackNo,
       discNumber: catalogTrack?.discNumber ?? hint.discNumber,
