@@ -19,6 +19,7 @@ const io = vi.hoisted(() => ({
   moveFile: vi.fn(async () => {}),
   exists: vi.fn(async () => false),
   resolveLibraryPath: vi.fn(async (root: string, rel: string) => `${root}/${rel}`),
+  decodesCleanly: vi.fn(async () => ({ ok: true })),
 }))
 vi.mock('@/core/acquire/import', async (orig) => ({
   ...(await orig<typeof import('@/core/acquire/import')>()),
@@ -86,6 +87,7 @@ function downloader(sources: AcquireSource[]) {
 beforeEach(() => {
   vi.clearAllMocks()
   io.probe.mockResolvedValue({ codec: 'mp3', bitrateKbps: 128, durationMs: 180_500, tags: {} })
+  io.decodesCleanly.mockResolvedValue({ ok: true })
 })
 
 describe('downloader worker', () => {
@@ -198,5 +200,73 @@ describe('search failures', () => {
       expect.objectContaining({ status: 'failed' }),
     )
     expect(db.enqueueDownload).not.toHaveBeenCalled()
+  })
+})
+
+describe('automatic failure handling', () => {
+  it('rejects a corrupt file and blocklists that candidate', async () => {
+    io.decodesCleanly.mockResolvedValueOnce({
+      ok: false,
+      reason: 'corrupt or truncated audio',
+    } as never)
+    const yt = source('youtube', [
+      cand('youtube', 'standard', 'bad'),
+      cand('youtube', 'standard', 'good'),
+    ])
+    await downloader([yt]).processOne(row())
+    expect(yt.download).toHaveBeenCalledTimes(2)
+    expect(db.updateDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({
+        blocklist: expect.arrayContaining([expect.stringContaining('youtube:')]),
+      }),
+    )
+    expect(db.updateDownload).toHaveBeenLastCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'imported' }),
+    )
+  })
+
+  it('never offers an already-blocklisted candidate again', async () => {
+    const c1 = { ...cand('youtube', 'standard', 'old'), ref: { videos: [{ videoId: 'A' }] } }
+    const c2 = { ...cand('youtube', 'standard', 'new'), ref: { videos: [{ videoId: 'B' }] } }
+    const yt = source('youtube', [c1, c2])
+    await downloader([yt]).processOne(row({ blocklist: ['youtube:A'] }))
+    expect(yt.download.mock.calls[0]?.[0].label).toBe('new')
+  })
+
+  it('queues the rest of an incomplete album as singles', async () => {
+    db.enqueueDownload.mockResolvedValue({ row: { id: 50 }, created: true })
+    // Owned after import: only "One"; "Two" never landed.
+    db.findOwnedTrack.mockImplementation((async (_db: unknown, w: { matchKey: string }) =>
+      w.matchKey.endsWith('::one') && db.upsertLibraryTrack.mock.calls.length > 0
+        ? ({ id: 1 } as never)
+        : null) as never)
+    const dz = source('deezer', [cand('deezer', 'standard', 'album')], ['standard'])
+    ;(dz.download as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { path: '/w/1.mp3', hint: { title: 'One', trackNumber: 1 } },
+    ])
+    await downloader([dz]).processOne(
+      row({
+        kind: 'album',
+        title: 'Album',
+        wantedTrackTitle: 'Two',
+        playlistId: 7,
+        catalog: {
+          song: { artistName: 'Artist', title: 'Two' },
+          album: { provider: 'apple', id: 'a', title: 'Album', artistName: 'Artist' },
+          albumTracks: [
+            { title: 'One', trackNumber: 1, durationMs: 180_000 },
+            { title: 'Two', trackNumber: 2, durationMs: 200_000 },
+          ],
+        },
+      }),
+    )
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'track', title: 'Two', parentId: 1, playlistId: 7 }),
+    )
   })
 })

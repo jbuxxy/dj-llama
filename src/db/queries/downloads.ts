@@ -17,8 +17,6 @@ export const IN_FLIGHT: DownloadStatus[] = ['searching', 'downloading', 'importi
 /** Statuses that still represent pending work (used for de-duplication). */
 export const ACTIVE: DownloadStatus[] = ['queued', ...IN_FLIGHT]
 
-export const MAX_ATTEMPTS = 6
-
 export type EnqueueInput = {
   kind: 'album' | 'track'
   artistName: string
@@ -32,6 +30,7 @@ export type EnqueueInput = {
   catalog?: Record<string, unknown> | null
   requestId?: number | null
   playlistId?: number | null
+  parentId?: number | null
 }
 
 /**
@@ -74,8 +73,7 @@ export async function claimNextDownload(db: Database): Promise<DownloadRow | nul
       SELECT id FROM downloads
       WHERE status = 'queued'
          OR (status IN ('not_found', 'failed')
-             AND next_attempt_at IS NOT NULL AND next_attempt_at <= now()
-             AND attempts < ${MAX_ATTEMPTS})
+             AND next_attempt_at IS NOT NULL AND next_attempt_at <= now())
       ORDER BY (status = 'queued') DESC, created_at
       FOR UPDATE SKIP LOCKED
       LIMIT 1

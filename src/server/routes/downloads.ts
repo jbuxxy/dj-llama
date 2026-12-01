@@ -97,6 +97,10 @@ export function downloadsRoutes(deps: AppDependencies) {
     return c.body(null, 204)
   })
 
+  router.get('/api/v1/downloads/sources/health', guard, async (c) => {
+    return c.json(deps.downloaderService?.sourceHealth() ?? {})
+  })
+
   router.get('/api/v1/downloads/sources/test', guard, async (c) => {
     if (!deps.downloaderService) return c.json({})
     return c.json(await deps.downloaderService.testSources())

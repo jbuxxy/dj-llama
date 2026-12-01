@@ -258,3 +258,36 @@ export async function exists(path: string): Promise<boolean> {
     () => false,
   )
 }
+
+/**
+ * Decodes the whole file and fails on any decoder error -- catches truncated
+ * or corrupt downloads (a stalled Soulseek transfer, a broken stream) that
+ * still probe fine from their header, before they ever reach the library.
+ */
+export function decodesCleanly(
+  path: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  return new Promise((resolve) => {
+    const proc = spawn('ffmpeg', ['-v', 'error', '-xerror', '-i', path, '-f', 'null', '-'], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    let stderr = ''
+    proc.stderr.on('data', (d) => {
+      stderr += String(d)
+    })
+    const timer = setTimeout(() => proc.kill('SIGKILL'), 120_000)
+    proc.on('error', (err) => {
+      clearTimeout(timer)
+      resolve({ ok: false, reason: `could not run ffmpeg: ${errMsg(err)}` })
+    })
+    proc.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0 && !stderr.trim()) resolve({ ok: true })
+      else
+        resolve({
+          ok: false,
+          reason: `corrupt or truncated audio (${stderr.trim().split('\n')[0] ?? code})`,
+        })
+    })
+  })
+}

@@ -638,6 +638,13 @@
       "when": 1796141713024,
       "tag": "0090_downloader_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796145590715,
+      "tag": "0091_downloader_failures",
+      "breakpoints": true
     }
   ]
 }

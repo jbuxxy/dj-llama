@@ -10,12 +10,12 @@ import {
   type DownloadRow,
   enqueueDownload,
   findOwnedTrack,
-  MAX_ATTEMPTS,
   requeueInFlightDownloads,
   updateDownload,
   upsertLibraryTrack,
 } from '@/db/queries/downloads'
 import {
+  decodesCleanly,
   exists,
   libraryRelativePath,
   moveFile,
@@ -26,6 +26,14 @@ import {
   writeTagged,
 } from './import'
 import { isPreferred, type QualityRange, rankByQuality, sourceCanSatisfy } from './quality'
+import {
+  candidateKey,
+  cleanWorkRoot,
+  createSourceHealth,
+  freeBytes,
+  nextRetryAt,
+  type SourceHealth,
+} from './resilience'
 import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from './types'
 
 // The built-in downloader: plans what to fetch for a missing song (original
@@ -35,7 +43,9 @@ import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from './t
 
 const POLL_IDLE_MS = 5_000
 const CANDIDATES_TRIED = 3
-const RETRY_BASE_MS = 30 * 60_000 // 30 min, doubling per attempt
+// Don't start a download that could fill the disk mid-write.
+const MIN_FREE_BYTES = 2 * 1024 ** 3
+const LOW_DISK_RETRY_MS = 30 * 60_000
 
 export type DownloaderDeps = {
   db: Database
@@ -57,6 +67,8 @@ export type DownloaderDeps = {
     row: Pick<DownloadRow, 'id' | 'status' | 'progress' | 'error'> & Partial<DownloadRow>,
   ) => void
   log?: (msg: string) => void
+  /** Shared circuit breaker (exposed to the UI); a private one is made when omitted. */
+  sourceHealth?: SourceHealth
 }
 
 type CatalogSnapshot = {
@@ -103,6 +115,7 @@ export function createDownloader(deps: DownloaderDeps) {
   let running = false
   let stopRequested = false
   const active = new Set<Promise<void>>()
+  const health = deps.sourceHealth ?? createSourceHealth()
 
   async function set(row: DownloadRow, patch: Partial<DownloadRow>) {
     Object.assign(row, patch)
@@ -193,9 +206,11 @@ export function createDownloader(deps: DownloaderDeps) {
       playlistId?: number | null
       requestId?: number | null
       releaseDate?: string
+      parentId?: number | null
     },
   ) {
     const { row, created } = await enqueueDownload(deps.db, {
+      parentId: ctx.parentId,
       kind: 'track',
       artistName: song.artistName,
       title: song.title,
@@ -249,18 +264,26 @@ export function createDownloader(deps: DownloaderDeps) {
   async function findCandidates(
     wanted: Wanted,
     range: QualityRange,
+    blocklist: Set<string>,
   ): Promise<{ ranked: Array<SourceCandidate & { sourcePriority: number }>; errors: string[] }> {
     const sources = await deps.sources()
     const all: Array<SourceCandidate & { sourcePriority: number }> = []
     const errors: string[] = []
     for (let i = 0; i < sources.length; i++) {
       const source = sources[i] as AcquireSource
+      // A broken source (expired login, slskd down) is skipped for a while
+      // so the others keep working instead of every search failing.
+      if (health.isSidelined(source.id)) continue
       try {
         if (!sourceCanSatisfy(await source.deliverable(), range)) continue
-        const found = (await source.search(wanted)).map((c) => ({ ...c, sourcePriority: i }))
+        const found = (await source.search(wanted))
+          .filter((c) => !blocklist.has(candidateKey(c)))
+          .map((c) => ({ ...c, sourcePriority: i }))
+        health.recordSuccess(source.id)
         all.push(...found)
         if (found.some((c) => isPreferred(c.tier, range))) break
       } catch (err) {
+        health.recordFailure(source.id, errMsg(err))
         errors.push(`${source.id}: ${errMsg(err)}`)
         log(
           `${source.id} search failed for "${wanted.artistName} - ${wanted.title}": ${errMsg(err)}`,
@@ -347,7 +370,11 @@ export function createDownloader(deps: DownloaderDeps) {
     for (const file of files) {
       const probed = await probe(file.path)
       const { meta, expectedDurationMs, isrc } = metaFor(row, file, probed)
-      const check = verifyDownloaded(probed, { range, expectedDurationMs })
+      let check = verifyDownloaded(probed, { range, expectedDurationMs })
+      if (check.ok) {
+        const decoded = await decodesCleanly(file.path)
+        if (!decoded.ok) check = decoded
+      }
       if (!check.ok) {
         if (row.kind === 'track') throw new Error(`${candidate.label}: ${check.reason}`)
         rejected++
@@ -397,6 +424,49 @@ export function createDownloader(deps: DownloaderDeps) {
     return placed
   }
 
+  /**
+   * After an album import, every song on the album that didn't land (failed
+   * verification, missing from that release) is queued as a single -- so an
+   * album never stays silently incomplete. The song that triggered the fetch
+   * keeps its playlist link so the playlist still gets it.
+   */
+  async function completeAlbum(row: DownloadRow) {
+    const snap = (row.catalog ?? {}) as CatalogSnapshot
+    if (row.kind !== 'album' || !snap.albumTracks?.length) return 0
+    const artist = snap.song?.artistName ?? row.artistName
+    let queued = 0
+    for (const t of snap.albumTracks) {
+      const owned = await findOwnedTrack(deps.db, {
+        isrc: t.isrc,
+        matchKey: matchKeyFor(artist, t.title),
+        durationMs: t.durationMs,
+      })
+      if (owned) continue
+      const isWanted = !!row.wantedTrackTitle && titleMatches(t.title, row.wantedTrackTitle)
+      const res = await enqueueSingle(
+        {
+          artistName: artist,
+          title: t.title,
+          isrc: t.isrc,
+          durationMs: t.durationMs,
+          albumTitle: snap.album?.title,
+        },
+        {
+          provider: snap.provider,
+          album: snap.album,
+          playlistId: isWanted ? row.playlistId : null,
+          requestId: isWanted ? row.requestId : null,
+          releaseDate: snap.album?.releaseDate,
+          parentId: row.id,
+        },
+      )
+      if (res.outcome === 'queued') queued++
+    }
+    if (queued > 0)
+      log(`album "${row.title}" incomplete: queued ${queued} missing song(s) as singles`)
+    return queued
+  }
+
   // ----------------------------------------------------------------- worker
 
   async function process(row: DownloadRow): Promise<void> {
@@ -408,8 +478,23 @@ export function createDownloader(deps: DownloaderDeps) {
     const workDir = join(paths.workRoot, `download-${row.id}`)
     const range = await deps.range()
     try {
+      // Low disk: wait rather than fail half-way through a write.
+      for (const dir of [paths.workRoot, paths.musicRoot]) {
+        const free = await freeBytes(dir)
+        if (free != null && free < MIN_FREE_BYTES) {
+          await set(row, {
+            status: 'failed',
+            attempts: Math.max(0, row.attempts - 1),
+            error: `Paused: less than 2 GB free on ${dir}`,
+            nextAttemptAt: new Date(Date.now() + LOW_DISK_RETRY_MS),
+          })
+          return
+        }
+      }
+
       const wanted = wantedFor(row)
-      const { ranked: candidates, errors } = await findCandidates(wanted, range)
+      const blocklist = new Set(row.blocklist ?? [])
+      const { ranked: candidates, errors } = await findCandidates(wanted, range, blocklist)
 
       // Nothing found *because a source failed* is a retryable error, not a
       // genuine "nobody has it" -- don't fall back to the single or wait as
@@ -446,7 +531,10 @@ export function createDownloader(deps: DownloaderDeps) {
         }
         await set(row, {
           status: 'not_found',
-          error: 'Not available from any source within the quality range',
+          error:
+            blocklist.size > 0
+              ? `No new candidates (${blocklist.size} already tried); checking again later`
+              : 'Not available from any source within the quality range; checking again later',
           nextAttemptAt: retryAt(row.attempts),
         })
         return
@@ -487,10 +575,16 @@ export function createDownloader(deps: DownloaderDeps) {
             `imported ${placed.length} file(s) for "${row.artistName} - ${row.title}" via ${candidate.label}`,
           )
           if (placed.length > 0) await deps.onImported?.(row, placed)
+          await completeAlbum(row).catch((err) =>
+            log(`could not queue the rest of "${row.title}": ${errMsg(err)}`),
+          )
           return
         } catch (err) {
           lastError = errMsg(err)
           log(`candidate failed (${candidate.label}): ${lastError}`)
+          // Never retry this exact peer/file/stream for this download again.
+          blocklist.add(candidateKey(candidate))
+          await set(row, { blocklist: [...blocklist] })
         }
       }
       await set(row, { status: 'failed', error: lastError, nextAttemptAt: retryAt(row.attempts) })
@@ -501,9 +595,8 @@ export function createDownloader(deps: DownloaderDeps) {
     }
   }
 
-  function retryAt(attempts: number): Date | null {
-    if (attempts >= MAX_ATTEMPTS) return null
-    return new Date(Date.now() + RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1))
+  function retryAt(attempts: number): Date {
+    return nextRetryAt(attempts)
   }
 
   async function loop(slot: number) {
@@ -538,6 +631,11 @@ export function createDownloader(deps: DownloaderDeps) {
       stopRequested = false
       const requeued = await requeueInFlightDownloads(deps.db)
       if (requeued > 0) log(`requeued ${requeued} interrupted download(s)`)
+      const paths = await deps.paths().catch(() => null)
+      if (paths) {
+        const cleaned = await cleanWorkRoot(paths.workRoot)
+        if (cleaned > 0) log(`removed ${cleaned} leftover temp folder(s)`)
+      }
       for (let i = 0; i < (deps.concurrency ?? 2); i++) {
         const p = loop(i).finally(() => active.delete(p))
         active.add(p)
@@ -552,6 +650,10 @@ export function createDownloader(deps: DownloaderDeps) {
 
     /** Exposed for tests and the admin "run now" action. */
     processOne: process,
+
+    /** Per-source circuit-breaker state for the UI / Library Health. */
+    sourceHealth: () => health.snapshot(),
+    resetSourceHealth: (id?: Parameters<SourceHealth['reset']>[0]) => health.reset(id),
   }
 }
 

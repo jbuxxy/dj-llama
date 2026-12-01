@@ -1263,6 +1263,14 @@ export const downloads = pgTable(
     error: text('error'),
     // Library paths written by the import step.
     files: jsonb('files').$type<string[]>(),
+    // Candidates that already failed for this download (source:identity),
+    // skipped on every retry so it moves on to different peers/files.
+    blocklist: jsonb('blocklist').$type<string[]>(),
+    // An album fetch that imported only part of the album queues the
+    // remaining songs as singles, linked back to it.
+    parentId: integer('parent_id').references((): AnyPgColumn => downloads.id, {
+      onDelete: 'set null',
+    }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true }),

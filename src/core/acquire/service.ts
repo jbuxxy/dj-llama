@@ -7,6 +7,7 @@ import type { Database } from '@/db'
 import type { DownloadRow } from '@/db/queries/downloads'
 import { getSettings } from '@/db/queries/settings'
 import type { QualityRange, QualityTier } from './quality'
+import { createSourceHealth } from './resilience'
 import { createDeezerSource } from './sources/deezer'
 import { createSlskdSource } from './sources/slskd'
 import { createYoutubeSource } from './sources/youtube'
@@ -30,6 +31,7 @@ export function createDownloaderService(deps: {
   resyncPlaylist: (playlistId: number) => Promise<void>
 }) {
   const catalog = createCatalog([createAppleCatalogProvider()])
+  const sourceHealth = createSourceHealth()
 
   // Source instances hold sessions (Deezer login); rebuild only when their
   // config changes.
@@ -44,6 +46,8 @@ export function createDownloaderService(deps: {
       s.youtubeEnabled,
     ])
     if (cache?.key === key) return cache.sources
+    // Config changed (e.g. a fresh Deezer ARL): give every source a clean slate.
+    if (cache) sourceHealth.reset()
     const map = new Map<SourceId, AcquireSource>()
     if (s.deezerArl) map.set('deezer', createDeezerSource({ arl: s.deezerArl }))
     if (s.slskdUrl && s.slskdDownloadsPath) {
@@ -104,6 +108,7 @@ export function createDownloaderService(deps: {
   const downloader = createDownloader({
     db: deps.db,
     catalog,
+    sourceHealth,
     concurrency: 2,
     async sources() {
       const s = await settings()
@@ -145,6 +150,9 @@ export function createDownloaderService(deps: {
       const s = await settings()
       return Boolean(s?.downloaderEnabled && s.musicRootPath)
     },
+
+    /** Circuit-breaker state per source (sidelined, needs attention, last error). */
+    sourceHealth: () => sourceHealth.snapshot(),
 
     async testSources(): Promise<Record<string, { success: boolean; message: string }>> {
       const s = await settings()

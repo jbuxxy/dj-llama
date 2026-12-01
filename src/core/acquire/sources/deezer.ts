@@ -20,6 +20,7 @@ const MEDIA = 'https://media.deezer.com/v1/get_url'
 const BF_SECRET = 'g4el58wc0zvf9na1'
 const BF_IV = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7])
 const CHUNK = 2048
+const STALL_MS = 60_000
 
 type Format = 'MP3_128' | 'MP3_320' | 'FLAC'
 const FORMAT_TIER: Record<Format, QualityTier> = {
@@ -185,7 +186,11 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
     onBytes?: (got: number, total: number) => void,
   ): Promise<void> {
     const url = await mediaUrl(songId, format)
-    const res = await f(url)
+    // Abort a stream that stops sending data (no bytes for 60 s) instead of
+    // hanging the worker slot forever.
+    const controller = new AbortController()
+    let stallTimer = setTimeout(() => controller.abort(), STALL_MS)
+    const res = await f(url, { signal: controller.signal })
     if (!res.ok || !res.body) throw new Error(`Deezer stream HTTP ${res.status}`)
     const total = Number(res.headers.get('content-length') ?? 0)
     const key = trackKey(songId)
@@ -196,7 +201,11 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
     const reader = res.body.getReader()
     try {
       for (;;) {
-        const { done, value } = await reader.read()
+        const { done, value } = await reader.read().catch((err) => {
+          throw controller.signal.aborted ? new Error('Deezer stream stalled') : err
+        })
+        clearTimeout(stallTimer)
+        stallTimer = setTimeout(() => controller.abort(), STALL_MS)
         if (value) {
           got += value.length
           pending = Buffer.concat([pending, Buffer.from(value)])
@@ -213,6 +222,7 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
       // A trailing partial chunk is never encrypted.
       if (pending.length > 0) out.write(pending)
     } finally {
+      clearTimeout(stallTimer)
       await new Promise<void>((resolve, reject) =>
         out.end((err?: Error | null) => (err ? reject(err) : resolve())),
       )
