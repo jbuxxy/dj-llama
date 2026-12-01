@@ -2985,6 +2985,7 @@ const appDeps: AppDependencies = {
   deleteUser: (id) => deleteUser(db, id),
   genreService,
   libraryHealth,
+  downloaderService,
   skyhookWarmer,
   librarySync: librarySyncOrchestrator,
   librarySyncStore,

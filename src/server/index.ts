@@ -31,6 +31,7 @@ import { authRoutes } from './routes/auth'
 import { plexAuthRoutes } from './routes/auth-plex'
 import { batchRoutes } from './routes/batches'
 import { dashboardRoutes } from './routes/dashboard'
+import { downloadsRoutes } from './routes/downloads'
 import { exportRoutes } from './routes/exports'
 import { genreRoutes } from './routes/genres'
 import { healthRoutes } from './routes/health'
@@ -343,6 +344,7 @@ export function createApp(deps: AppDependencies) {
   app.route('/', artistRoutes(deps))
   app.route('/', mediaRoutes(deps))
   app.route('/', lidarrRoutes(deps))
+  app.route('/', downloadsRoutes(deps))
   app.route('/', listeningRoutes(deps))
   app.route('/', genreRoutes(deps))
   app.route('/', userRoutes(deps))
