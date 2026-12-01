@@ -1,0 +1,406 @@
+[
+ {
+  "artist": "Drake",
+  "title": "Redemption",
+  "durationMs": 334000,
+  "album": "Views",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Taylor Swift",
+  "title": "My Boy Only Breaks His Favorite Toys",
+  "durationMs": 203801,
+  "album": "THE TORTURED POETS DEPARTMENT",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Kate Bush",
+  "title": "Under Ice",
+  "durationMs": 141800,
+  "album": "Hounds of Love",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Ricky Martin",
+  "title": "You Stay With Me",
+  "durationMs": 252733,
+  "album": "Livin' La Vida Loca",
+  "acceptAlso": [
+   "Ricky Martin"
+  ],
+  "knownMiss": false
+ },
+ {
+  "artist": "Donavon Frankenreiter",
+  "title": "Butterfly",
+  "durationMs": 171426,
+  "album": "Donavon Frankenreiter",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Travis Scott",
+  "title": "first take",
+  "durationMs": 313909,
+  "album": "Birds in the Trap Sing McKnight",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Coldplay",
+  "title": "Life in Technicolor",
+  "durationMs": 151040,
+  "album": "Viva la Vida or Death and All His Friends",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Lou Bega",
+  "title": "Lou’s Café",
+  "durationMs": 58466,
+  "album": "A Little Bit of Mambo",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Eric Benét",
+  "title": "Spend My Life With You",
+  "durationMs": 275600,
+  "album": "A Day in the Life",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Drake",
+  "title": "Marvins Room",
+  "durationMs": 347240,
+  "album": "Take Care",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "MARINA",
+  "title": "Bubblegum Bitch",
+  "durationMs": 154000,
+  "album": "Electra Heart",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Doja Cat",
+  "title": "Gun",
+  "durationMs": 181000,
+  "album": "Scarlet",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Surfaces",
+  "title": "All Around",
+  "durationMs": 204000,
+  "album": "Horizons",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "The Tabernacle Choir at Temple Square",
+  "title": "When The Shepherds Saw The Light",
+  "durationMs": 213680,
+  "album": "Season of Light: Christmas with The Tabernacle Choir & Orchestra at Temple Square",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Iron Chic",
+  "title": "True Miserable Experience",
+  "durationMs": 167810,
+  "album": "The Constant One",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Little Stranger",
+  "title": "kev’s break",
+  "durationMs": 146498,
+  "album": "Trip Around Saturn",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Beck",
+  "title": "Novacane",
+  "durationMs": 277626,
+  "album": "Odelay",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Bazzi",
+  "title": "Gone",
+  "durationMs": 132000,
+  "album": "COSMIC",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Big & Rich",
+  "title": "Saved",
+  "durationMs": 291840,
+  "album": "Horse of a Different Color",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "The Green",
+  "title": "Alone",
+  "durationMs": 218986,
+  "album": "The Green",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Demrick",
+  "title": "She Changed",
+  "durationMs": 218613,
+  "album": "Losing Focus",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Home Grown",
+  "title": "Ubotherme",
+  "durationMs": 203313,
+  "album": "That’s Business",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Classified",
+  "title": "People",
+  "durationMs": 190000,
+  "album": "Luke's View",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Duran Duran",
+  "title": "Save a Prayer",
+  "durationMs": 325733,
+  "album": "Rio",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Ben Harper",
+  "title": "The Three of Us",
+  "durationMs": 156000,
+  "album": "Welcome to the Cruel World",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Leona Lewis",
+  "title": "Forgive Me",
+  "durationMs": 221253,
+  "album": "Spirit",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Dispatch",
+  "title": "Spades (Acoustic)",
+  "durationMs": 250560,
+  "album": "Who Are We Living For?",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Dawn Penn",
+  "title": "Blue Yes Blue",
+  "durationMs": 292426,
+  "album": "No, No, No",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Bon Iver",
+  "title": "The Wolves (Act I and II)",
+  "durationMs": 322040,
+  "album": "For Emma, Forever Ago",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Nic D",
+  "title": "Closing",
+  "durationMs": 53490,
+  "album": "Don’t Wanna Die in This Small Town",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Don Henley",
+  "title": "You Can’t Make Love",
+  "durationMs": 214000,
+  "album": "Building the Perfect Beast",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "KnowMads",
+  "title": "Complex Animals",
+  "durationMs": 247000,
+  "album": "Complex Animals",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Veruca Salt",
+  "title": "Fly",
+  "durationMs": 218400,
+  "album": "American Thighs",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Oh Wonder",
+  "title": "Livewire",
+  "durationMs": 203586,
+  "album": "Oh Wonder",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Depeche Mode",
+  "title": "Now This Is Fun",
+  "durationMs": 205853,
+  "album": "A Broken Frame",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Maroon 5",
+  "title": "Leaving California",
+  "durationMs": 203506,
+  "album": "V",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Mac DeMarco",
+  "title": "Freaking Out the Neighborhood",
+  "durationMs": 173893,
+  "album": "2",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Matt Maeson",
+  "title": "Cringe",
+  "durationMs": 216213,
+  "album": "Bank On the Funeral",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Dashboard Confessional",
+  "title": "Ghost of a Good Thing",
+  "durationMs": 225773,
+  "album": "A Mark, A Mission, A Brand, A Scar",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "The Hip Abduction",
+  "title": "Come Alive",
+  "durationMs": 210000,
+  "album": "Gold Under the Glow",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Daryl Hall & John Oates",
+  "title": "You’ve Lost That Lovin’ Feeling",
+  "durationMs": 278480,
+  "album": "Voices",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "David Bowie",
+  "title": "The Secret Life of Arabia",
+  "durationMs": 227200,
+  "album": "“Heroes”",
+  "acceptAlso": [
+   "\"Heroes\""
+  ],
+  "knownMiss": false
+ },
+ {
+  "artist": "Jack Wagner",
+  "title": "Lady of My Heart",
+  "durationMs": 242000,
+  "album": "All I Need",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "*NSYNC",
+  "title": "It’s Christmas",
+  "durationMs": 270293,
+  "album": "Home for Christmas",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Tim McGraw",
+  "title": "Truck Yeah (live)",
+  "durationMs": 256000,
+  "album": "Two Lanes of Freedom",
+  "acceptAlso": [],
+  "knownMiss": true
+ },
+ {
+  "artist": "Styx",
+  "title": "Aku‐Aku",
+  "durationMs": 176933,
+  "album": "Pieces of Eight",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Foo Fighters",
+  "title": "No Way Back",
+  "durationMs": 196573,
+  "album": "In Your Honor",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Jon Pardi",
+  "title": "Beer Light",
+  "durationMs": 203323,
+  "album": "Heartache Medication",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Cartoons",
+  "title": "Who Put the Bomp",
+  "durationMs": 227826,
+  "album": "Toonage",
+  "acceptAlso": [],
+  "knownMiss": false
+ },
+ {
+  "artist": "Clara La San",
+  "title": "Unplanned",
+  "durationMs": 170500,
+  "album": "Good Mourning",
+  "acceptAlso": [],
+  "knownMiss": false
+ }
+]

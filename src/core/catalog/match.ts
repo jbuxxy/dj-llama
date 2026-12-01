@@ -38,7 +38,12 @@ function songTitle(value: string): string {
     if (next === s || !next) break
     s = next
   }
+  // Hyphens vs spaces are spelling, not a different song ("Aku-Aku" vs
+  // "Aku Aku"; normalize() already folds U+2010 etc. to "-").
   return normalize(s)
+    .replace(/\s*-\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 export function titleMatches(candidate: string, wanted: string): boolean {
@@ -49,7 +54,24 @@ export function titleMatches(candidate: string, wanted: string): boolean {
   return censored ? censored(c) || censored(stripFeaturing(candidate)) : false
 }
 
-const DURATION_TOLERANCE_MS = 3_000
+// Same margin as the importer (core/acquire/import.ts): different masters
+// drift by a few seconds, more on longer tracks (Doja Cat "Gun": 177 s on
+// Apple vs 181 s in the library).
+export function durationTolerance(ms: number): number {
+  return Math.max(3_000, Math.round(ms * 0.025))
+}
+
+/**
+ * Artist renamed or credited differently ("MARINA" vs "Marina and The
+ * Diamonds"): one name is the start of the other, word-aligned. Only ever
+ * used together with a matching length, never on its own.
+ */
+function artistPrefixMatch(credit: string, wanted: string): boolean {
+  const a = normalize(credit)
+  const b = normalize(wanted)
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a]
+  return short.length >= 4 && long.startsWith(`${short} `)
+}
 
 /**
  * Every catalog result that is the requested song: same artist and title,
@@ -63,16 +85,25 @@ export function matchingRecordings(
   results: CatalogTrack[],
   wanted: { artistName: string; title: string; durationMs?: number },
 ): CatalogTrack[] {
-  const matching = results.filter(
-    (r) =>
-      artistCreditMatches(r.artistName, wanted.artistName) &&
-      titleMatches(r.title, wanted.title) &&
-      !isAlternateVersionCandidate({ title: r.title, album: r.album?.title }),
-  )
-  if (wanted.durationMs == null) return matching
   const target = wanted.durationMs
-  return matching.filter(
-    (r) => r.durationMs == null || Math.abs(r.durationMs - target) <= DURATION_TOLERANCE_MS,
+  const lengthOk = (r: CatalogTrack) =>
+    target == null ||
+    r.durationMs == null ||
+    Math.abs(r.durationMs - target) <= durationTolerance(target)
+  const sameSong = (r: CatalogTrack) =>
+    titleMatches(r.title, wanted.title) &&
+    !isAlternateVersionCandidate({ title: r.title, album: r.album?.title })
+  const strict = results.filter(
+    (r) => artistCreditMatches(r.artistName, wanted.artistName) && sameSong(r) && lengthOk(r),
+  )
+  if (strict.length > 0 || target == null) return strict
+  // Renamed/differently-credited artist: accept only with a confirmed length.
+  return results.filter(
+    (r) =>
+      r.durationMs != null &&
+      artistPrefixMatch(r.artistName, wanted.artistName) &&
+      sameSong(r) &&
+      lengthOk(r),
   )
 }
 

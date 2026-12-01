@@ -40,3 +40,45 @@ describe('searchQueries', () => {
     ])
   })
 })
+
+import { matchingRecordings } from '@/core/catalog/match'
+
+describe('matchingRecordings edge cases', () => {
+  const t = (title: string, artistName: string, durationMs?: number) =>
+    ({ provider: 'apple', id: title + artistName, title, artistName, durationMs }) as never
+
+  it('allows master-to-master length drift', () => {
+    expect(
+      matchingRecordings([t('Gun', 'Doja Cat', 177_000)], {
+        artistName: 'Doja Cat',
+        title: 'Gun',
+        durationMs: 181_000,
+      }),
+    ).toHaveLength(1)
+  })
+
+  it('treats hyphens and spaces alike', () => {
+    expect(titleMatches('Aku Aku', 'Aku‐Aku')).toBe(true)
+  })
+
+  it('accepts a renamed artist only when the length agrees', () => {
+    const r = [t('Bubblegum Bitch', 'Marina and The Diamonds', 155_000)]
+    expect(
+      matchingRecordings(r, {
+        artistName: 'MARINA',
+        title: 'Bubblegum Bitch',
+        durationMs: 154_000,
+      }),
+    ).toHaveLength(1)
+    expect(matchingRecordings(r, { artistName: 'MARINA', title: 'Bubblegum Bitch' })).toHaveLength(
+      0,
+    )
+    expect(
+      matchingRecordings(r, {
+        artistName: 'MARINA',
+        title: 'Bubblegum Bitch',
+        durationMs: 200_000,
+      }),
+    ).toHaveLength(0)
+  })
+})
