@@ -219,7 +219,7 @@ function SourceBanner({ health }: { health: Record<string, SourceHealthInfo> }) 
             ? id === 'deezer'
               ? 'can’t log in — its ARL token has probably expired.'
               : 'is refusing access — check its settings.'
-            : `isn’t responding, so it’s being skipped until ${formatRelativeTime(h.sidelinedUntil ?? null)}.`}{' '}
+            : `isn’t responding, so it’s skipped for now — trying it again ${formatRelativeTime(h.sidelinedUntil ?? null)}.`}{' '}
           {h.needsAttention && (
             <Link to="/settings?tab=downloader" className="text-accent underline">
               Fix in Settings
