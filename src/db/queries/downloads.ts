@@ -184,3 +184,102 @@ export async function countLibraryTracks(db: Database): Promise<number> {
     .where(isNotNull(libraryTracks.path))
   return row?.n ?? 0
 }
+
+// ---------------------------------------------------------------------------
+// Activity (Requests page): downloads grouped by what they need from a person
+// ---------------------------------------------------------------------------
+
+export type ActivityBucket = 'progress' | 'attention' | 'waiting' | 'done'
+
+// "Needs attention" = a person could plausibly help: repeated failures,
+// or the low-disk pause. Everything else still retrying on its own is
+// "waiting"; cancelled rows count as done.
+const ATTENTION_SQL = sql`(
+  d.status IN ('failed', 'not_found') AND coalesce(d.error, '') <> 'Cancelled'
+  AND (d.attempts >= 4 OR d.error LIKE 'Paused:%' OR d.error LIKE 'Search failed:%')
+)`
+const BUCKET_SQL: Record<ActivityBucket, ReturnType<typeof sql>> = {
+  progress: sql`d.status IN ('queued', 'searching', 'downloading', 'importing')`,
+  attention: ATTENTION_SQL,
+  waiting: sql`(d.status IN ('failed', 'not_found') AND coalesce(d.error, '') <> 'Cancelled' AND NOT ${ATTENTION_SQL})`,
+  done: sql`(d.status = 'imported' OR coalesce(d.error, '') = 'Cancelled')`,
+}
+
+function visibleTo(userId: number | null) {
+  // null = admin: everything. Otherwise downloads for this user's playlists
+  // or requests.
+  return userId == null
+    ? sql`true`
+    : sql`(p.user_id = ${userId} OR r.requested_by_user_id = ${userId})`
+}
+
+export type ActivityRow = DownloadRow & {
+  coverUrl: string | null
+  playlistName: string | null
+  childCount: number
+  triedCount: number
+}
+
+export async function listActivity(
+  db: Database,
+  opts: { bucket: ActivityBucket; userId: number | null; limit: number; offset: number },
+): Promise<ActivityRow[]> {
+  const res = await db.execute(sql`
+    SELECT d.*, d.catalog->'album'->>'coverUrl' AS cover_url, p.name AS playlist_name,
+      (SELECT count(*)::int FROM downloads c WHERE c.parent_id = d.id) AS child_count,
+      coalesce(jsonb_array_length(d.blocklist), 0) AS tried_count
+    FROM downloads d
+    LEFT JOIN playlists p ON p.id = d.playlist_id
+    LEFT JOIN requests r ON r.id = d.request_id
+    WHERE ${BUCKET_SQL[opts.bucket]} AND ${visibleTo(opts.userId)}
+    ORDER BY d.updated_at DESC
+    LIMIT ${opts.limit} OFFSET ${opts.offset}
+  `)
+  return (res.rows as Array<Record<string, unknown>>).map(toActivityRow)
+}
+
+export async function activityCounts(
+  db: Database,
+  userId: number | null,
+): Promise<Record<ActivityBucket, number>> {
+  const res = await db.execute(sql`
+    SELECT
+      count(*) FILTER (WHERE ${BUCKET_SQL.progress})::int AS progress,
+      count(*) FILTER (WHERE ${BUCKET_SQL.attention})::int AS attention,
+      count(*) FILTER (WHERE ${BUCKET_SQL.waiting})::int AS waiting,
+      count(*) FILTER (WHERE ${BUCKET_SQL.done})::int AS done
+    FROM downloads d
+    LEFT JOIN playlists p ON p.id = d.playlist_id
+    LEFT JOIN requests r ON r.id = d.request_id
+    WHERE ${visibleTo(userId)}
+  `)
+  const row = (res.rows[0] ?? {}) as Record<ActivityBucket, number>
+  return {
+    progress: row.progress ?? 0,
+    attention: row.attention ?? 0,
+    waiting: row.waiting ?? 0,
+    done: row.done ?? 0,
+  }
+}
+
+/** True when this user may act on (retry/cancel) a download. */
+export async function canUserSeeDownload(
+  db: Database,
+  id: number,
+  userId: number,
+): Promise<boolean> {
+  const res = await db.execute(sql`
+    SELECT 1 FROM downloads d
+    LEFT JOIN playlists p ON p.id = d.playlist_id
+    LEFT JOIN requests r ON r.id = d.request_id
+    WHERE d.id = ${id} AND ${visibleTo(userId)} LIMIT 1
+  `)
+  return res.rows.length > 0
+}
+
+const camel = (k: string) => k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+function toActivityRow(raw: Record<string, unknown>): ActivityRow {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(raw)) out[camel(k)] = v
+  return out as ActivityRow
+}

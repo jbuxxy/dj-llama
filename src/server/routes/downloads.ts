@@ -1,15 +1,20 @@
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
 import * as z from 'zod'
 import { logAndSanitize } from '@/core/validation'
 import {
+  type ActivityBucket,
+  activityCounts,
+  canUserSeeDownload,
   type DownloadStatus,
   getDownload,
+  listActivity,
   listDownloads,
   updateDownload,
 } from '@/db/queries/downloads'
 import type { AppDependencies } from '@/server'
+import { notAuthenticated } from '@/server/helpers/auth-problems'
 import { apiError, notFoundProblem } from '@/server/helpers/problem'
-import { adminGuard } from '@/server/middleware/admin-guard'
+import { adminGuard, resolveAdmin } from '@/server/middleware/admin-guard'
 import { zJson, zParam, zQuery } from '@/server/schemas/validator'
 import type { HonoEnv } from '@/server/types'
 
@@ -36,6 +41,11 @@ const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).optional(),
 })
 const idParam = z.object({ id: z.coerce.number().int().positive() })
+const activityQuery = z.object({
+  bucket: z.enum(['progress', 'attention', 'waiting', 'done']).default('progress'),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  offset: z.coerce.number().int().min(0).default(0),
+})
 const queueBody = z.object({
   artistName: z.string().min(1).max(300),
   title: z.string().min(1).max(500),
@@ -57,8 +67,35 @@ export function downloadsRoutes(deps: AppDependencies) {
     return c.json(rows)
   })
 
-  router.post('/api/v1/downloads/:id/retry', guard, zParam(idParam), async (c) => {
+  // Admins act on anything; everyone else on downloads for their own
+  // playlists/requests.
+  async function canAct(c: Context<HonoEnv>, id: number) {
+    const userId = c.get('userId')
+    if (!userId) return false
+    if (await resolveAdmin(userId, deps.getUserById, c.get('legacyTokenAuth'))) return true
+    return canUserSeeDownload(deps.db, id, userId)
+  }
+
+  router.get('/api/v1/requests/activity', zQuery(activityQuery), async (c) => {
+    const userId = c.get('userId')
+    if (!userId) return notAuthenticated(c)
+    const isAdmin = await resolveAdmin(userId, deps.getUserById, c.get('legacyTokenAuth'))
+    const { bucket, limit, offset } = c.req.valid('query')
+    const scope = isAdmin ? null : userId
+    const [items, counts] = await Promise.all([
+      listActivity(deps.db, { bucket: bucket as ActivityBucket, userId: scope, limit, offset }),
+      activityCounts(deps.db, scope),
+    ])
+    return c.json({
+      items,
+      counts,
+      sourceHealth: isAdmin ? (deps.downloaderService?.sourceHealth() ?? {}) : {},
+    })
+  })
+
+  router.post('/api/v1/downloads/:id/retry', zParam(idParam), async (c) => {
     const { id } = c.req.valid('param')
+    if (!(await canAct(c, id))) return apiError(c, 403, 'Not allowed')
     const row = await getDownload(deps.db, id)
     if (!row)
       return notFoundProblem(
@@ -73,14 +110,18 @@ export function downloadsRoutes(deps: AppDependencies) {
       error: null,
       nextAttemptAt: null,
       progress: null,
+      // A manual retry is a fresh start: previously rejected candidates get
+      // another chance (e.g. after fixing a source).
+      blocklist: null,
     })
     return c.body(null, 204)
   })
 
   // Cancel = stop retrying. A download already mid-transfer finishes its
   // current attempt; it just won't be picked up again.
-  router.post('/api/v1/downloads/:id/cancel', guard, zParam(idParam), async (c) => {
+  router.post('/api/v1/downloads/:id/cancel', zParam(idParam), async (c) => {
     const { id } = c.req.valid('param')
+    if (!(await canAct(c, id))) return apiError(c, 403, 'Not allowed')
     const row = await getDownload(deps.db, id)
     if (!row)
       return notFoundProblem(

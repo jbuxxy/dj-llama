@@ -38,6 +38,7 @@ import { healthRoutes } from './routes/health'
 import { identifyRoutes } from './routes/identify'
 import { jobRoutes } from './routes/jobs'
 import { libraryRoutes } from './routes/library'
+import { libraryBrowseRoutes } from './routes/library-browse'
 import { lidarrRoutes } from './routes/lidarr'
 import { listeningRoutes } from './routes/listening'
 import { mediaRoutes } from './routes/media'
@@ -345,6 +346,7 @@ export function createApp(deps: AppDependencies) {
   app.route('/', mediaRoutes(deps))
   app.route('/', lidarrRoutes(deps))
   app.route('/', downloadsRoutes(deps))
+  app.route('/', libraryBrowseRoutes(deps))
   app.route('/', listeningRoutes(deps))
   app.route('/', genreRoutes(deps))
   app.route('/', userRoutes(deps))
