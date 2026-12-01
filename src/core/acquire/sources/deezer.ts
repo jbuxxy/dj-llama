@@ -1,0 +1,324 @@
+import { createDecipheriv, createHash } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { titleMatches } from '@/core/catalog/match'
+import { errMsg } from '@/core/validation'
+import type { QualityTier } from '../quality'
+import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
+
+// Deezer source: the same protocol Lidarr's Deezer plugin and deemix use.
+// An ARL session cookie unlocks the private gateway (gw-light) for track
+// tokens; media.deezer.com hands back a stream URL whose every third
+// 2048-byte chunk is Blowfish-CBC encrypted with a per-track key.
+// The account decides the ceiling: Free -> MP3 128 only, Premium -> 320,
+// HiFi -> FLAC (read from getUserData, not assumed).
+
+const GW = 'https://www.deezer.com/ajax/gw-light.php'
+const PUBLIC_API = 'https://api.deezer.com'
+const MEDIA = 'https://media.deezer.com/v1/get_url'
+const BF_SECRET = 'g4el58wc0zvf9na1'
+const BF_IV = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7])
+const CHUNK = 2048
+
+type Format = 'MP3_128' | 'MP3_320' | 'FLAC'
+const FORMAT_TIER: Record<Format, QualityTier> = {
+  MP3_128: 'standard',
+  MP3_320: 'high',
+  FLAC: 'lossless',
+}
+const FORMAT_EXT: Record<Format, string> = { MP3_128: 'mp3', MP3_320: 'mp3', FLAC: 'flac' }
+
+/** Per-track Blowfish key: md5(SNG_ID) halves XORed with the shared secret. */
+export function trackKey(songId: string): Buffer {
+  const md5 = createHash('md5').update(songId, 'ascii').digest('hex')
+  const key = Buffer.alloc(16)
+  for (let i = 0; i < 16; i++) {
+    key[i] = md5.charCodeAt(i) ^ md5.charCodeAt(i + 16) ^ BF_SECRET.charCodeAt(i)
+  }
+  return key
+}
+
+/** Decrypts one 2048-byte chunk (only every third full chunk is encrypted). */
+export function decryptChunk(chunk: Buffer, key: Buffer): Buffer {
+  const d = createDecipheriv('bf-cbc', key, BF_IV)
+  d.setAutoPadding(false)
+  return Buffer.concat([d.update(chunk), d.final()])
+}
+
+type Session = {
+  cookie: string
+  apiToken: string
+  licenseToken: string
+  formats: Format[]
+  offer: string
+}
+
+type PublicTrack = {
+  id: number
+  title: string
+  duration: number
+  isrc?: string
+  readable?: boolean
+  track_position?: number
+  disk_number?: number
+  release_date?: string
+  artist: { name: string }
+  album: { id: number; title: string; cover_xl?: string; release_date?: string }
+}
+
+export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch }): AcquireSource {
+  const f = opts.fetchImpl ?? fetch
+  let session: Session | null = null
+
+  async function gw<T>(method: string, body: unknown = {}): Promise<T> {
+    const s = await getSession()
+    const res = await f(
+      `${GW}?method=${method}&input=3&api_version=1.0&api_token=${encodeURIComponent(s.apiToken)}`,
+      {
+        method: 'POST',
+        headers: { Cookie: s.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    )
+    const json = (await res.json()) as { results: T; error?: unknown }
+    if (json.error && Object.keys(json.error as object).length > 0) {
+      throw new Error(`Deezer ${method}: ${JSON.stringify(json.error)}`)
+    }
+    return json.results
+  }
+
+  async function getSession(): Promise<Session> {
+    if (session) return session
+    const res = await f(`${GW}?method=deezer.getUserData&input=3&api_version=1.0&api_token=`, {
+      headers: { Cookie: `arl=${opts.arl}` },
+    })
+    const setCookie = res.headers.get('set-cookie') ?? ''
+    const sid = setCookie.match(/sid=([^;]+)/)?.[1]
+    const json = (await res.json()) as {
+      results: {
+        checkForm: string
+        OFFER_NAME?: string
+        USER: { USER_ID: number; OPTIONS: Record<string, unknown> }
+      }
+    }
+    const r = json.results
+    if (!r?.USER?.USER_ID) {
+      throw new Error('Deezer ARL is invalid or expired -- paste a fresh one in Settings')
+    }
+    const o = r.USER.OPTIONS
+    const formats: Format[] = ['MP3_128']
+    if (o.web_hq) formats.push('MP3_320')
+    if (o.web_lossless) formats.push('FLAC')
+    session = {
+      cookie: `arl=${opts.arl}${sid ? `; sid=${sid}` : ''}`,
+      apiToken: r.checkForm,
+      licenseToken: String(o.license_token ?? ''),
+      formats,
+      offer: r.OFFER_NAME ?? 'Deezer',
+    }
+    return session
+  }
+
+  async function publicGet<T>(path: string): Promise<T> {
+    const res = await f(`${PUBLIC_API}${path}`)
+    const json = (await res.json()) as T & { error?: { message?: string } }
+    if (json && typeof json === 'object' && 'error' in json && json.error) {
+      throw new Error(`Deezer API ${path}: ${json.error.message ?? 'error'}`)
+    }
+    return json
+  }
+
+  /** The Deezer track for an ISRC, or a verified search hit when the ISRC isn't on Deezer. */
+  async function findTrack(wanted: Wanted): Promise<PublicTrack | null> {
+    if (wanted.isrc) {
+      const byIsrc = await publicGet<PublicTrack>(
+        `/track/isrc:${encodeURIComponent(wanted.isrc)}`,
+      ).catch(() => null)
+      if (byIsrc?.id && byIsrc.readable !== false) return byIsrc
+    }
+    const q = encodeURIComponent(`artist:"${wanted.artistName}" track:"${wanted.title}"`)
+    const res = await publicGet<{ data?: PublicTrack[] }>(`/search?q=${q}&limit=10`)
+    for (const hit of res.data ?? []) {
+      if (!titleMatches(hit.title, wanted.title)) continue
+      if (wanted.durationMs && Math.abs(hit.duration * 1000 - wanted.durationMs) > 3_000) continue
+      // Search hits lack ISRC; fetch the full record so the match is by recording.
+      const full = await publicGet<PublicTrack>(`/track/${hit.id}`)
+      if (wanted.isrc && full.isrc && full.isrc !== wanted.isrc) continue
+      if (full.readable === false) continue
+      return full
+    }
+    return null
+  }
+
+  async function bestFormat(songId: string): Promise<Format | null> {
+    const s = await getSession()
+    const data = await gw<Record<string, unknown>>('song.getData', { sng_id: songId })
+    const available = s.formats.filter((fmt) => Number(data[`FILESIZE_${fmt}`] ?? 0) > 0)
+    return available.at(-1) ?? null
+  }
+
+  async function mediaUrl(songId: string, format: Format): Promise<string> {
+    const s = await getSession()
+    const data = await gw<{ TRACK_TOKEN: string }>('song.getData', { sng_id: songId })
+    const res = await f(MEDIA, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        license_token: s.licenseToken,
+        media: [{ type: 'FULL', formats: [{ cipher: 'BF_CBC_STRIPE', format }] }],
+        track_tokens: [data.TRACK_TOKEN],
+      }),
+    })
+    const json = (await res.json()) as {
+      data?: Array<{ media?: Array<{ sources?: Array<{ url: string }> }>; errors?: unknown }>
+    }
+    const url = json.data?.[0]?.media?.[0]?.sources?.[0]?.url
+    if (!url) throw new Error(`Deezer has no ${format} stream for track ${songId}`)
+    return url
+  }
+
+  async function downloadTrack(
+    songId: string,
+    format: Format,
+    dest: string,
+    onBytes?: (got: number, total: number) => void,
+  ): Promise<void> {
+    const url = await mediaUrl(songId, format)
+    const res = await f(url)
+    if (!res.ok || !res.body) throw new Error(`Deezer stream HTTP ${res.status}`)
+    const total = Number(res.headers.get('content-length') ?? 0)
+    const key = trackKey(songId)
+    const out = createWriteStream(dest)
+    let pending = Buffer.alloc(0)
+    let index = 0
+    let got = 0
+    const reader = res.body.getReader()
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (value) {
+          got += value.length
+          pending = Buffer.concat([pending, Buffer.from(value)])
+          while (pending.length >= CHUNK) {
+            const chunk = pending.subarray(0, CHUNK)
+            pending = pending.subarray(CHUNK)
+            out.write(index % 3 === 0 ? decryptChunk(chunk, key) : chunk)
+            index++
+          }
+          onBytes?.(got, total)
+        }
+        if (done) break
+      }
+      // A trailing partial chunk is never encrypted.
+      if (pending.length > 0) out.write(pending)
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        out.end((err?: Error | null) => (err ? reject(err) : resolve())),
+      )
+    }
+  }
+
+  function hintFrom(t: PublicTrack) {
+    return {
+      title: t.title,
+      artistName: t.artist.name,
+      albumTitle: t.album.title,
+      trackNumber: t.track_position,
+      discNumber: t.disk_number,
+      isrc: t.isrc,
+      durationMs: t.duration * 1000,
+      coverUrl: t.album.cover_xl,
+      releaseDate: t.album.release_date ?? t.release_date,
+    }
+  }
+
+  return {
+    id: 'deezer',
+
+    async deliverable() {
+      const s = await getSession()
+      return s.formats.map((fmt) => FORMAT_TIER[fmt])
+    },
+
+    async search(wanted) {
+      if (wanted.kind === 'track') {
+        const track = await findTrack(wanted)
+        if (!track) return []
+        const format = await bestFormat(String(track.id))
+        if (!format) return []
+        return [
+          {
+            source: 'deezer',
+            tier: FORMAT_TIER[format],
+            label: `Deezer ${format.replace('_', ' ')}`,
+            ref: { trackIds: [track.id], format },
+          },
+        ]
+      }
+
+      // Album: by UPC, else by the wanted song's own album.
+      let albumId: number | null = null
+      if (wanted.upc) {
+        const album = await publicGet<{ id?: number }>(
+          `/album/upc:${encodeURIComponent(wanted.upc)}`,
+        ).catch(() => null)
+        albumId = album?.id ?? null
+      }
+      if (!albumId && wanted.wantedTrackTitle) {
+        const song = await findTrack({ ...wanted, kind: 'track', title: wanted.wantedTrackTitle })
+        if (song && titleMatches(song.album.title, wanted.title)) albumId = song.album.id
+      }
+      if (!albumId) return []
+      const tracks = await publicGet<{ data?: PublicTrack[] }>(`/album/${albumId}/tracks?limit=200`)
+      const ids = (tracks.data ?? []).filter((t) => t.readable !== false).map((t) => t.id)
+      if (ids.length === 0) return []
+      // Must actually contain the song that triggered the album fetch.
+      if (
+        wanted.wantedTrackTitle &&
+        !(tracks.data ?? []).some((t) => titleMatches(t.title, wanted.wantedTrackTitle as string))
+      ) {
+        return []
+      }
+      const format = await bestFormat(String(ids[0]))
+      if (!format) return []
+      return [
+        {
+          source: 'deezer',
+          tier: FORMAT_TIER[format],
+          label: `Deezer ${format.replace('_', ' ')} album (${ids.length} tracks)`,
+          ref: { albumId, trackIds: ids, format },
+        },
+      ]
+    },
+
+    async download(candidate, destDir, onProgress) {
+      const ids = (candidate.ref.trackIds as number[]) ?? []
+      const format = candidate.ref.format as Format
+      await mkdir(destDir, { recursive: true })
+      const files: DownloadedFile[] = []
+      for (let i = 0; i < ids.length; i++) {
+        const id = String(ids[i])
+        const meta = await publicGet<PublicTrack>(`/track/${id}`)
+        const path = join(destDir, `${String(i + 1).padStart(3, '0')}-${id}.${FORMAT_EXT[format]}`)
+        await downloadTrack(id, format, path, (got, total) => {
+          if (total > 0) onProgress?.(Math.round(((i + got / total) / ids.length) * 100))
+        })
+        files.push({ path, hint: hintFrom(meta) })
+      }
+      onProgress?.(100)
+      return files
+    },
+
+    async testConnection() {
+      try {
+        session = null
+        const s = await getSession()
+        const best = FORMAT_TIER[s.formats.at(-1) ?? 'MP3_128']
+        return { success: true, message: `Connected to ${s.offer} (best quality: ${best})` }
+      } catch (err) {
+        return { success: false, message: errMsg(err) }
+      }
+    },
+  }
+}

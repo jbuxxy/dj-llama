@@ -397,6 +397,10 @@ export const requests = pgTable(
     sourcePlaylistId: integer('source_playlist_id').references(() => playlists.id, {
       onDelete: 'set null',
     }),
+    // kind = 'track' (built-in downloader): the song itself, keyed by ISRC
+    // rather than a MusicBrainz id -- artistMbid is '' when no MBID is known.
+    trackTitle: text('track_title'),
+    isrc: text('isrc'),
   },
   (table) => ({
     requestedByCreatedIdx: index('requests_requested_by_created_idx').on(
@@ -1198,5 +1202,88 @@ export const albumBlocks = pgTable(
     ),
     userIdx: index('album_blocks_user_idx').on(table.userId),
     artistIdx: index('album_blocks_artist_idx').on(table.artistId),
+  }),
+)
+
+// Built-in downloader queue (core/acquire): one row per album or single-track
+// fetch, persisted so in-flight work survives restarts. A worker advances
+// status: queued -> searching -> downloading -> importing -> imported, or ends
+// at not_found (nothing within the quality range; retried later at
+// next_attempt_at) / failed (error; retried with backoff until attempts run out).
+export const downloads = pgTable(
+  'downloads',
+  {
+    id: serial('id').primaryKey(),
+    kind: text('kind').notNull(), // 'album' | 'track'
+    status: text('status').notNull().default('queued'),
+    requestId: integer('request_id').references(() => requests.id, { onDelete: 'set null' }),
+    // Playlist to re-push to Plex once this lands (missing-track imports).
+    playlistId: integer('playlist_id').references(() => playlists.id, { onDelete: 'set null' }),
+    artistName: text('artist_name').notNull(),
+    // Track title for kind = 'track', album title for kind = 'album'.
+    title: text('title').notNull(),
+    albumTitle: text('album_title'),
+    // The song that triggered an album fetch -- the album must contain it.
+    wantedTrackTitle: text('wanted_track_title'),
+    isrc: text('isrc'),
+    upc: text('upc'),
+    durationMs: integer('duration_ms'),
+    releaseDate: text('release_date'),
+    // Catalog answer this fetch was planned from (provider + ids + tracklist).
+    catalog: jsonb('catalog').$type<Record<string, unknown>>(),
+    // Chosen source/candidate and the quality tier it was picked at.
+    source: text('source'),
+    candidate: jsonb('candidate').$type<Record<string, unknown>>(),
+    qualityTier: text('quality_tier'),
+    progress: integer('progress'), // 0-100 while downloading
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    error: text('error'),
+    // Library paths written by the import step.
+    files: jsonb('files').$type<string[]>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => ({
+    statusNextIdx: index('downloads_status_next_idx').on(table.status, table.nextAttemptAt),
+    isrcIdx: index('downloads_isrc_idx').on(table.isrc),
+    upcIdx: index('downloads_upc_idx').on(table.upc),
+    requestIdx: index('downloads_request_idx').on(table.requestId),
+  }),
+)
+
+// One row per audio file in the music library that DJ Llama knows about --
+// written by the downloader's import step now, and by the phase 2 disk scan.
+// Keyed by path; ISRC + normalized artist/title/duration power the "already
+// own this song?" check that keeps duplicates out.
+export const libraryTracks = pgTable(
+  'library_tracks',
+  {
+    id: serial('id').primaryKey(),
+    path: text('path').notNull(),
+    artistName: text('artist_name').notNull(),
+    albumArtist: text('album_artist'),
+    albumTitle: text('album_title'),
+    title: text('title').notNull(),
+    // normalize()d "artist::title" for duplicate checks without re-normalizing.
+    matchKey: text('match_key').notNull(),
+    trackNumber: integer('track_number'),
+    discNumber: integer('disc_number'),
+    durationMs: integer('duration_ms'),
+    isrc: text('isrc'),
+    codec: text('codec'),
+    bitrateKbps: integer('bitrate_kbps'),
+    bitDepth: integer('bit_depth'),
+    qualityTier: text('quality_tier'),
+    source: text('source'), // 'deezer' | 'soulseek' | 'youtube' | 'usenet' | 'scan'
+    downloadId: integer('download_id').references(() => downloads.id, { onDelete: 'set null' }),
+    fileMtime: timestamp('file_mtime', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    pathIdx: uniqueIndex('library_tracks_path_idx').on(table.path),
+    isrcIdx: index('library_tracks_isrc_idx').on(table.isrc),
+    matchKeyIdx: index('library_tracks_match_key_idx').on(table.matchKey),
   }),
 )
