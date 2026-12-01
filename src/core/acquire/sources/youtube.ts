@@ -170,6 +170,7 @@ export function createYoutubeSource(): AcquireSource {
             tier: 'standard',
             label: `YouTube Music: ${hit.artists.join(', ')} - ${hit.title}`,
             ref: {
+              coverUrl: hit.coverUrl ?? undefined,
               videos: [
                 {
                   videoId: hit.videoId,

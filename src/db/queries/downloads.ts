@@ -225,7 +225,7 @@ export async function listActivity(
   opts: { bucket: ActivityBucket; userId: number | null; limit: number; offset: number },
 ): Promise<ActivityRow[]> {
   const res = await db.execute(sql`
-    SELECT d.*, d.catalog->'album'->>'coverUrl' AS cover_url, p.name AS playlist_name,
+    SELECT d.*, coalesce(d.catalog->'album'->>'coverUrl', d.catalog->>'coverUrl') AS cover_url, p.name AS playlist_name,
       (SELECT count(*)::int FROM downloads c WHERE c.parent_id = d.id) AS child_count,
       coalesce(jsonb_array_length(d.blocklist), 0) AS tried_count
     FROM downloads d

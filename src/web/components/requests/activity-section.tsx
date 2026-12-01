@@ -10,7 +10,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
@@ -83,6 +83,7 @@ const PAGE = 20
 
 export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
   const [bucket, setBucket] = useState<ActivityBucket>('progress')
+  const [userPicked, setUserPicked] = useState(false)
   const [limit, setLimit] = useState(PAGE)
   const qc = useQueryClient()
   const { data, isLoading } = useQuery({
@@ -92,6 +93,22 @@ export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
   })
 
   const counts = data?.counts
+
+  // Open on the most useful tab: what's running, else what needs you, else
+  // what finished -- never an empty "In Progress" when there's history.
+  // Only until the user picks a tab themselves.
+  useEffect(() => {
+    if (userPicked || !counts) return
+    const best: ActivityBucket =
+      counts.progress > 0
+        ? 'progress'
+        : counts.attention > 0
+          ? 'attention'
+          : counts.done > 0
+            ? 'done'
+            : 'waiting'
+    if (best !== bucket) setBucket(best)
+  }, [counts, userPicked, bucket])
   const total = counts ? counts.progress + counts.attention + counts.waiting + counts.done : 0
   if (!isLoading && total === 0) return null
 
@@ -129,6 +146,7 @@ export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
               role="tab"
               aria-selected={selected}
               onClick={() => {
+                setUserPicked(true)
                 setBucket(b.value)
                 setLimit(PAGE)
               }}

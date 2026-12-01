@@ -126,7 +126,7 @@ export type RecentAddition = {
 export async function recentAdditions(db: Database, limit: number): Promise<RecentAddition[]> {
   const res = await db.execute(sql`
     SELECT d.id, d.kind, coalesce(d.album_title, d.title) AS title, d.title AS track_title, d.artist_name,
-      d.catalog->'album'->>'coverUrl' AS cover_url, coalesce(jsonb_array_length(d.files), 0)::int AS file_count,
+      coalesce(d.catalog->'album'->>'coverUrl', d.catalog->>'coverUrl') AS cover_url, coalesce(jsonb_array_length(d.files), 0)::int AS file_count,
       d.source, d.quality_tier, p.name AS playlist_name, d.completed_at
     FROM downloads d LEFT JOIN playlists p ON p.id = d.playlist_id
     WHERE d.status = 'imported' AND coalesce(jsonb_array_length(d.files), 0) > 0

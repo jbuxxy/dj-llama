@@ -565,9 +565,15 @@ export function createDownloader(deps: DownloaderDeps) {
           })
           await set(row, { status: 'importing', progress: 100 })
           const placed = await importFiles(row, candidate, files, workDir, range, paths.musicRoot)
+          // Remember the art actually embedded, for the Requests/Library pages
+          // (singles often have no catalog album cover).
+          const embeddedCover = files.find((f) => f.hint?.coverUrl)?.hint?.coverUrl
           await set(row, {
             status: 'imported',
             files: placed,
+            ...(embeddedCover && !(row.catalog as CatalogSnapshot | null)?.album?.coverUrl
+              ? { catalog: { ...(row.catalog ?? {}), coverUrl: embeddedCover } }
+              : {}),
             completedAt: new Date(),
             error: placed.length === 0 ? 'Already in the library' : null,
           })
