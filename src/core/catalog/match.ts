@@ -109,3 +109,8 @@ export function searchQueries(artistName: string, title: string): Array<[string,
   }
   return out
 }
+
+/** Key for "do I already own this song?" lookups (library_tracks.match_key). */
+export function matchKeyFor(artistName: string, title: string): string {
+  return `${normalize(artistName)}::${songTitle(title)}`
+}

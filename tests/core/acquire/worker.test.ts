@@ -1,0 +1,165 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const db = vi.hoisted(() => ({
+  enqueueDownload: vi.fn(),
+  updateDownload: vi.fn(async () => {}),
+  findOwnedTrack: vi.fn(async () => null),
+  upsertLibraryTrack: vi.fn(async () => {}),
+}))
+vi.mock('@/db/queries/downloads', () => ({
+  ...db,
+  MAX_ATTEMPTS: 6,
+  claimNextDownload: vi.fn(async () => null),
+  requeueInFlightDownloads: vi.fn(async () => 0),
+}))
+const io = vi.hoisted(() => ({
+  probe: vi.fn(),
+  writeTagged: vi.fn(async () => {}),
+  moveFile: vi.fn(async () => {}),
+  exists: vi.fn(async () => false),
+  resolveLibraryPath: vi.fn(async (root: string, rel: string) => `${root}/${rel}`),
+}))
+vi.mock('@/core/acquire/import', async (orig) => ({
+  ...(await orig<typeof import('@/core/acquire/import')>()),
+  ...io,
+}))
+
+import type { QualityRange } from '@/core/acquire/quality'
+import type { AcquireSource, SourceCandidate } from '@/core/acquire/types'
+import { createDownloader } from '@/core/acquire/worker'
+
+const mine: QualityRange = { minimum: 'standard', preferred: 'standard', maximum: 'lossless' }
+
+function source(
+  id: AcquireSource['id'],
+  cands: SourceCandidate[],
+  deliverable = ['standard', 'high', 'lossless'],
+) {
+  return {
+    id,
+    deliverable: vi.fn(async () => deliverable),
+    search: vi.fn(async () => cands),
+    download: vi.fn(async (c: SourceCandidate) => [
+      { path: `/work/${c.label}.mp3`, hint: { title: 'Song' } },
+    ]),
+    testConnection: vi.fn(),
+  } as unknown as AcquireSource & {
+    search: ReturnType<typeof vi.fn>
+    download: ReturnType<typeof vi.fn>
+  }
+}
+const cand = (
+  sourceId: SourceCandidate['source'],
+  tier: SourceCandidate['tier'],
+  label: string,
+): SourceCandidate => ({
+  source: sourceId,
+  tier,
+  label,
+  ref: {},
+})
+const row = (over: Record<string, unknown> = {}) =>
+  ({
+    id: 1,
+    kind: 'track',
+    status: 'searching',
+    artistName: 'Artist',
+    title: 'Song',
+    durationMs: 180_000,
+    attempts: 1,
+    catalog: {},
+    ...over,
+  }) as never
+
+function downloader(sources: AcquireSource[]) {
+  return createDownloader({
+    db: {} as never,
+    catalog: { resolveRecording: vi.fn(), albumTracks: vi.fn(async () => []) } as never,
+    sources: async () => sources,
+    range: async () => mine,
+    musicRoot: '/music',
+    workRoot: '/tmp/claude-1000/dj-llama-worker-test',
+    log: () => {},
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  io.probe.mockResolvedValue({ codec: 'mp3', bitrateKbps: 128, durationMs: 180_500, tags: {} })
+})
+
+describe('downloader worker', () => {
+  it('stops at the first preferred-tier hit (free Deezer 128) without asking later sources', async () => {
+    const deezer = source('deezer', [cand('deezer', 'standard', 'dz')], ['standard'])
+    const slsk = source('soulseek', [cand('soulseek', 'lossless', 'flac')])
+    await downloader([deezer, slsk]).processOne(row())
+    expect(slsk.search).not.toHaveBeenCalled()
+    expect(deezer.download).toHaveBeenCalled()
+    expect(io.moveFile).toHaveBeenCalledWith(
+      expect.any(String),
+      '/music/Artist/Song/Artist_Song_01_Song.mp3',
+    )
+    expect(db.updateDownload).toHaveBeenLastCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'imported' }),
+    )
+  })
+
+  it('without a preferred hit, takes the closest to preferred (320 over FLAC)', async () => {
+    const deezer = source('deezer', [], ['standard'])
+    const slsk = source('soulseek', [
+      cand('soulseek', 'lossless', 'flac'),
+      cand('soulseek', 'high', '320'),
+    ])
+    await downloader([deezer, slsk]).processOne(row())
+    expect(slsk.download.mock.calls[0]?.[0].label).toBe('320')
+  })
+
+  it('falls through to the next candidate when a download fails verification', async () => {
+    io.probe
+      .mockResolvedValueOnce({ codec: 'mp3', bitrateKbps: 128, durationMs: 60_000, tags: {} }) // wrong length
+      .mockResolvedValueOnce({ codec: 'mp3', bitrateKbps: 128, durationMs: 180_200, tags: {} })
+    const yt = source('youtube', [
+      cand('youtube', 'standard', 'bad'),
+      cand('youtube', 'standard', 'good'),
+    ])
+    await downloader([yt]).processOne(row())
+    expect(yt.download).toHaveBeenCalledTimes(2)
+    expect(db.updateDownload).toHaveBeenLastCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'imported' }),
+    )
+  })
+
+  it('album with no source falls back to queueing the single', async () => {
+    db.enqueueDownload.mockResolvedValue({ row: { id: 2 }, created: true })
+    const deezer = source('deezer', [])
+    await downloader([deezer]).processOne(
+      row({
+        kind: 'album',
+        title: 'Album',
+        wantedTrackTitle: 'Song',
+        catalog: { song: { artistName: 'Artist', title: 'Song', isrc: 'X1', durationMs: 180_000 } },
+      }),
+    )
+    expect(db.updateDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'not_found' }),
+    )
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'track', title: 'Song', isrc: 'X1' }),
+    )
+  })
+
+  it('never imports a song already in the library', async () => {
+    db.findOwnedTrack.mockResolvedValueOnce({ id: 9 } as never)
+    const deezer = source('deezer', [cand('deezer', 'standard', 'dz')], ['standard'])
+    await downloader([deezer]).processOne(row())
+    expect(io.moveFile).not.toHaveBeenCalled()
+  })
+})

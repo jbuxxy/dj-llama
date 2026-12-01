@@ -114,3 +114,19 @@ export function isPreferred(tier: QualityTier, range: QualityRange): boolean {
 export function sourceCanSatisfy(deliverable: QualityTier[], range: QualityRange): boolean {
   return deliverable.some((t) => inRange(t, range))
 }
+
+/**
+ * Every in-range candidate, best first (closest to preferred, ties to the
+ * higher tier, then source priority) -- so a candidate that fails
+ * post-download verification falls through to the next-best one.
+ */
+export function rankByQuality<T extends RankedCandidate>(
+  candidates: T[],
+  range: QualityRange,
+): T[] {
+  return candidates
+    .filter((c) => inRange(c.tier, range))
+    .map((c, i) => ({ c, key: preferenceKey(c.tier, range) * 1000 + c.sourcePriority, i }))
+    .sort((a, b) => a.key - b.key || a.i - b.i)
+    .map((x) => x.c)
+}
