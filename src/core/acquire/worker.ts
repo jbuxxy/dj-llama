@@ -102,6 +102,17 @@ type CatalogSnapshot = {
   playlistCoverUrl?: string
   /** An upgrade: the tier of the copy it replaces (anything not better is rejected). */
   upgradeFromTier?: QualityTier
+  /** An upgrade: how the replaced file was tagged, so the new copy keeps its identity. */
+  library?: {
+    albumArtist?: string
+    albumTitle?: string
+    trackNumber?: number
+    discNumber?: number
+    releaseYear?: number
+    releaseGroupMbid?: string
+    albumArtistMbid?: string
+    isrc?: string
+  }
   /** MusicBrainz ids of a requested album, written into the file tags. */
   musicbrainz?: { releaseGroupId: string; artistId?: string }
 }
@@ -369,10 +380,15 @@ export function createDownloader(deps: DownloaderDeps) {
     path: string
     artistName: string
     title: string
+    albumArtist?: string | null
     albumTitle?: string | null
+    trackNumber?: number | null
+    discNumber?: number | null
     isrc?: string | null
     durationMs?: number | null
     releaseYear?: number | null
+    releaseGroupMbid?: string | null
+    albumArtistMbid?: string | null
     qualityTier: QualityTier
   }) {
     const { row, created } = await enqueueDownload(deps.db, {
@@ -387,6 +403,16 @@ export function createDownloader(deps: DownloaderDeps) {
       catalog: {
         upgradeFromTier: track.qualityTier,
         song: { artistName: track.artistName, title: track.title },
+        library: {
+          albumArtist: track.albumArtist ?? undefined,
+          albumTitle: track.albumTitle ?? undefined,
+          trackNumber: track.trackNumber ?? undefined,
+          discNumber: track.discNumber ?? undefined,
+          releaseYear: track.releaseYear ?? undefined,
+          releaseGroupMbid: track.releaseGroupMbid ?? undefined,
+          albumArtistMbid: track.albumArtistMbid ?? undefined,
+          isrc: track.isrc ?? undefined,
+        },
       },
     })
     return { created, downloadId: row.id }
@@ -519,6 +545,17 @@ export function createDownloader(deps: DownloaderDeps) {
       releaseGroupMbid: snap.musicbrainz?.releaseGroupId,
       albumArtistMbid: snap.musicbrainz?.artistId,
     }
+    const lib = snap.library
+    if (lib) {
+      if (lib.albumArtist) meta.albumArtist = lib.albumArtist
+      if (lib.albumTitle) meta.albumTitle = lib.albumTitle
+      meta.trackNumber = lib.trackNumber ?? meta.trackNumber
+      meta.discNumber = lib.discNumber ?? meta.discNumber
+      if (lib.releaseYear) meta.year = String(lib.releaseYear)
+      meta.releaseGroupMbid = lib.releaseGroupMbid ?? meta.releaseGroupMbid
+      meta.albumArtistMbid = lib.albumArtistMbid ?? meta.albumArtistMbid
+      meta.isrc = lib.isrc ?? meta.isrc
+    }
     return {
       meta,
       expectedDurationMs:
@@ -586,7 +623,10 @@ export function createDownloader(deps: DownloaderDeps) {
         continue
       }
       const ext = extname(file.path).slice(1).toLowerCase()
-      const dest = await resolveLibraryPath(musicRoot, libraryRelativePath(meta, ext))
+      // An upgrade keeps the replaced file's place: same name, new extension.
+      const dest = row.replacesPath
+        ? row.replacesPath.replace(/\.[^./]+$/, `.${ext}`)
+        : await resolveLibraryPath(musicRoot, libraryRelativePath(meta, ext))
       const replacingSameFile = !!row.replacesPath && dest === row.replacesPath
       if (!replacingSameFile && (await exists(dest))) {
         log(`file already exists, skipping: ${dest}`)

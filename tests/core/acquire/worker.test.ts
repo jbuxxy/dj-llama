@@ -405,7 +405,8 @@ describe('upgrades', () => {
     await downloader([slsk]).processOne(
       row({ replacesPath: '/music/A/B/old.mp3', catalog: { upgradeFromTier: 'standard' } }),
     )
-    expect(io.moveFile).toHaveBeenCalled()
+    // Same place as the file it replaces (only the extension may change).
+    expect(io.moveFile).toHaveBeenCalledWith(expect.any(String), '/music/A/B/old.mp3')
     db.findOwnedTrack.mockResolvedValue(null)
   })
 })

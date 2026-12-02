@@ -19,6 +19,7 @@ import {
   unfollowArtist,
 } from '@/db/queries/downloads'
 import { getSettings } from '@/db/queries/settings'
+import { isNewMusic } from './new-releases'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
 import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './quality'
 import { createSourceHealth } from './resilience'
@@ -288,8 +289,7 @@ export function createDownloaderService(deps: {
             !!a.releaseDate &&
             a.releaseDate > since &&
             a.releaseDate <= today &&
-            !a.isSingle &&
-            !a.isCompilation &&
+            isNewMusic(a) &&
             artistCreditMatches(a.artistName, f.artistName),
         )
         for (const album of fresh) {
