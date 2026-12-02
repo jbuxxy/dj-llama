@@ -586,7 +586,7 @@ export async function expireStalePicks(
   if (userId !== undefined) conditions.push(eq(recommendations.userId, userId))
   const rows = await db
     .update(recommendations)
-    .set({ status: 'expired' })
+    .set({ status: 'expired', expiredAt: new Date() })
     .where(and(...conditions))
     .returning({ id: recommendations.id })
   return rows.length
@@ -609,10 +609,9 @@ export async function reviveExpiredPicks(
   db: Database,
   userId: number,
   slots: number,
-  expiryDays: number,
 ): Promise<number> {
   if (slots <= 0) return 0
-  const awaySince = new Date(Date.now() - (expiryDays + EXPIRED_PICK_COOLDOWN_DAYS) * DAY_MS)
+  const awaySince = new Date(Date.now() - EXPIRED_PICK_COOLDOWN_DAYS * DAY_MS)
   const candidates = await db
     .select({
       id: recommendations.id,
@@ -628,7 +627,7 @@ export async function reviveExpiredPicks(
         eq(recommendations.userId, userId),
         eq(recommendations.status, 'expired'),
         eq(recommendations.kind, 'album'),
-        lt(recommendations.createdAt, awaySince),
+        lt(recommendations.expiredAt, awaySince),
       ),
     )
     .orderBy(desc(recommendations.score))
@@ -672,7 +671,7 @@ export async function reviveExpiredPicks(
   // A fresh createdAt restarts its expiry clock.
   await db
     .update(recommendations)
-    .set({ status: 'pending', createdAt: new Date() })
+    .set({ status: 'pending', createdAt: new Date(), expiredAt: null })
     .where(inArray(recommendations.id, ids))
   return ids.length
 }

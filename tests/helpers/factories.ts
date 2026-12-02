@@ -19,6 +19,7 @@ export function makeRecommendation(overrides: Record<string, unknown> = {}) {
     },
     createdAt: new Date().toISOString(),
     actedOnAt: null,
+    expiredAt: null,
     ...overrides,
   }
 }

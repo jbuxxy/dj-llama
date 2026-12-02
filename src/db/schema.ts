@@ -363,6 +363,9 @@ export const recommendations = pgTable(
     rejectionReasonText: text('rejection_reason_text'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     actedOnAt: timestamp('acted_on_at', { withTimezone: true }),
+    // When an undecided pick left Discover (status 'expired'); it can come
+    // back once it has been away a while (core/recommendations/discover-queue.ts).
+    expiredAt: timestamp('expired_at', { withTimezone: true }),
     // Set once the library sync actually finds this artist/album by mbid
     // (see core/library/reconcile-fulfillment.ts) -- distinct from `status`,
     // which only ever reflected "Lidarr accepted the add," never whether it

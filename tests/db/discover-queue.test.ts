@@ -38,7 +38,14 @@ beforeEach(async () => {
   batchId = batch!.id
 })
 
-async function pick(opts: { status: string; ageDays: number; score: number; rg: string }) {
+async function pick(opts: {
+  status: string
+  ageDays: number
+  score: number
+  rg: string
+  /** For expired picks: how long ago they expired. */
+  expiredDaysAgo?: number
+}) {
   const [artist] = await db
     .insert(schema.artists)
     .values({ mbid: crypto.randomUUID(), name: `Artist ${opts.rg}` })
@@ -55,6 +62,8 @@ async function pick(opts: { status: string; ageDays: number; score: number; rg: 
       recommendedReleaseGroupId: opts.rg,
       recommendedReleaseGroupTitle: `Album ${opts.rg}`,
       createdAt: new Date(Date.now() - opts.ageDays * DAY),
+      expiredAt:
+        opts.expiredDaysAgo !== undefined ? new Date(Date.now() - opts.expiredDaysAgo * DAY) : null,
     })
     .returning({ id: schema.recommendations.id })
   return rec!.id
@@ -72,6 +81,12 @@ describe('Discover queue', () => {
     expect(await statusOf(old)).toBe('expired')
   })
 
+  it('does not bring a very old pick straight back the moment it expires', async () => {
+    const ancient = await pick({ status: 'pending', ageDays: 120, score: 0.95, rg: 'old' })
+    expect(await refillDiscover(db, userId, prefs)).toBe(0)
+    expect(await statusOf(ancient)).toBe('expired')
+  })
+
   it('reports no room when the cap is reached', async () => {
     for (const rg of ['a', 'b', 'c', 'd'])
       await pick({ status: 'pending', ageDays: 1, score: 0.5, rg })
@@ -79,10 +94,12 @@ describe('Discover queue', () => {
   })
 
   it('brings back the best expired picks once they have been away long enough', async () => {
-    const best = await pick({ status: 'expired', ageDays: 50, score: 0.9, rg: 'x1' })
-    const next = await pick({ status: 'expired', ageDays: 50, score: 0.8, rg: 'x2' })
-    const tooSoon = await pick({ status: 'expired', ageDays: 35, score: 0.99, rg: 'x3' })
-    const worst = await pick({ status: 'expired', ageDays: 50, score: 0.1, rg: 'x4' })
+    const away = { status: 'expired', ageDays: 50, expiredDaysAgo: 20 }
+    const best = await pick({ ...away, score: 0.9, rg: 'x1' })
+    const next = await pick({ ...away, score: 0.8, rg: 'x2' })
+    // Created long ago but only just expired: still away.
+    const tooSoon = await pick({ ...away, expiredDaysAgo: 1, score: 0.99, rg: 'x3' })
+    const worst = await pick({ ...away, score: 0.1, rg: 'x4' })
     await pick({ status: 'pending', ageDays: 1, score: 0.5, rg: 'p1' })
 
     expect(await refillDiscover(db, userId, prefs)).toBe(2)
@@ -93,7 +110,13 @@ describe('Discover queue', () => {
   })
 
   it('never brings back a blocked album', async () => {
-    const id = await pick({ status: 'expired', ageDays: 50, score: 0.9, rg: 'blocked' })
+    const id = await pick({
+      status: 'expired',
+      ageDays: 50,
+      expiredDaysAgo: 20,
+      score: 0.9,
+      rg: 'blocked',
+    })
     const rec = await db.query.recommendations.findFirst({ where: (r, { eq }) => eq(r.id, id) })
     await db.insert(schema.albumBlocks).values({
       userId,

@@ -32,5 +32,5 @@ export async function refillDiscover(
   prefs: DiscoverQueuePrefs,
 ): Promise<number> {
   const free = await freeDiscoverSlots(db, userId, prefs)
-  return reviveExpiredPicks(db, userId, free, prefs.pendingExpiryDays)
+  return reviveExpiredPicks(db, userId, free)
 }
