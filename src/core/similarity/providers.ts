@@ -23,8 +23,6 @@ export interface SimilarTrackProvider {
   getSimilarTracks(seed: SeedTrack): Promise<SimilarTrack[]>
 }
 
-const sameArtist = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
-
 export function createListenBrainzProvider(
   client: Pick<
     ReturnType<typeof createListenBrainzClient>,
@@ -62,7 +60,7 @@ export function createLastFmProvider(
         similar
           // Same-artist tracks mostly point back at albums already owned; the
           // gap-fill branch covers an owned artist's missing albums.
-          .filter((t) => !sameArtist(t.artistName, seed.artistName))
+          .filter((t) => !artistCreditMatches(t.artistName, seed.artistName))
           .map((t) => ({
             artistName: t.artistName,
             trackName: t.trackName,
@@ -95,7 +93,10 @@ export function createYoutubeMusicProvider(
       // A radio built from some other song is no evidence about this one.
       if (!found || !artistCreditMatches(found.artists.join(', '), seed.artistName)) return []
       return songs
-        .filter((t) => t.artists.length > 0 && !sameArtist(t.artists[0] as string, seed.artistName))
+        .filter(
+          (t) =>
+            t.artists.length > 0 && !artistCreditMatches(t.artists.join(', '), seed.artistName),
+        )
         .map((t, i) => ({
           artistName: t.artists[0] as string,
           trackName: t.title,

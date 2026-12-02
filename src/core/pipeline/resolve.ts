@@ -42,8 +42,8 @@ export type AlbumCatalog = {
 }
 
 // Successful image lookups, shared across scans: the same artists recur
-// scan after scan, and each miss walks AudioDB -> Lidarr (30s timeout) ->
-// fanart -> musicinfo. Only hits are kept, so a newly-added image upstream is
+// scan after scan, and each miss walks AudioDB -> fanart -> musicinfo (and
+// Lidarr, for callers that pass it). Only hits are kept, so a newly-added image upstream is
 // still found next time. The admin "refresh artist data" rescan calls
 // fetchArtistImage directly to bypass this.
 const IMAGE_HIT_TTL_MS = 12 * 60 * 60 * 1000

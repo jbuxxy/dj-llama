@@ -5,7 +5,6 @@ import type { LibraryArtist } from '@/core/library/sources/types'
 
 function makeCtx(overrides: Partial<ReconcilerContext> = {}): ReconcilerContext {
   return {
-    userId: 1,
     overrides: new Map(),
     cacheLookup: vi.fn().mockResolvedValue([]),
     counts: {

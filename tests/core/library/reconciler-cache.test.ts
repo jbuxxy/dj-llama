@@ -55,7 +55,6 @@ describe.skipIf(!SHOULD_RUN)('reconciler cache short-circuit performance', () =>
     await store.replaceLibraryArtists(userId, 'lidarr', seed)
 
     const ctx: ReconcilerContext = {
-      userId,
       overrides: new Map(),
       cacheLookup: (nameNormalized) => store.findReconciledByNormalizedName(userId, nameNormalized),
       counts: {

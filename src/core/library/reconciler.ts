@@ -17,7 +17,6 @@ export type ReconciledArtist = {
 export type ReconcilerOverride = { correctMbid: string | null }
 
 export type ReconcilerContext = {
-  userId: number | null
   overrides: Map<string, ReconcilerOverride>
   /**
    * Look up cached, already-reconciled rows from library_artists by normalized name.

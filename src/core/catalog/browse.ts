@@ -219,6 +219,23 @@ function deezerAlbum(a: DzAlbum, artist?: DzArtist): BrowseAlbum {
   }
 }
 
+function deezerTrack(
+  t: DzTrack,
+  album?: BrowseAlbum,
+  fallbackArtist = album?.artistName ?? '',
+): BrowseTrack {
+  return {
+    id: `deezer:${t.id}`,
+    title: t.title,
+    artistName: t.artist?.name ?? fallbackArtist,
+    isrc: t.isrc,
+    durationMs: t.duration ? t.duration * 1000 : undefined,
+    trackNumber: t.track_position,
+    discNumber: t.disk_number,
+    album: album ?? (t.album ? deezerAlbum(t.album, t.artist) : undefined),
+  }
+}
+
 // --- Public API -------------------------------------------------------------
 
 /** Kept for callers' signatures; the order is always Apple, Deezer, YouTube Music. */
@@ -353,14 +370,7 @@ export async function searchSongs(term: string): Promise<BrowseTrack[]> {
         'Deezer',
         async () => {
           const res = await deezer<{ data?: DzTrack[] }>(`/search/track?limit=25&q=${q}`)
-          return (res.data ?? []).map((t) => ({
-            id: `deezer:${t.id}`,
-            title: t.title,
-            artistName: t.artist?.name ?? '',
-            isrc: t.isrc,
-            durationMs: t.duration ? t.duration * 1000 : undefined,
-            album: t.album ? deezerAlbum(t.album, t.artist) : undefined,
-          }))
+          return (res.data ?? []).map((t) => deezerTrack(t))
         },
       ],
       [
@@ -468,14 +478,8 @@ export async function getAlbum(
   return {
     album,
     tracks: (a.tracks?.data ?? []).map((t, i) => ({
-      id: `deezer:${t.id}`,
-      title: t.title,
-      artistName: t.artist?.name ?? album.artistName,
-      isrc: t.isrc,
-      durationMs: t.duration ? t.duration * 1000 : undefined,
+      ...deezerTrack(t, album),
       trackNumber: t.track_position ?? i + 1,
-      discNumber: t.disk_number,
-      album,
     })),
   }
 }
@@ -539,6 +543,13 @@ function dedupeEditions(albums: BrowseAlbum[]): BrowseAlbum[] {
  * Apple can't answer. How an AI artist pick that named no song gets one.
  */
 export async function artistTopSongs(name: string, limit = 3): Promise<BrowseTrack[]> {
+  // One fetch size for every caller, so they share a cache entry.
+  return (await artistTopSongsUncut(name)).slice(0, limit)
+}
+
+const TOP_SONGS_FETCHED = 10
+
+async function artistTopSongsUncut(name: string): Promise<BrowseTrack[]> {
   const artist = await findArtistByName(name).catch(() => null)
   const [provider, id] = (artist && parseCatalogId(artist.id)) ?? []
   const steps: Step<BrowseTrack[]>[] = []
@@ -547,8 +558,11 @@ export async function artistTopSongs(name: string, limit = 3): Promise<BrowseTra
       'Apple Music',
       async () =>
         (
-          (await apple<{ data?: AmpSong[] }>(`/artists/${id}/view/top-songs?limit=${limit}`))
-            .data ?? []
+          (
+            await apple<{ data?: AmpSong[] }>(
+              `/artists/${id}/view/top-songs?limit=${TOP_SONGS_FETCHED}`,
+            )
+          ).data ?? []
         ).map((s) => appleTrack(s)),
     ])
   }
@@ -565,14 +579,10 @@ export async function artistTopSongs(name: string, limit = 3): Promise<BrowseTra
               )
             ).data?.find((a) => normalize(a.name) === want)?.id
       if (!dzId) return []
-      const top = await deezer<{ data?: DzTrack[] }>(`/artist/${dzId}/top?limit=${limit}`)
-      return (top.data ?? []).map((t) => ({
-        id: `deezer:${t.id}`,
-        title: t.title,
-        artistName: t.artist?.name ?? name,
-        isrc: t.isrc,
-        durationMs: t.duration ? t.duration * 1000 : undefined,
-      }))
+      const top = await deezer<{ data?: DzTrack[] }>(
+        `/artist/${dzId}/top?limit=${TOP_SONGS_FETCHED}`,
+      )
+      return (top.data ?? []).map((t) => deezerTrack(t, undefined, name))
     },
   ])
   return firstNonEmpty(steps, (v) => v.length === 0)

@@ -12,32 +12,9 @@ export type ReconciledAlbum = {
   artistMbid: string | null
   releaseYear: number | null
   primaryType: 'Album' | 'EP' | 'Single' | 'Compilation' | 'Live' | 'Other' | null
+  /** 'title_*' only on rows stored before MusicBrainz lookups were removed. */
   matchMethod: 'mbid' | 'title_exact' | 'title_year' | null
   matchConfidence: number | null
-}
-
-function makeRow(
-  album: LibraryAlbum,
-  titleNormalized: string,
-  artistMbid: string | null,
-  releaseYear: number | null,
-  primaryType: ReconciledAlbum['primaryType'],
-  albumMbid: string | null,
-  matchMethod: ReconciledAlbum['matchMethod'],
-  matchConfidence: number | null,
-): ReconciledAlbum {
-  return {
-    sourceAlbumId: album.sourceAlbumId,
-    sourceArtistId: album.sourceArtistId,
-    title: album.title,
-    titleNormalized,
-    albumMbid,
-    artistMbid,
-    releaseYear,
-    primaryType,
-    matchMethod,
-    matchConfidence,
-  }
 }
 
 /**
@@ -50,15 +27,17 @@ export function albumsAsListed(
 ): ReconciledAlbum[] {
   return albums.map((album) => {
     const tagged = isValidMbid(album.mbid) ? (album.mbid as string) : null
-    return makeRow(
-      album,
-      normalizeAlbumTitle(album.title),
+    return {
+      sourceAlbumId: album.sourceAlbumId,
+      sourceArtistId: album.sourceArtistId,
+      title: album.title,
+      titleNormalized: normalizeAlbumTitle(album.title),
+      albumMbid: tagged,
       artistMbid,
-      album.releaseYear ?? null,
-      album.primaryType ?? null,
-      tagged,
-      tagged ? 'mbid' : null,
-      tagged ? 1 : null,
-    )
+      releaseYear: album.releaseYear ?? null,
+      primaryType: album.primaryType ?? null,
+      matchMethod: tagged ? 'mbid' : null,
+      matchConfidence: tagged ? 1 : null,
+    }
   })
 }

@@ -7,7 +7,6 @@ import fixture from '../../fixtures/lidarr-only-recommendations.json'
 
 function makeCtx(overrides: Partial<ReconcilerContext> = {}): ReconcilerContext {
   return {
-    userId: null,
     overrides: new Map(),
     cacheLookup: vi.fn().mockResolvedValue([]),
     counts: {

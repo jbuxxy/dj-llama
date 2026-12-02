@@ -137,7 +137,6 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
       const overrides = userId != null ? await deps.store.getAllOverrides(userId) : new Map()
       const counts = emptyLibrarySyncCounts()
       const ctx: ReconcilerContext = {
-        userId,
         overrides,
         cacheLookup: (nameNormalized) =>
           userId != null

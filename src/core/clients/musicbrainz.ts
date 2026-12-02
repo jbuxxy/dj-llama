@@ -33,7 +33,7 @@ export type MBReleaseGroupDetail = {
   }>
 }
 
-export type MBTrack = {
+type MBTrack = {
   title: string
   position: string
   length?: number
@@ -89,7 +89,7 @@ function currentPriority(): number {
 }
 
 /** Non-OK MusicBrainz response; `status` lets callers treat 404 as "no such entity". */
-export class MusicBrainzHttpError extends Error {
+class MusicBrainzHttpError extends Error {
   constructor(
     readonly status: number,
     path: string,

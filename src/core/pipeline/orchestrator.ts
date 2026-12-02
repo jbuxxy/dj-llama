@@ -537,12 +537,12 @@ export class PipelineOrchestrator extends EventEmitter {
       // the song to start with (or gets the artist's most popular song), and
       // that song's album is what's recommended -- same path as the track
       // branch. Only gap-fill candidates (a specific missing album by an
-      // artist you own) go through resolve() below.
+      // artist you own) go through resolveViaCatalog() below.
       const artistPickTracks = await artistPicksToTracks(discovered)
       // One combined counter across the artist-pick lookups and the gap-fill
-      // resolve() below, so the progress bar moves steadily through what is
-      // usually the longest stretch of a scan (MusicBrainz at ~1 req/s)
-      // instead of sitting on one static message long enough to look stalled.
+      // resolveViaCatalog() below, so the progress bar moves steadily through what is
+      // usually the longest stretch of a scan, instead of sitting on one
+      // static message long enough to look stalled.
       const resolveTotal = artistPickTracks.length + gapFillCandidates.length
       let resolveDone = 0
       this.emit('progress', {
@@ -584,8 +584,8 @@ export class PipelineOrchestrator extends EventEmitter {
 
       // Enrich sparse genres from artist_metadata (if available), then drop
       // anything that still didn't resolve to a specific album (no AI
-      // suggestion matched, and the artist has no Album/EP in MusicBrainz at
-      // all) rather than falling back to an artist-level recommendation.
+      // suggestion matched, and the catalog has no studio album or EP for the
+      // artist) rather than falling back to an artist-level recommendation.
       // mergeTrackResolutions also combines any artist-path and track-path
       // candidates that landed on the exact same (artist, release-group) --
       // e.g. the artist-similarity and track-similarity AI passes both
