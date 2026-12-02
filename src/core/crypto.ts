@@ -162,7 +162,6 @@ export const SENSITIVE_SETTINGS = [
   'lidarrApiKey',
   'aiApiKey',
   'audiodbApiKey',
-  'lastfmApiKey',
   'plexAdminToken',
   'integrationsApiKey',
   'deezerArl',

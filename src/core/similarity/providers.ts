@@ -1,6 +1,5 @@
 import { type BridgeSong, bridge } from '@/core/acquire/sources/youtube'
 import { artistCreditMatches } from '@/core/catalog/match'
-import { createLastFmClient } from '@/core/clients/lastfm'
 import { createListenBrainzClient } from '@/core/clients/listenbrainz'
 
 /** A track the listener likes or plays a lot, used to look up similar tracks. */
@@ -16,7 +15,7 @@ export type SimilarTrack = {
 }
 
 export interface SimilarTrackProvider {
-  id: 'listenbrainz' | 'lastfm' | 'youtube_music'
+  id: 'listenbrainz' | 'youtube_music'
   name: string
   /** ListenBrainz works from the seed's artist MBID; the others from the track itself. */
   requiresArtistMbid: boolean
@@ -43,31 +42,6 @@ export function createListenBrainzProvider(
         recordingMbid: r.recordingMbid,
         similarityScore: Math.max(0.4, 0.8 - i * 0.04),
       }))
-    },
-  }
-}
-
-export function createLastFmProvider(
-  client: Pick<ReturnType<typeof createLastFmClient>, 'getSimilarTracks'>,
-): SimilarTrackProvider {
-  return {
-    id: 'lastfm',
-    name: 'Last.fm',
-    requiresArtistMbid: false,
-    async getSimilarTracks(seed) {
-      const similar = await client.getSimilarTracks(seed.artistName, seed.trackName)
-      return (
-        similar
-          // Same-artist tracks mostly point back at albums already owned; the
-          // gap-fill branch covers an owned artist's missing albums.
-          .filter((t) => !artistCreditMatches(t.artistName, seed.artistName))
-          .map((t) => ({
-            artistName: t.artistName,
-            trackName: t.trackName,
-            recordingMbid: t.mbid,
-            similarityScore: t.match,
-          }))
-      )
     },
   }
 }
@@ -106,12 +80,7 @@ export function createYoutubeMusicProvider(
   }
 }
 
-/** ListenBrainz and YouTube Music always; Last.fm when an API key is configured. */
-export function buildSimilarityProviders(lastfmApiKey: string | null | undefined) {
-  const providers: SimilarTrackProvider[] = [
-    createListenBrainzProvider(),
-    createYoutubeMusicProvider(),
-  ]
-  if (lastfmApiKey) providers.push(createLastFmProvider(createLastFmClient(lastfmApiKey)))
-  return providers
+/** Both free and always on; no keys needed. */
+export function buildSimilarityProviders(): SimilarTrackProvider[] {
+  return [createListenBrainzProvider(), createYoutubeMusicProvider()]
 }

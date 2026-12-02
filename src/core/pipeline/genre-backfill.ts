@@ -163,7 +163,7 @@ export async function warmArtistGenres(
   artists: TopArtistEntry[],
   options: {
     db: GenreBackfillDb
-    /** Discover's artist identity (ListenBrainz/Last.fm genres, then Apple Music). */
+    /** Discover's artist identity (ListenBrainz genres, then Apple Music). */
     identify: (
       name: string,
       mbid?: string,

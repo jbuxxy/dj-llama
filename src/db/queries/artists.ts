@@ -341,6 +341,6 @@ export async function findKnownArtistByName(db: Database, name: string) {
   const ids = new Set(owned.map((o) => o.mbid))
   const first = owned[0]
   // Library genres are Plex's broad labels ("Pop", "Country"); leave them out
-  // so the specific Last.fm tags are used instead.
+  // so the specific ListenBrainz tags are used instead.
   return ids.size === 1 && first?.mbid ? { ...first, mbid: first.mbid, genres: null } : null
 }

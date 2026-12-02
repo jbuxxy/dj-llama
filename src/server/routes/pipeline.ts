@@ -185,7 +185,6 @@ export function pipelineRoutes(deps: AppDependencies) {
             seedDiscovered,
             buildCatalogResolver({
               db: deps.db,
-              lastfmApiKey: settings.lastfmApiKey,
               catalog: deps.downloaderService?.catalog,
             }),
           )
@@ -304,7 +303,6 @@ export function pipelineRoutes(deps: AppDependencies) {
         })
         const viaCatalog = buildCatalogResolver({
           db: deps.db,
-          lastfmApiKey: settings.lastfmApiKey,
           catalog: deps.downloaderService?.catalog,
         })
         const resolved = (

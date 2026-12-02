@@ -729,6 +729,13 @@
       "when": 1796235849925,
       "tag": "0103_rec_expired_at",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1796254575577,
+      "tag": "0104_drop_lastfm_key",
+      "breakpoints": true
     }
   ]
 }

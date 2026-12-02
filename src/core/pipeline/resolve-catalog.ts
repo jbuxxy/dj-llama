@@ -70,7 +70,7 @@ function resolvedFrom(
 }
 
 /**
- * Artist suggestions (AI, ListenBrainz, Last.fm) and missing-album
+ * Artist suggestions (AI, ListenBrainz) and missing-album
  * suggestions, each to one album recommendation. Artists the catalog
  * doesn't know, and suggestions with no studio album or EP, are dropped.
  */

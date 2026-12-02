@@ -40,7 +40,7 @@ describe('artist identity', () => {
     expect(d.findCatalogArtist).not.toHaveBeenCalled()
   })
 
-  it('gives a catalog-only artist a DJ Llama id, Last.fm genres and the catalog photo', async () => {
+  it('gives a catalog-only artist a DJ Llama id, ListenBrainz genres and the catalog photo', async () => {
     const who = await createArtistIdentity(
       deps({ tagsFor: vi.fn(async () => ['art rock', 'electronic']) }),
     ).identify('Radiohead')
@@ -50,7 +50,7 @@ describe('artist identity', () => {
     expect(who?.streamingUrls.appleMusic).toContain('/artist/657515')
   })
 
-  it('keeps a real MusicBrainz id handed over by ListenBrainz/Last.fm', async () => {
+  it('keeps a real MusicBrainz id handed over by ListenBrainz', async () => {
     const who = await createArtistIdentity(deps()).identify('Radiohead', REAL)
     expect(who?.mbid).toBe(REAL)
   })

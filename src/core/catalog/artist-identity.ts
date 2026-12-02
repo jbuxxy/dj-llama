@@ -4,7 +4,7 @@ import type { BrowseArtist } from './browse'
 // Who an artist Discover found is, without MusicBrainz: what DJ Llama
 // already knows (the artists table, the library -- tagged files carry real
 // MusicBrainz ids), otherwise the music catalog (Apple Music, then Deezer).
-// A real MusicBrainz id handed over by ListenBrainz or Last.fm is kept; an
+// A real MusicBrainz id handed over by ListenBrainz is kept; an
 // artist found only in the catalog gets a stable DJ Llama id (artist-id.ts).
 
 export type KnownArtist = {
@@ -34,7 +34,7 @@ export type ArtistIdentityDeps = {
   knownByName: (name: string) => Promise<KnownArtist | null>
   findCatalogArtist: (name: string) => Promise<BrowseArtist | null>
   /**
-   * Specific genres (ListenBrainz by MusicBrainz id, then Last.fm); Apple's
+   * Specific genres (ListenBrainz, by MusicBrainz id); Apple's
    * broad genres are the fallback. mbid is a real one or undefined.
    */
   tagsFor?: (name: string, mbid?: string) => Promise<string[]>
@@ -95,11 +95,11 @@ export function createArtistIdentity(deps: ArtistIdentityDeps) {
     }
 
     const found = await deps.findCatalogArtist(name).catch(() => null)
-    const lastfm = await tags(found?.name ?? name, mbidHint)
-    const genres = lastfm.length > 0 ? lastfm : (found?.genres ?? [])
+    const specific = await tags(found?.name ?? name, mbidHint)
+    const genres = specific.length > 0 ? specific : (found?.genres ?? [])
     if (!found) {
       // Not in any catalog: nothing could be downloaded anyway, unless a
-      // real MusicBrainz id came with it (ListenBrainz/Last.fm).
+      // real MusicBrainz id came with it (ListenBrainz).
       return mbidHint ? { mbid: mbidHint, name, genres, streamingUrls: {} } : null
     }
     if (genresDisagree(suggestedGenres, genres)) return null

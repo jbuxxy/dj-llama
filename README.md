@@ -21,7 +21,7 @@ AI-scored album and artist recommendations, mood search, Plex playlists, and a b
   <img src="docs/screenshots/dashboard-light.png" alt="DJ Llama dashboard: today's pick with a Spotify preview, recently approved albums, and listening activity">
 </picture>
 
-DJ Llama learns your taste from what you actually play in Plex, asks your AI provider (plus ListenBrainz and Last.fm) for artists and albums you're missing, scores them, and gives you a review queue. Approve one and DJ Llama downloads it; the rest of your library becomes daily mixes, seasonal playlists, and mood mixes pushed back into Plex.
+DJ Llama learns your taste from what you actually play in Plex, asks your AI provider (plus ListenBrainz and YouTube Music) for artists and albums you're missing, scores them, and gives you a review queue. Approve one and DJ Llama downloads it; the rest of your library becomes daily mixes, seasonal playlists, and mood mixes pushed back into Plex.
 
 Your data stays on your server: one container, an embedded database by default, and Plex as the only sign-in.
 
@@ -51,7 +51,7 @@ Your data stays on your server: one container, an embedded database by default, 
 **Discovery**
 - **Album-level recommendations.** DJ Llama suggests individual albums, both gap-fills (missing studio albums from artists you own) and net-new finds, without grabbing whole discographies.
 - **AI you choose.** Anthropic, OpenAI, Gemini, Ollama, or any OpenAI-compatible endpoint, including local models.
-- **Similar-track sources.** ListenBrainz (always on) and Last.fm find tracks related to what you play; tracks both services agree on rank higher.
+- **Similar-track sources.** ListenBrainz and YouTube Music's song radio (both free, always on) find tracks related to what you play; tracks both agree on rank higher.
 - **Weighted scoring that learns.** Consensus, similarity, genre overlap, AI confidence, popularity, and your own approve/reject history all feed the score.
 - **Learns from what you keep playing.** Every Plex play is recorded, with skips detected. A month after an approved album lands, DJ Llama checks whether you kept playing it, tried it, or never played it, and tunes your genre scores (and, if you turn it on, your scoring weights) to match. The dashboard's *Did It Stick?* card shows how your picks fared.
 - **Sounds like, and a Taste Map.** With a provider that offers embeddings (Gemini, OpenAI, Ollama), artists get a *Sounds like* strip, mood search shows matching library artists instantly, and the Taste Map plots your library against your recommendations.
@@ -140,7 +140,7 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 | Service | Used for | Setup |
 | --- | --- | --- |
 | **ListenBrainz** | Similar tracks | None; always on |
-| **Last.fm** | Similar tracks | Optional API key |
+| **YouTube Music** | Similar tracks (song radio) | None; always on |
 | **MusicBrainz** | Resolving artists and albums | None |
 | **Wikidata** | Artist bios and external links | None |
 | **Fanart.tv / TheAudioDB** | Artist images | Optional, admin-configured |
@@ -151,7 +151,7 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 
 1. **Collect** what you own (your music folder, or Lidarr's library when it's the engine).
 2. **Analyze** your Plex listening history into a taste profile.
-3. **Discover** candidates from the AI, ListenBrainz, Last.fm, and your own library.
+3. **Discover** candidates from the AI, ListenBrainz, YouTube Music, and your own library.
 4. **Resolve** each one against MusicBrainz, with images and genre-aware disambiguation.
 5. **Score** with the weighted formula, tuned by your past decisions.
 6. **Filter** out what you already own, artists you rejected recently, and low scores.

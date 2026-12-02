@@ -8,7 +8,6 @@ type Tone = 'ok' | 'warning' | 'failing' | 'idle'
 const SOURCE_LABELS: Record<string, string> = {
   ai: 'AI Suggestions',
   plex: 'Plex Listening History',
-  lastfm: 'Last.fm Similar Tracks',
   listenbrainz: 'ListenBrainz Similar Tracks',
   youtube_music: 'YouTube Music Song Radio',
   deezer: 'Deezer',

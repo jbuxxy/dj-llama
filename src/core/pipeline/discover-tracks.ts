@@ -37,7 +37,7 @@ interface AiTrackSource {
 
 export type TrackDiscoverySources = {
   ai?: AiTrackSource | null
-  /** Similar-track lookups (ListenBrainz, Last.fm) run against every seed track. */
+  /** Similar-track lookups (ListenBrainz, YouTube Music) run against every seed track. */
   similar?: SimilarTrackProvider[]
 }
 

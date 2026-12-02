@@ -89,7 +89,6 @@ const SECRET_FIELDS = [
   'lidarrApiKey',
   'aiApiKey',
   'audiodbApiKey',
-  'lastfmApiKey',
   'plexToken',
   'deezerArl',
   'slskdApiKey',
@@ -207,8 +206,6 @@ function stripForNonAdmin(settings: Record<string, unknown>): SettingsResponse {
       stripped[key] = val
     }
   }
-  // Whether Last.fm discovery is on is shown to everyone; the key never is.
-  if (settings.lastfmApiKey) stripped.lastfmApiKey = '***'
 
   // Strip webhook URL and notification channels (secret-bearing) from
   // preferences for non-admins - notification config is admin-only.
@@ -588,7 +585,6 @@ export function settingsRoutes(deps: AppDependencies) {
     'aiModel',
     'aiBaseUrl',
     'audiodbApiKey',
-    'lastfmApiKey',
     'audiodbProxyImages',
     'wikidataEnabled',
     'preferences',
@@ -916,12 +912,6 @@ export function settingsRoutes(deps: AppDependencies) {
         const { createPlexClient } = await import('@/core/clients/plex')
         const client = createPlexClient(url, token, { sectionId })
         return runProbe(c, () => client.testConnection(), 'Unknown error')
-      }
-      case 'lastfm': {
-        const apiKey = body.apiKey || (stored?.lastfmApiKey as string) || ''
-        if (!apiKey) return missingInput('Missing API key')
-        const { createLastFmClient } = await import('@/core/clients/lastfm')
-        return runProbe(c, () => createLastFmClient(apiKey).testConnection(), 'Unknown error')
       }
       default:
         return problem(c, 'unknown-service', `Unknown service: ${service}`, 400)

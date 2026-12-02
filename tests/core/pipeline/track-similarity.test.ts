@@ -7,7 +7,6 @@ import {
   discoverSimilarTracks,
 } from '@/core/pipeline/discover-tracks'
 import {
-  createLastFmProvider,
   createListenBrainzProvider,
   createYoutubeMusicProvider,
   type SimilarTrackProvider,
@@ -30,7 +29,7 @@ const profile = (signals: TrackTasteSignal[]): TrackTasteProfile => ({
 })
 
 function provider(
-  id: 'listenbrainz' | 'lastfm',
+  id: 'listenbrainz' | 'youtube_music',
   requiresArtistMbid: boolean,
   impl: SimilarTrackProvider['getSimilarTracks'],
 ): SimilarTrackProvider {
@@ -38,8 +37,8 @@ function provider(
 }
 
 describe('discoverSimilarTracks with similar-track providers', () => {
-  it('asks Last.fm per seed track and explains each pick by the seed it came from', async () => {
-    const lfm = provider('lastfm', false, async () => [
+  it('asks a track-based source per seed track and explains each pick by the seed it came from', async () => {
+    const yt0 = provider('youtube_music', false, async () => [
       {
         artistName: 'Portishead',
         trackName: 'Glory Box',
@@ -49,14 +48,14 @@ describe('discoverSimilarTracks with similar-track providers', () => {
     ])
     const out = await discoverSimilarTracks(
       profile([signal('Massive Attack', 'Teardrop'), signal('Massive Attack', 'Angel')]),
-      { similar: [lfm] },
+      { similar: [yt0] },
     )
-    expect(lfm.getSimilarTracks).toHaveBeenCalledTimes(2)
+    expect(yt0.getSimilarTracks).toHaveBeenCalledTimes(2)
     expect(out[0]).toMatchObject({
       artistName: 'Portishead',
       trackName: 'Glory Box',
       recordingMbid: 'rec-gb',
-      source: 'lastfm',
+      source: 'youtube_music',
       aiReasoning: 'Similar to "Teardrop" by Massive Attack, which you liked.',
     })
   })
@@ -81,32 +80,32 @@ describe('discoverSimilarTracks with similar-track providers', () => {
   })
 
   it('reports a failing provider with its error, not as empty', async () => {
-    const lfm = provider('lastfm', false, async () => {
-      throw new Error('Last.fm error 10: Invalid API key')
+    const yt0 = provider('youtube_music', false, async () => {
+      throw new Error('radio error')
     })
     const events: string[] = []
     await discoverSimilarTracks(
       profile([signal('A', 'x')]),
-      { similar: [lfm] },
+      { similar: [yt0] },
       {
         onSourceFailure: (id, err) => events.push(`fail:${id}:${err}`),
         onSourceResults: (id, n) => events.push(`count:${id}:${n}`),
       },
     )
-    expect(events).toEqual(['fail:lastfm:Last.fm error 10: Invalid API key', 'count:lastfm:0'])
+    expect(events).toEqual(['fail:youtube_music:radio error', 'count:youtube_music:0'])
   })
 
   it('weights candidates by how much the seed is liked', async () => {
-    const lfm = provider('lastfm', false, async () => [
+    const yt0 = provider('youtube_music', false, async () => [
       { artistName: 'B', trackName: 'y', similarityScore: 1 },
     ])
-    const [out] = await discoverSimilarTracks(profile([signal('A', 'x', 0.5)]), { similar: [lfm] })
+    const [out] = await discoverSimilarTracks(profile([signal('A', 'x', 0.5)]), { similar: [yt0] })
     expect(out?.similarityScore).toBe(0.5)
   })
 })
 
 describe('capSimilarTracks', () => {
-  const t = (name: string, score: number, source = 'lastfm', mbid?: string) =>
+  const t = (name: string, score: number, source = 'youtube_music', mbid?: string) =>
     ({
       artistName: 'X',
       trackName: name,
@@ -118,7 +117,7 @@ describe('capSimilarTracks', () => {
   it('ranks tracks several seeds or providers agree on first, keeping every entry', () => {
     const kept = capSimilarTracks(
       [
-        t('Shared', 0.5, 'lastfm', 'r1'),
+        t('Shared', 0.5, 'youtube_music', 'r1'),
         t('Shared', 0.5, 'listenbrainz', 'r1'),
         t('Solo', 0.8),
         t('Weak', 0.1),
@@ -126,27 +125,14 @@ describe('capSimilarTracks', () => {
       2,
     )
     expect(kept.map((k) => `${k.trackName}/${k.source}`)).toEqual([
-      'Shared/lastfm',
+      'Shared/youtube_music',
       'Shared/listenbrainz',
-      'Solo/lastfm',
+      'Solo/youtube_music',
     ])
   })
 })
 
 describe('similar-track providers', () => {
-  it('Last.fm drops same-artist tracks', async () => {
-    const lfm = createLastFmProvider({
-      getSimilarTracks: vi.fn().mockResolvedValue([
-        { artistName: 'Radiohead', trackName: 'No Surprises', match: 1 },
-        { artistName: 'Muse', trackName: 'Unintended', mbid: 'rec-u', match: 0.6 },
-      ]),
-    })
-    const out = await lfm.getSimilarTracks({ artistName: 'radiohead', trackName: 'Creep' })
-    expect(out).toEqual([
-      { artistName: 'Muse', trackName: 'Unintended', recordingMbid: 'rec-u', similarityScore: 0.6 },
-    ])
-  })
-
   it('ListenBrainz needs an artist MBID and ranks by order', async () => {
     const lb = createListenBrainzProvider({
       getSimilarArtistRecordings: vi.fn().mockResolvedValue([

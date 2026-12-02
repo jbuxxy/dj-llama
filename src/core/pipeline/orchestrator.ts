@@ -48,7 +48,6 @@ export interface PipelineSettings {
   preferences: Preferences | null
   skipTlsVerify?: boolean
   audiodbApiKey?: string | null
-  lastfmApiKey?: string | null
 }
 
 export interface PipelineDeps {
@@ -487,9 +486,6 @@ export class PipelineOrchestrator extends EventEmitter {
       }
       if (!aiProvider) {
         sourceResults.ai = { status: 'skipped', reason: 'not_configured' }
-      }
-      if (!similarity.some((p) => p.id === 'lastfm')) {
-        sourceResults.lastfm = { status: 'skipped', reason: 'not_configured' }
       }
 
       // Tally source contributions from discovered artists

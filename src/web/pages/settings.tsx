@@ -82,7 +82,6 @@ type Settings = {
   aiModel?: string
   aiBaseUrl?: string
   audiodbApiKey?: string
-  lastfmApiKey?: string
   audiodbProxyImages?: boolean
   wikidataEnabled?: boolean
   plexUrl?: string
@@ -1675,141 +1674,37 @@ function DiscoveryTab({ settings, isAdmin }: { settings: Settings; isAdmin: bool
   return <DiscoveryTabInner prefs={prefs} settings={settings} isAdmin={isAdmin} />
 }
 
-// Server-wide similar-track sources. ListenBrainz and YouTube Music need
-// nothing; Last.fm turns on once an admin saves a (free) API key. Saved
-// separately from the per-user preferences below because it applies to
-// everyone's discovery runs.
-function SimilaritySourcesCard({ settings, isAdmin }: { settings: Settings; isAdmin: boolean }) {
-  const queryClient = useQueryClient()
-  const saved = settings.lastfmApiKey === '***'
-  const [apiKey, setApiKey] = useState('')
-  const [busy, setBusy] = useState<'test' | 'save' | 'remove' | null>(null)
-
-  async function save(value: string | null) {
-    setBusy(value === null ? 'remove' : 'save')
-    try {
-      await updateSettings({ lastfmApiKey: value })
-      setApiKey('')
-      queryClient.invalidateQueries({ queryKey: ['settings'] })
-      toast.success(value === null ? 'Last.fm turned off' : 'Last.fm turned on')
-    } catch {
-      toast.error("Couldn't save the Last.fm key")
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  async function test() {
-    setBusy('test')
-    try {
-      const res = await testService('lastfm', { apiKey })
-      toast.success(res.message)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Last.fm key test failed')
-    } finally {
-      setBusy(null)
-    }
-  }
-
+// Where similar tracks come from. Both are free and need no setup, so this is
+// information only.
+function SimilaritySourcesCard() {
+  const sources = [
+    {
+      name: 'ListenBrainz',
+      detail: 'Finds well-known tracks by artists similar to the ones you play.',
+    },
+    {
+      name: 'YouTube Music',
+      detail: 'Plays the song radio for tracks you like and picks up what comes next.',
+    },
+  ]
   return (
     <CollapsibleCard
       title="Similar-Track Sources"
       subtitle="Services that find tracks similar to the ones you like and play. The albums those tracks are on become your recommendations, alongside AI picks."
     >
       <div className="divide-y divide-border">
-        <div className="flex items-start justify-between gap-4 pb-3">
-          <div className="min-w-0">
-            <p className="text-sm text-text">ListenBrainz</p>
-            <p className="text-xs text-muted mt-0.5">
-              Free and always on. Finds well-known tracks by artists similar to the ones you play.
-            </p>
-          </div>
-          <span className="shrink-0 text-xs font-medium text-approve">On</span>
-        </div>
-        <div className="flex items-start justify-between gap-4 py-3">
-          <div className="min-w-0">
-            <p className="text-sm text-text">YouTube Music</p>
-            <p className="text-xs text-muted mt-0.5">
-              Free and always on. Plays the song radio for tracks you like and picks up what comes
-              next.
-            </p>
-          </div>
-          <span className="shrink-0 text-xs font-medium text-approve">On</span>
-        </div>
-        <div className="py-3 last:pb-0 space-y-2">
-          <div className="flex items-start justify-between gap-4">
+        {sources.map((s) => (
+          <div
+            key={s.name}
+            className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0"
+          >
             <div className="min-w-0">
-              <p className="text-sm text-text">Last.fm</p>
-              <p className="text-xs text-muted mt-0.5">
-                {saved ? (
-                  'Finds tracks Last.fm listeners play alongside yours. Tracks both services agree on rank higher.'
-                ) : (
-                  <>
-                    Add a free{' '}
-                    <a
-                      href="https://www.last.fm/api/account/create"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-accent underline"
-                    >
-                      Last.fm API key
-                    </a>{' '}
-                    to turn it on. No Last.fm account history is used.
-                  </>
-                )}
-              </p>
+              <p className="text-sm text-text">{s.name}</p>
+              <p className="text-xs text-muted mt-0.5">Free and always on. {s.detail}</p>
             </div>
-            <span
-              className={`shrink-0 text-xs font-medium ${saved ? 'text-approve' : 'text-muted'}`}
-            >
-              {saved ? 'On' : 'Off'}
-            </span>
+            <span className="shrink-0 text-xs font-medium text-approve">On</span>
           </div>
-          {isAdmin ? (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                id="lastfm-api-key"
-                type="password"
-                aria-label="Last.fm API key"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={saved ? 'Saved. Paste a new key to replace it' : 'Last.fm API key'}
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={test}
-                  disabled={busy !== null || (!apiKey && !saved)}
-                >
-                  {busy === 'test' ? 'Testing...' : 'Test Connection'}
-                </Button>
-                <Button
-                  size="sm"
-                  aria-label="Save Last.fm key"
-                  onClick={() => save(apiKey.trim())}
-                  disabled={busy !== null || !apiKey.trim()}
-                >
-                  {busy === 'save' ? 'Saving...' : 'Save'}
-                </Button>
-                {saved && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => save(null)}
-                    disabled={busy !== null}
-                  >
-                    {busy === 'remove' ? 'Removing...' : 'Remove'}
-                  </Button>
-                )}
-              </div>
-            </div>
-          ) : (
-            !saved && <p className="text-xs text-muted">An admin can turn this on.</p>
-          )}
-        </div>
+        ))}
       </div>
     </CollapsibleCard>
   )
@@ -2020,7 +1915,7 @@ function DiscoveryTabInner({
         </div>
       </CollapsibleCard>
 
-      <SimilaritySourcesCard settings={settings} isAdmin={isAdmin} />
+      <SimilaritySourcesCard />
 
       {/* Only for people whose albums skip approval anyway: it downloads
           without anyone looking. Always just the one recommended album. */}

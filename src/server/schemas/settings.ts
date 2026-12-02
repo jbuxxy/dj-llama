@@ -167,7 +167,6 @@ export const updateSettingsSchema = z.object({
 
   // Metadata enrichment (global)
   audiodbApiKey: z.string().nullable().optional(),
-  lastfmApiKey: z.string().max(200).nullable().optional(),
   audiodbProxyImages: z.boolean().optional(),
   wikidataEnabled: z.boolean().optional(),
 

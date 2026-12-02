@@ -63,13 +63,12 @@ export async function buildPipelineRun(
     // Picks resolved through the music catalog, not MusicBrainz.
     catalogResolver: buildCatalogResolver({
       db: deps.db,
-      lastfmApiKey: settings.lastfmApiKey,
       catalog: deps.downloaderService?.catalog,
     }),
     librarySync: deps.librarySync,
     jobRecorder: deps.jobRecorder,
     getUserById: deps.getUserById,
     trigger,
-    similarityProviders: buildSimilarityProviders(settings.lastfmApiKey),
+    similarityProviders: buildSimilarityProviders(),
   } as unknown as PipelineDeps
 }
