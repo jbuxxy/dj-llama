@@ -2976,6 +2976,7 @@ async function restartDigestNotifier(): Promise<void> {
 }
 
 const TASTE_PROFILE_TTL_MS = 24 * 60 * 60 * 1000 // recomputed at most once/day
+const TASTE_PROFILE_RETRY_MS = 60 * 60 * 1000 // ...or hourly while the AI description is missing
 const TASTE_PROFILE_EMPTY: TasteProfileCache = { genres: [] }
 
 // "Your Taste" on the dashboard used to tally genres from approved/added
@@ -3001,7 +3002,10 @@ async function getTasteProfile(userId: number | undefined): Promise<TasteProfile
   const user = await getUserById(db, userId)
   const cached = user?.tasteProfileCache ?? null
   const cachedAt = user?.tasteProfileCachedAt?.getTime() ?? 0
-  if (cached && Date.now() - cachedAt < TASTE_PROFILE_TTL_MS) {
+  // A profile whose AI description failed (e.g. the provider was rate
+  // limiting) is retried within the hour instead of staying blank all day.
+  const ttl = cached && !cached.title ? TASTE_PROFILE_RETRY_MS : TASTE_PROFILE_TTL_MS
+  if (cached && Date.now() - cachedAt < ttl) {
     return cached
   }
   // Stale-while-revalidate: a stale profile is still a perfectly good thing

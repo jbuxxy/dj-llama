@@ -381,43 +381,64 @@ function TasteProfileSection({
                 )}
               </div>
             )}
-            <CollapsibleCard
-              id="dashboard-taste-genres"
-              title="Genre Breakdown"
-              defaultCollapsed
-              variant="subsection"
-            >
-              <div className="space-y-2.5 pt-1">
-                {!profile?.title && (
-                  <p className="text-xs text-muted -mt-0.5 mb-1">
-                    Genre mix blended from songs you’ve liked, what you’ve played recently, and what
-                    you’ve been adding to your library.
-                  </p>
-                )}
-                {genres.map((g, i) => (
-                  <div key={g.genre}>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="text-text truncate">{g.genre}</span>
-                      <span className="text-muted shrink-0 ml-2">{g.percentage}%</span>
-                    </div>
-                    <div className="h-2 bg-bg rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-accent rounded-full transition-[width] duration-300"
-                        style={{ width: `${g.percentage}%`, opacity: 1 - i * 0.15 }}
-                      />
-                    </div>
-                  </div>
-                ))}
-                {coverage && coverage.totalArtists > 0 ? (
-                  <div className="mt-1 pt-3 border-t border-border">
-                    <GenreCoverageSummary coverage={coverage} />
-                  </div>
-                ) : null}
-              </div>
-            </CollapsibleCard>
+            {/* With the AI's description above, the bars fold away under it;
+                without one they're the whole section -- a second fold would
+                just be a collapse inside a collapse. */}
+            {profile?.title ? (
+              <CollapsibleCard
+                id="dashboard-taste-genres"
+                title="Genre Breakdown"
+                defaultCollapsed
+                variant="subsection"
+              >
+                <GenreBars genres={genres} coverage={coverage} showIntro={false} />
+              </CollapsibleCard>
+            ) : (
+              <GenreBars genres={genres} coverage={coverage} showIntro />
+            )}
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+function GenreBars({
+  genres,
+  coverage,
+  showIntro,
+}: {
+  genres: NonNullable<TasteProfileData['genres']>
+  coverage: GenreCoverage | null | undefined
+  showIntro: boolean
+}) {
+  return (
+    <div className="space-y-2.5 pt-1">
+      {showIntro && (
+        <p className="text-xs text-muted -mt-0.5 mb-1">
+          Genre mix blended from songs you’ve liked, what you’ve played recently, and what you’ve
+          been adding to your library.
+        </p>
+      )}
+      {genres.map((g, i) => (
+        <div key={g.genre}>
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="text-text truncate">{g.genre}</span>
+            <span className="text-muted shrink-0 ml-2">{g.percentage}%</span>
+          </div>
+          <div className="h-2 bg-bg rounded-full overflow-hidden">
+            <div
+              className="h-full bg-accent rounded-full transition-[width] duration-300"
+              style={{ width: `${g.percentage}%`, opacity: 1 - i * 0.15 }}
+            />
+          </div>
+        </div>
+      ))}
+      {coverage && coverage.totalArtists > 0 ? (
+        <div className="mt-1 pt-3 border-t border-border">
+          <GenreCoverageSummary coverage={coverage} />
+        </div>
+      ) : null}
     </div>
   )
 }
