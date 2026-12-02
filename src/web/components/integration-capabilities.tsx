@@ -15,8 +15,8 @@ type Capability = {
 }
 
 // Ordered by importance: how central the integration is to the app actually
-// working, not alphabetically. Plex and Lidarr are the only real "connected
-// account" integrations; the AI provider drives discovery. The streaming
+// working, not alphabetically. Plex and the download engine (the built-in
+// downloader, or Lidarr) are the core integrations; the AI provider drives discovery. The streaming
 // services below them need no account at all -- Spotify's OAuth is blocked for
 // this app's credentials as of Feb 2026 (see core/clients/spotify.ts) and
 // Deezer app registration is closed, so they're only used through their
@@ -44,6 +44,16 @@ const INTEGRATIONS: Capability[] = [
     other: 'Artwork',
   },
   {
+    serviceKey: 'downloader',
+    serviceLabel: 'Built-in Downloader',
+    librarySync: 'Music folder scan',
+    listeningHistory: null,
+    discovery: null,
+    playlists: 'Missing songs',
+    requests: 'Albums, Songs, Discographies',
+    other: 'Tagging, Plex refresh',
+  },
+  {
     serviceKey: 'ai',
     serviceLabel: 'AI Provider',
     librarySync: null,
@@ -51,6 +61,56 @@ const INTEGRATIONS: Capability[] = [
     discovery: 'Recommendations, Mood, Quick Discover',
     playlists: 'AI playlists',
     requests: 'Original-album lookup',
+    other: null,
+  },
+  {
+    serviceKey: 'apple_music',
+    serviceLabel: 'Apple Music',
+    librarySync: null,
+    listeningHistory: null,
+    discovery: 'Albums for picks',
+    playlists: 'Import',
+    requests: 'Search, Original album',
+    other: 'Artist photos, Release dates',
+  },
+  {
+    serviceKey: 'deezer',
+    serviceLabel: 'Deezer',
+    librarySync: null,
+    listeningHistory: null,
+    discovery: 'Albums (fallback)',
+    playlists: 'Import, Seasonal, Track matching',
+    requests: 'Downloads, Search (fallback)',
+    other: 'Top tracks',
+  },
+  {
+    serviceKey: 'youtube_music',
+    serviceLabel: 'YouTube Music',
+    librarySync: null,
+    listeningHistory: null,
+    discovery: 'Song radio',
+    playlists: 'Import',
+    requests: 'Downloads, Search (fallback)',
+    other: null,
+  },
+  {
+    serviceKey: 'listenbrainz',
+    serviceLabel: 'ListenBrainz',
+    librarySync: null,
+    listeningHistory: null,
+    discovery: 'Similar tracks, Genres',
+    playlists: null,
+    requests: null,
+    other: null,
+  },
+  {
+    serviceKey: 'soulseek',
+    serviceLabel: 'Soulseek / Usenet',
+    librarySync: null,
+    listeningHistory: null,
+    discovery: null,
+    playlists: null,
+    requests: 'Downloads',
     other: null,
   },
   {
@@ -62,36 +122,6 @@ const INTEGRATIONS: Capability[] = [
     playlists: 'Import, Track matching',
     requests: null,
     other: 'Popular albums, Previews',
-  },
-  {
-    serviceKey: 'deezer',
-    serviceLabel: 'Deezer',
-    librarySync: null,
-    listeningHistory: null,
-    discovery: null,
-    playlists: 'Import, Seasonal, Track matching',
-    requests: null,
-    other: 'Top tracks',
-  },
-  {
-    serviceKey: 'youtube_music',
-    serviceLabel: 'YouTube Music',
-    librarySync: null,
-    listeningHistory: null,
-    discovery: null,
-    playlists: 'Import',
-    requests: null,
-    other: null,
-  },
-  {
-    serviceKey: 'apple_music',
-    serviceLabel: 'Apple Music',
-    librarySync: null,
-    listeningHistory: null,
-    discovery: null,
-    playlists: 'Import',
-    requests: null,
-    other: null,
   },
   {
     serviceKey: 'shazam',
@@ -170,7 +200,13 @@ function IntegrationCapabilitiesTable() {
           </tr>
         </thead>
         <tbody>
-          {INTEGRATIONS.filter((row) => row.serviceKey !== 'lidarr' || lidarrActive).map((row) => (
+          {INTEGRATIONS.filter((row) =>
+            row.serviceKey === 'lidarr'
+              ? lidarrActive
+              : row.serviceKey === 'downloader'
+                ? !lidarrActive
+                : true,
+          ).map((row) => (
             <tr key={row.serviceKey} className="border-b border-border/50">
               <td className="py-2 pr-3 font-medium text-text">{row.serviceLabel}</td>
               <td className="py-2 px-3 text-muted">

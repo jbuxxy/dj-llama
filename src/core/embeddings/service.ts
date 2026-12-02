@@ -101,11 +101,22 @@ export function createEmbeddingService(deps: {
       if (!vector) return []
       const owned = await libraryKeys(userId)
       const selfName = normalizeArtistName(target.name)
-      const hits = index.nearest(
-        vector,
-        limit,
-        (e) => e.key !== selfKey && normalizeArtistName(e.name) !== selfName,
-      )
+      // One artist can be stored under both its id and its name; ask for
+      // extra and keep the closest entry per name.
+      const seen = new Set<string>()
+      const hits = index
+        .nearest(
+          vector,
+          limit * 2,
+          (e) => e.key !== selfKey && normalizeArtistName(e.name) !== selfName,
+        )
+        .filter((h) => {
+          const n = normalizeArtistName(h.name)
+          if (seen.has(n)) return false
+          seen.add(n)
+          return true
+        })
+        .slice(0, limit)
       const cards = await getArtistCardsByMbids(
         db,
         hits.map((h) => h.mbid).filter((m): m is string => !!m),

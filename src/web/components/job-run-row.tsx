@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import type { JobRun } from '../lib/api'
 import { formatDuration, formatRelativeTime } from '../lib/format-time'
+import { readableProblem, SOURCE_LABELS } from './system-health-card'
 
 const TYPE_LABEL_KEYS: Record<string, string> = {
-  pipeline: 'Pipeline scan',
-  quick_discover: 'Quick discover',
-  target: 'Target',
+  pipeline: 'Discovery Scan',
+  quick_discover: 'Quick Discover',
+  target: 'Download Request',
   playlist: 'Playlist',
   library_sync: 'Library Sync',
 }
@@ -22,7 +23,7 @@ function jobDescription(job: JobRun): string {
     case 'playlist':
       return String(meta.playlistName ?? 'Playlist generation')
     case 'library_sync':
-      return 'Library Sync'
+      return ''
     default:
       return job.type
   }
@@ -33,7 +34,7 @@ function jobStats(job: JobRun): string {
   const parts: string[] = []
   if (meta.artistsDiscovered != null) parts.push(`${meta.artistsDiscovered} discovered`)
   if (meta.artistsStored != null) parts.push(`${meta.artistsStored} stored`)
-  if (meta.artistsFound != null) parts.push(`${meta.artistsFound} Found`)
+  if (meta.artistsFound != null) parts.push(`${meta.artistsFound} found`)
   if (meta.artistsNew != null) parts.push(`${meta.artistsNew} new`)
   if (meta.trackCount != null) parts.push(`${meta.trackCount} tracks`)
   return parts.join(' / ')
@@ -44,16 +45,22 @@ export function JobRunRow({ job }: { job: JobRun }) {
   const typeLabelKey = TYPE_LABEL_KEYS[job.type]
   const metadata = job.metadata ?? {}
 
-  const statusColor =
+  const statusDot =
     job.status === 'completed'
-      ? 'text-green-500'
+      ? 'bg-approve'
       : job.status === 'failed'
-        ? 'text-red-500'
+        ? 'bg-reject'
         : job.status === 'stuck'
-          ? 'text-amber-500'
+          ? 'bg-amber-400'
           : job.status === 'interrupted'
-            ? 'text-muted'
-            : 'text-blue-500'
+            ? 'bg-muted/50'
+            : 'bg-accent animate-pulse'
+  // Older runs can name a source that has since been removed (Last.fm).
+  const sourceResults = Object.entries(job.sourceResults ?? {}).filter(
+    ([source]) => source in SOURCE_LABELS,
+  )
+  const resultTone = (status: string) =>
+    status === 'ok' ? 'text-approve' : status === 'error' ? 'text-reject' : 'text-muted'
 
   const statsText = jobStats(job)
 
@@ -70,17 +77,11 @@ export function JobRunRow({ job }: { job: JobRun }) {
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className={`font-mono text-xs ${statusColor}`}>
-            {job.status === 'completed'
-              ? '*'
-              : job.status === 'failed'
-                ? '!'
-                : job.status === 'stuck'
-                  ? '?'
-                  : job.status === 'interrupted'
-                    ? '-'
-                    : '~'}
-          </span>
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`}
+            role="img"
+            aria-label={job.status}
+          />
           <span className="text-sm font-medium text-text">
             {typeLabelKey ? typeLabelKey : job.type}
           </span>
@@ -115,20 +116,12 @@ export function JobRunRow({ job }: { job: JobRun }) {
 
       {statsText && <div className="mt-1 text-xs text-muted">{statsText}</div>}
 
-      {job.sourceResults && !expanded && (
-        <div className="mt-1 flex gap-2 text-xs">
-          {Object.entries(job.sourceResults).map(([source, result]) => (
-            <span
-              key={source}
-              className={
-                result.status === 'ok'
-                  ? 'text-green-500'
-                  : result.status === 'error'
-                    ? 'text-red-500'
-                    : 'text-muted'
-              }
-            >
-              {source} {result.status === 'ok' ? '*' : result.status === 'error' ? '!' : '-'}
+      {sourceResults.length > 0 && !expanded && (
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          {sourceResults.map(([source, result]) => (
+            <span key={source} className={resultTone(result.status)}>
+              {SOURCE_LABELS[source] ?? source}{' '}
+              {result.status === 'ok' ? '✓' : result.status === 'error' ? '✕' : '–'}
             </span>
           ))}
         </div>
@@ -137,30 +130,22 @@ export function JobRunRow({ job }: { job: JobRun }) {
       {expanded && (
         <div className="mt-3 space-y-2 border-t border-border pt-3 text-xs">
           {job.error && (
-            <div className="rounded bg-red-500/10 p-2 text-red-500">
-              <strong>Error:</strong> {job.error}
+            <div className="rounded bg-reject/10 p-2 text-reject break-words">
+              <strong>Error:</strong> {readableProblem(job.error)}
             </div>
           )}
-          {job.sourceResults && (
+          {sourceResults.length > 0 && (
             <div>
               <strong className="text-muted">Source Results:</strong>
               <div className="mt-1 space-y-1">
-                {Object.entries(job.sourceResults).map(([source, result]) => (
-                  <div key={source} className="flex justify-between">
-                    <span>{source}</span>
-                    <span
-                      className={
-                        result.status === 'ok'
-                          ? 'text-green-500'
-                          : result.status === 'error'
-                            ? 'text-red-500'
-                            : 'text-muted'
-                      }
-                    >
+                {sourceResults.map(([source, result]) => (
+                  <div key={source} className="flex justify-between gap-4">
+                    <span className="shrink-0">{SOURCE_LABELS[source] ?? source}</span>
+                    <span className={`text-right break-words ${resultTone(result.status)}`}>
                       {result.status}
                       {result.artists != null && ` (${result.artists} artists)`}
                       {result.ms != null && ` ${result.ms}ms`}
-                      {result.error && ` - ${result.error}`}
+                      {result.error && ` - ${readableProblem(result.error)}`}
                       {result.reason && ` - ${result.reason}`}
                     </span>
                   </div>

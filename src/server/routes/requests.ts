@@ -31,12 +31,14 @@ import {
   findOpenRequest,
   getRequestById,
   listFailedOpenRequests,
+  listLidarrLeftovers,
   listPendingRequests,
   listRequestsForUser,
   type RequestStatus,
   resolvePendingRequest,
   resolveRequest,
 } from '@/db/queries/requests'
+import { isLidarrActive } from '@/db/queries/settings'
 import type { UserPublic } from '@/db/queries/users'
 import {
   artists,
@@ -989,6 +991,56 @@ export function requestRoutes(deps: AppDependencies) {
     },
   )
 
+  // Requests Lidarr never finished, once the built-in downloader is the
+  // engine. Admin-only: it covers everyone's requests.
+  async function lidarrLeftovers() {
+    if (isLidarrActive(await deps.getSettings())) return []
+    return listLidarrLeftovers(deps.db)
+  }
+
+  router.get('/api/v1/requests/lidarr-leftovers', async (c) => {
+    const auth = await requireAdmin(c, deps.getUserById)
+    if (!auth.ok) return auth.response
+    return c.json({ count: (await lidarrLeftovers()).length, handingOver: handingOver })
+  })
+
+  // Sends each one to the downloader, one at a time in the background. Rows
+  // update live through the usual 'request-updated' events.
+  let handingOver = false
+  router.post('/api/v1/requests/lidarr-leftovers/handover', async (c) => {
+    const auth = await requireAdmin(c, deps.getUserById)
+    if (!auth.ok) return auth.response
+    if (handingOver) return apiError(c, 409, 'Already handing these over')
+    const leftovers = await lidarrLeftovers()
+    if (leftovers.length === 0) return c.json({ handingOver: 0 })
+
+    handingOver = true
+    void (async () => {
+      let sent = 0
+      for (const request of leftovers) {
+        try {
+          const { status, targetActions } = await dispatchRequest(
+            deps,
+            request,
+            request.requestedByUserId,
+          )
+          await resolveRequest(deps.db, request.id, {
+            status,
+            decidedByUserId: auth.userId,
+            targetActions,
+          })
+          if (status === 'dispatched') sent++
+        } catch (err) {
+          console.error(`[requests] handover: request ${request.id} errored:`, errMsg(err))
+        }
+      }
+      console.log(`[requests] handover: ${sent}/${leftovers.length} sent to the downloader`)
+    })().finally(() => {
+      handingOver = false
+    })
+    return c.json({ handingOver: leftovers.length }, 202)
+  })
+
   // "Retry failed" on the Open Requests tab -- the caller's own failed rows
   // only (same ownership scope as dismiss-all). Runs in the background: every
   // add goes through the Lidarr throttle (targets/lidarr-throttle.ts), so a
@@ -1021,7 +1073,7 @@ export function requestRoutes(deps: AppDependencies) {
           console.error(`[requests] retry-failed: request ${request.id} errored:`, errMsg(err))
         }
       }
-      console.log(`[requests] retry-failed: ${dispatched}/${failed.length} sent to Lidarr`)
+      console.log(`[requests] retry-failed: ${dispatched}/${failed.length} sent again`)
     })().finally(() => {
       retryingUsers.delete(userId)
       // One last refresh once the run is over, so the list sees

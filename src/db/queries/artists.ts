@@ -20,7 +20,17 @@ export type ArtistInsert = {
   endYear?: number | null
 }
 
-export async function upsertArtist(db: DbOrTx, artist: ArtistInsert): Promise<ArtistRow> {
+// Only an address a browser can load. Lidarr hands out its own local paths
+// ("/config/MediaCover/...") that nothing outside Lidarr can serve.
+const loadableUrl = (url: string | null | undefined) =>
+  url && /^https?:\/\//i.test(url) ? url : url === undefined ? undefined : null
+
+export async function upsertArtist(db: DbOrTx, input: ArtistInsert): Promise<ArtistRow> {
+  const artist = {
+    ...input,
+    imageUrl: loadableUrl(input.imageUrl),
+    logoUrl: loadableUrl(input.logoUrl),
+  }
   const { imageFailed, ...artistData } = artist
 
   // Match the update-path priority: clear negative cache when an image is present,

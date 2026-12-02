@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import type { RequestHistoryEntry } from '@/core/pipeline/track-taste'
 import type { Database } from '@/db'
 import { requests, users } from '@/db/schema'
@@ -216,6 +216,27 @@ export async function listFailedOpenRequests(db: Database, userId: number): Prom
       ),
     )
     .orderBy(desc(requests.createdAt))
+}
+
+/**
+ * Album and song requests that were sent to Lidarr and never arrived. Once
+ * the built-in downloader takes over nothing will finish them, so an admin
+ * can hand them over (whole-discography requests are left alone).
+ */
+export async function listLidarrLeftovers(db: Database): Promise<RequestRow[]> {
+  return db
+    .select()
+    .from(requests)
+    .where(
+      and(
+        inArray(requests.status, ['dispatched', 'failed']),
+        inArray(requests.kind, ['album', 'track']),
+        isNull(requests.dismissedAt),
+        isNull(requests.libraryConfirmedAt),
+        sql`EXISTS (SELECT 1 FROM jsonb_object_keys(coalesce(${requests.targetActions}, '{}'::jsonb)) k WHERE k LIKE 'lidarr-%')`,
+      ),
+    )
+    .orderBy(requests.createdAt)
 }
 
 /** Ownership is baked into the WHERE clause so a user can't dismiss another user's request. */

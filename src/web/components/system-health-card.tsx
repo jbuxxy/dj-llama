@@ -5,13 +5,24 @@ import { formatRelativeTime } from '../lib/format-time'
 
 type Tone = 'ok' | 'warning' | 'failing' | 'idle'
 
-const SOURCE_LABELS: Record<string, string> = {
+export const SOURCE_LABELS: Record<string, string> = {
   ai: 'AI Suggestions',
   plex: 'Plex Listening History',
   listenbrainz: 'ListenBrainz Similar Tracks',
   youtube_music: 'YouTube Music Song Radio',
   deezer: 'Deezer',
   spotify: 'Spotify',
+}
+
+/**
+ * Errors arrive raw ("HTTP 403 from https://...?api_key=...: {"message":...}").
+ * Show the service's own message, without the request URL, and keep it short.
+ */
+export function readableProblem(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const quoted = raw.match(/"message"\s*:\s*"([^"]+)"/)?.[1]
+  const text = (quoted ?? raw.replace(/\bfrom https?:\/\/\S+/g, '')).replace(/\s+/g, ' ').trim()
+  return text.length > 160 ? `${text.slice(0, 157)}...` : text
 }
 
 function sourceDetail(s: JobHealth['sources'][number]): string {
@@ -80,7 +91,7 @@ function Row({
           <p
             className={`mt-1 text-xs break-words ${tone === 'failing' ? 'text-reject' : 'text-amber-400'}`}
           >
-            {problem}
+            {readableProblem(problem)}
           </p>
         )}
       </div>
@@ -104,7 +115,9 @@ export function SystemHealthCard({ embedded = false }: { embedded?: boolean }) {
     )
   }
 
-  const { discovery, playlists, librarySync, sources } = data
+  const { discovery, playlists, librarySync } = data
+  // Older runs can name a source that has since been removed (Last.fm).
+  const sources = data.sources.filter((s) => s.name in SOURCE_LABELS)
   const failedSources = sources.filter((s) => !s.ok)
 
   const discoveryDetail = [

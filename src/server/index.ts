@@ -233,14 +233,10 @@ export function createApp(deps: AppDependencies) {
       // account that owns this server") instead of the normal sign-in screen
       // while this is true. See routes/auth-plex.ts.
       bootstrapRequired: !settings?.plexAdminToken,
-      // Live check, not just "was setup ever completed" -- Lidarr is
-      // required (there's nothing to dispatch requests/recommendations to
-      // without it) and unlike every other connection it can't be toggled
-      // off in Settings, so if it's ever unset (setup never finished it, or
-      // it was cleared some other way) the whole app gates behind fixing it
-      // rather than silently running with a broken core feature.
-      // The built-in downloader stands in for Lidarr while it's on.
-      // Only when Lidarr is the chosen engine but has no connection.
+      // Something has to download music: when Lidarr is the chosen engine
+      // but has no connection (and the built-in downloader is off), the app
+      // gates behind fixing it instead of running with requests that go
+      // nowhere.
       lidarrRequired:
         settings?.lidarrEnabled !== false &&
         !(settings?.lidarrUrl && settings.lidarrApiKey) &&

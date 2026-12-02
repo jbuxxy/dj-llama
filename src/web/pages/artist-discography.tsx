@@ -21,6 +21,8 @@ import { requestOutcomeMessage } from '../lib/request-outcome'
 
 // Sections in the order people look for them; live albums and
 // compilations last, as they're rarely what someone's after.
+const SECTION_PREVIEW = 8
+
 const SECTIONS: Array<{ title: string; kinds: ReleaseKind[] }> = [
   { title: 'Albums', kinds: ['album'] },
   { title: 'EPs', kinds: ['ep'] },
@@ -37,6 +39,7 @@ export function ArtistDiscographyPage() {
   const { mbid: id } = useParams<{ mbid: string }>()
   const queryClient = useQueryClient()
   const [confirmDiscography, setConfirmDiscography] = useState(false)
+  const [openSections, setOpenSections] = useState<Set<string>>(new Set())
   // Albums requested this visit, so the row shows "Requested" instead of
   // offering the same request again.
   const [requestedIds, setRequestedIds] = useState<Set<string>>(new Set())
@@ -118,12 +121,16 @@ export function ArtistDiscographyPage() {
 
       {artist &&
         SECTIONS.map((section) => {
-          const rows = artist.albums.filter((a) => section.kinds.includes(a.kind))
-          if (rows.length === 0) return null
+          const all = artist.albums.filter((a) => section.kinds.includes(a.kind))
+          if (all.length === 0) return null
+          // Albums always show in full; long lists of singles and the like
+          // are cut so the page stays a page.
+          const cut = section.title !== 'Albums' && !openSections.has(section.title)
+          const rows = cut ? all.slice(0, SECTION_PREVIEW) : all
           return (
             <section key={section.title} className="space-y-2">
               <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">
-                {section.title} ({rows.length})
+                {section.title} ({all.length})
               </h2>
               {rows.map((album) => (
                 <div
@@ -172,6 +179,16 @@ export function ArtistDiscographyPage() {
                   )}
                 </div>
               ))}
+              {rows.length < all.length && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => setOpenSections((prev) => new Set(prev).add(section.title))}
+                >
+                  Show all {all.length}
+                </Button>
+              )}
             </section>
           )
         })}

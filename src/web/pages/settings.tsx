@@ -1020,10 +1020,10 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
   const [rootFolderId, setRootFolderId] = useState(
     prefs.rootFolderId != null ? String(prefs.rootFolderId) : '',
   )
-  // Lidarr is required app-wide and can't be toggled off, so unlike every
-  // other card, saving it for the first time (or after it's been broken)
-  // requires a passing connection test first -- a typo'd URL should never
-  // silently "save" into a state that then gates the whole app. Once a
+  // While Lidarr is the download engine, saving it for the first time (or
+  // after it's been broken) requires a passing connection test first -- a
+  // typo'd URL should never silently "save" into a state that then gates
+  // the whole app. Once a
   // working connection is already persisted, routine edits (e.g. the public
   // URL field) don't need re-testing every time.
   const lidarrPersisted = Boolean(settings.lidarrUrl && settings.lidarrApiKey)

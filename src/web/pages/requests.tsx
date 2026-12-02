@@ -20,6 +20,7 @@ import { ConfirmDialog } from '../components/confirm-dialog'
 import { DiscographyDialog } from '../components/discography-dialog'
 import { PagerBar } from '../components/pager-bar'
 import { ActivitySection } from '../components/requests/activity-section'
+import { LidarrHandover } from '../components/requests/lidarr-handover'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Segmented } from '../components/ui/segmented'
@@ -692,6 +693,8 @@ export function RequestsPage() {
           Find an artist, album or song and request it. Follow what's downloading below.
         </p>
       </div>
+
+      {currentUser?.isAdmin && <LidarrHandover />}
 
       {currentUser?.isAdmin && (pendingQuery.data?.length ?? 0) > 0 && (
         <Card>

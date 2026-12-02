@@ -897,6 +897,12 @@ export const retryRequest = (id: number) =>
 export const retryFailedRequests = () =>
   fetchApi<{ retrying: number }>('/requests/retry-failed', { method: 'POST' })
 
+export const getLidarrLeftovers = () =>
+  fetchApi<{ count: number; handingOver: boolean }>('/requests/lidarr-leftovers')
+
+export const handOverLidarrLeftovers = () =>
+  fetchApi<{ handingOver: number }>('/requests/lidarr-leftovers/handover', { method: 'POST' })
+
 export const dismissRequest = (id: number) =>
   fetchApi<void>(`/requests/${id}/dismiss`, { method: 'POST' })
 
