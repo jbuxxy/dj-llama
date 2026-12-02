@@ -1,7 +1,9 @@
+import { statfs } from 'node:fs/promises'
 import { serve } from '@hono/node-server'
 import { Cron } from 'croner'
-import { and, eq, isNotNull, isNull, or } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { canAutoSetup, envConfig } from './config/env'
+import type { QualityTier } from './core/acquire/quality'
 import { createDownloaderService } from './core/acquire/service'
 import { analyzeInBackground, ensureFeatures } from './core/audio/analyzer'
 import {
@@ -40,7 +42,7 @@ import { createJobRecorder } from './core/jobs/recorder'
 import { startJobRetention } from './core/jobs/retention'
 import { startStuckDetector } from './core/jobs/stuck-detector'
 import { createAlbumCoverageService } from './core/library/album-coverage'
-import { LibraryHealthService } from './core/library/health'
+import { type FolderHealthDeps, LibraryHealthService } from './core/library/health'
 import { startLibraryHealthScheduler } from './core/library/health-scheduler'
 import {
   normalizeAlbumTitle,
@@ -144,6 +146,7 @@ import {
   getLatestGenreCoverage,
   getRecentActivity,
 } from './db/queries/dashboard'
+import { updateDownload } from './db/queries/downloads'
 import { getArtistsForGapFill, markArtistsGapChecked } from './db/queries/gap-fill'
 import {
   getAllGenres,
@@ -206,7 +209,13 @@ import {
 } from './db/queries/requests'
 import { getLastSignInByUser, sessionQueries } from './db/queries/sessions'
 import type { SetupConfig } from './db/queries/settings'
-import { completeSetup, getSettings, isSetupComplete, updateSettings } from './db/queries/settings'
+import {
+  completeSetup,
+  getSettings,
+  isLidarrActive,
+  isSetupComplete,
+  updateSettings,
+} from './db/queries/settings'
 import { getSystemTarget, upsertSystemTarget } from './db/queries/targets'
 import {
   getCachedTrackAlbumResolutions,
@@ -535,7 +544,97 @@ function makeLazyLidarrClient() {
 
 const lazyLidarrClient = makeLazyLidarrClient()
 
+// Library Health while Lidarr isn't the download engine: problems come from
+// DJ Llama's own downloads and the music folder's files.
+const folderHealth: FolderHealthDeps = {
+  lidarrActive: async () => isLidarrActive(await getSettings(db)),
+  failedDownloads: async () => {
+    const res = await db.execute<{
+      id: number
+      artist: string
+      title: string
+      error: string | null
+    }>(sql`
+      SELECT d.id, coalesce(d.artist_name, '') AS artist, coalesce(d.title, '') AS title, d.error
+      FROM downloads d
+      WHERE d.status IN ('failed', 'not_found') AND coalesce(d.error, '') <> 'Cancelled'
+        AND d.replaces_path IS NULL AND d.parent_id IS NULL
+        AND (d.attempts >= 4 OR d.error LIKE 'Paused:%' OR d.error LIKE 'Search failed:%')
+      ORDER BY d.updated_at DESC LIMIT 200`)
+    return res.rows.map((r) => ({ id: r.id, artistName: r.artist, title: r.title, error: r.error }))
+  },
+  retryDownload: async (id) => {
+    await updateDownload(db, id, {
+      status: 'queued',
+      attempts: 0,
+      error: null,
+      nextAttemptAt: null,
+      progress: null,
+      blocklist: null,
+    })
+  },
+  suspectLossless: async () => {
+    const root = (await getSettings(db))?.musicRootPath
+    if (!root) return []
+    const rows = await db
+      .select({
+        id: libraryTracks.id,
+        artistName: libraryTracks.artistName,
+        title: libraryTracks.title,
+        albumTitle: libraryTracks.albumTitle,
+      })
+      .from(libraryTracks)
+      .where(and(underRoot(root), eq(libraryTracks.suspectTranscode, true)))
+      .limit(500)
+    return rows
+  },
+  queueUpgrade: async (trackId) => {
+    const [t] = await db.select().from(libraryTracks).where(eq(libraryTracks.id, trackId)).limit(1)
+    if (!t) throw new Error('File is gone')
+    await downloaderService.downloader.planUpgrade({
+      ...t,
+      qualityTier: (t.qualityTier ?? 'standard') as QualityTier,
+    })
+  },
+  stats: async () => {
+    const root = (await getSettings(db))?.musicRootPath
+    if (!root) {
+      return {
+        totalArtists: 0,
+        totalAlbums: 0,
+        monitoredArtists: 0,
+        genreDistribution: [],
+        rootFolders: [],
+      }
+    }
+    const like = `${root.replace(/\/+$/, '')}/%`
+    const [counts, genres] = await Promise.all([
+      db.execute<{ artists: number; albums: number }>(sql`
+        SELECT count(DISTINCT lower(coalesce(album_artist, artist_name)))::int AS artists,
+          count(DISTINCT lower(coalesce(album_artist, artist_name)) || '::' || lower(coalesce(album_title, '')))::int AS albums
+        FROM library_tracks WHERE path LIKE ${like}`),
+      db.execute<{ genre: string; count: number }>(sql`
+        SELECT mode() WITHIN GROUP (ORDER BY trim(g)) AS genre,
+          count(DISTINCT lower(coalesce(album_artist, artist_name)))::int AS count
+        FROM library_tracks, unnest(string_to_array(genre, ';')) g
+        WHERE path LIKE ${like} AND trim(g) <> ''
+        GROUP BY lower(trim(g)) ORDER BY 2 DESC LIMIT 30`),
+    ])
+    const free = await statfs(root)
+      .then((f) => Number(f.bavail) * Number(f.bsize))
+      .catch(() => 0)
+    return {
+      totalArtists: counts.rows[0]?.artists ?? 0,
+      totalAlbums: counts.rows[0]?.albums ?? 0,
+      monitoredArtists: 0,
+      genreDistribution: genres.rows,
+      rootFolders: [{ path: root, freeSpace: free }],
+    }
+  },
+}
+
 const libraryHealth = new LibraryHealthService({
+  folder: folderHealth,
   lidarrClient: lazyLidarrClient,
   pendingRequests: {
     list: () =>
@@ -606,7 +705,7 @@ async function buildGlobalLibrarySources() {
   const s = await getSettings(db)
   // With the built-in downloader running things, the music folder itself is
   // the record of what's owned; Lidarr is only consulted while it's off.
-  if (s?.downloaderEnabled && s.musicRootPath) {
+  if (s?.musicRootPath && (s.downloaderEnabled || !isLidarrActive(s))) {
     await retireLidarrLibraryRows(s.musicRootPath)
     return [
       createFilesystemLibrarySource({ db, scanner: libraryScanner, musicRoot: s.musicRootPath }),
@@ -841,8 +940,9 @@ async function getEnabledTargets(): Promise<import('./core/targets/types').Desti
     return targets
   }
 
+  // Lidarr only while it's switched on (getSettings reports it unset otherwise).
   const lidarrRow = await getSystemTarget(db, 'lidarr')
-  if (lidarrRow?.enabled) {
+  if (lidarrRow?.enabled && isLidarrActive(settings)) {
     targets.push(getCachedOrFreshLidarrTarget(lidarrRow, prefs))
   }
 
@@ -3024,6 +3124,7 @@ const appDeps: AppDependencies = {
   providerRegistry,
   isSetupComplete: () => isSetupComplete(db),
   getSettings: () => getSettings(db),
+  getSettingsUnmasked: () => getSettings(db, { includeDisabledLidarr: true }),
   updateSettings: (partial) => updateSettings(db, partial),
   completeSetup: (config) => completeSetup(db, config),
   getLastBatch: async () => {

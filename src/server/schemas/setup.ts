@@ -11,6 +11,8 @@ export const setupCompleteSchema = z
     lidarrUrl: z.string().max(2048).optional(),
     lidarrApiKey: z.string().max(200).optional(),
     skipTlsVerify: z.boolean().optional(),
+    // Which engine downloads music: the built-in downloader (default) or Lidarr.
+    downloadEngine: z.enum(['builtin', 'lidarr']).optional(),
     aiProvider: z.string().max(64).optional(),
     aiApiKey: z.string().max(500).nullish(),
     aiModel: z.string().max(200).optional(),

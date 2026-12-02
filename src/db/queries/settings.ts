@@ -11,6 +11,8 @@ export type SetupConfig = {
   lidarrUrl?: string
   lidarrApiKey?: string
   skipTlsVerify?: boolean
+  lidarrEnabled?: boolean
+  downloaderEnabled?: boolean
   aiProvider?: string
   aiApiKey?: string
   aiModel?: string
@@ -34,7 +36,30 @@ export function invalidateSettingsCache(db: Database): void {
   setupCompleteCache.delete(db)
 }
 
-export async function getSettings(db: Database): Promise<SettingsRow | null> {
+/**
+ * The settings row. While Lidarr is switched off its URL and key read as
+ * unset, so every Lidarr feature (all of which check "is Lidarr
+ * configured?") stays quiet; the stored values are untouched. Only the
+ * Settings screen and its save/test paths pass includeDisabledLidarr.
+ */
+export async function getSettings(
+  db: Database,
+  opts?: { includeDisabledLidarr?: boolean },
+): Promise<SettingsRow | null> {
+  const row = await getCachedSettings(db)
+  if (row && row.lidarrEnabled === false && !opts?.includeDisabledLidarr) {
+    row.lidarrUrl = null
+    row.lidarrApiKey = null
+  }
+  return row
+}
+
+/** Whether Lidarr is the download engine in use: switched on and connected. */
+export function isLidarrActive(row: SettingsRow | null | undefined): boolean {
+  return !!row && row.lidarrEnabled !== false && !!row.lidarrUrl && !!row.lidarrApiKey
+}
+
+async function getCachedSettings(db: Database): Promise<SettingsRow | null> {
   const hit = settingsCache.get(db)
   if (hit && Date.now() - hit.at < SETTINGS_CACHE_TTL_MS) {
     const row = await hit.row

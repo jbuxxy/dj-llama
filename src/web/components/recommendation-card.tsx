@@ -386,7 +386,7 @@ function ActionButtons({
             stop(e)
             onReject(rec.id)
           }}
-          title="Move to Rejected. Anything already sent to Lidarr stays there."
+          title="Move to Rejected. Anything already downloaded stays."
         >
           Reject
         </Button>

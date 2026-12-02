@@ -129,6 +129,7 @@ export const updateSettingsSchema = z.object({
 
   // Built-in downloader (global, admin-only)
   downloaderEnabled: z.boolean().optional(),
+  lidarrEnabled: z.boolean().optional(),
   deezerArl: z.string().max(1000).nullable().optional(),
   slskdUrl: z.string().max(500).nullable().optional(),
   slskdApiKey: z.string().max(500).nullable().optional(),

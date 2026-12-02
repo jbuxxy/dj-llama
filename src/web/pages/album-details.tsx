@@ -6,7 +6,9 @@ import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { BackLink } from '../components/back-link'
 import { Button } from '../components/ui/button'
+import { useMe } from '../hooks/use-me'
 import { createRequest, getRequestAlbumDetail } from '../lib/api'
+import { requestOutcomeMessage } from '../lib/request-outcome'
 
 function formatDuration(ms?: number): string | null {
   if (!ms || ms <= 0) return null
@@ -26,17 +28,12 @@ export function AlbumDetailsPage() {
     enabled: !!mbid,
   })
 
+  const { trusted } = useMe()
   const submit = useMutation({
     mutationFn: createRequest,
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
-      toast.success(
-        result.status === 'dispatched'
-          ? 'Request sent to Lidarr'
-          : result.status === 'failed'
-            ? 'Request approved, but Lidarr could not add it'
-            : 'Request submitted for admin approval',
-      )
+      toast.success(requestOutcomeMessage(result))
     },
     onError: (err) => toast.error(errMsg(err)),
   })
@@ -106,7 +103,7 @@ export function AlbumDetailsPage() {
                 className="mt-3"
                 onClick={requestThisAlbum}
                 disabled={submit.isPending || !album.artistMbid}
-                title="Request this album from Lidarr"
+                title={trusted ? 'Download this album' : 'Ask an admin for this album'}
               >
                 <Plus size={14} aria-hidden="true" />
                 Request

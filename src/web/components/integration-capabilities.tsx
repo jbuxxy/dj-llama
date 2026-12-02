@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { getUserPreferences, updateUserPreferences } from '@/web/lib/api'
+import { useLidarrActive } from '../hooks/use-lidarr-active'
 
 type Capability = {
   serviceKey: string
@@ -153,6 +154,7 @@ export function IntegrationCapabilities() {
 }
 
 function IntegrationCapabilitiesTable() {
+  const lidarrActive = useLidarrActive()
   return (
     <div className="mt-3 overflow-x-auto">
       <table className="w-full text-sm border-collapse">
@@ -168,7 +170,7 @@ function IntegrationCapabilitiesTable() {
           </tr>
         </thead>
         <tbody>
-          {INTEGRATIONS.map((row) => (
+          {INTEGRATIONS.filter((row) => row.serviceKey !== 'lidarr' || lidarrActive).map((row) => (
             <tr key={row.serviceKey} className="border-b border-border/50">
               <td className="py-2 pr-3 font-medium text-text">{row.serviceLabel}</td>
               <td className="py-2 px-3 text-muted">

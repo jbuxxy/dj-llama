@@ -1,4 +1,4 @@
-import { Music, SearchX, Tag } from 'lucide-react'
+import { AudioWaveform, CircleAlert, Music, SearchX, Tag } from 'lucide-react'
 import { useState } from 'react'
 import type { HealthCheckItem, HealthCheckResult } from '../lib/api'
 import { Button } from './ui/button'
@@ -7,12 +7,16 @@ const FIX_HINT_KEYS: Record<string, string> = {
   'missing-albums': 'Triggers an album search in Lidarr for each affected artist',
   'genre-gaps': 'Triggers a metadata refresh in Lidarr to fetch genre tags',
   'unsearched-requests': 'Monitors each album and its artist in Lidarr, then searches for it',
+  'failed-downloads': 'Tries each one again from the start, on every source',
+  'fake-lossless': 'Looks for a genuine copy of each file to replace it with',
 }
 
 const CHECK_ICONS: Record<string, React.ReactNode> = {
   'missing-albums': <Music size={16} className="text-muted shrink-0" />,
   'genre-gaps': <Tag size={16} className="text-muted shrink-0" />,
   'unsearched-requests': <SearchX size={16} className="text-muted shrink-0" />,
+  'failed-downloads': <CircleAlert size={16} className="text-muted shrink-0" />,
+  'fake-lossless': <AudioWaveform size={16} className="text-muted shrink-0" />,
 }
 
 function severitySurfaceClass(severity: HealthCheckResult['severity']): string {
@@ -94,10 +98,10 @@ export function HealthCheckCard({ check, onFix, fixing, lidarrBaseUrl }: Props) 
         <div className="bg-bg border border-border rounded divide-y divide-border text-xs">
           {visibleItems.map((item) => (
             <div
-              key={`${item.mbid}-${item.artistId}`}
+              key={`${item.mbid}-${item.artistId}-${item.downloadId ?? ''}-${item.trackId ?? ''}`}
               className="flex items-center justify-between gap-2 px-3 py-2"
             >
-              {lidarrBaseUrl ? (
+              {lidarrBaseUrl && item.mbid ? (
                 <a
                   href={`${lidarrBaseUrl.replace(/\/$/, '')}/artist/${item.mbid}`}
                   target="_blank"

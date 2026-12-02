@@ -8,6 +8,7 @@ import { LibraryFirstSyncBanner } from '../components/library-first-sync-banner'
 import { LibrarySourcesPanel } from '../components/library-sources-panel'
 import { LibraryStatsDisplay } from '../components/library-stats'
 import { Skeleton } from '../components/ui/skeleton'
+import { useLidarrActive } from '../hooks/use-lidarr-active'
 import { watchJob } from '../lib/activity'
 import {
   fixHealthCheck,
@@ -136,7 +137,9 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
         queryClient.invalidateQueries({ queryKey: ['library', 'health'] })
         scheduleRescan(isDeferred ? RESCAN_DELAY_DEFERRED : RESCAN_DELAY_IMMEDIATE)
       } catch {
-        toast.error('Fix failed - check Lidarr connection')
+        toast.error(
+          lidarrActive ? 'Fix failed - check Lidarr connection' : 'Fix failed - try again',
+        )
       } finally {
         setFixingIds((prev) => {
           const next = new Set(prev)
@@ -149,21 +152,17 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
   )
 
   const scanning = healthQuery.data?.scanning ?? false
-  // While the built-in downloader runs things, Lidarr's monitoring no longer
-  // decides what gets fetched, so its "not searching" / "monitored but no
-  // files" checks don't apply. Download problems show on the Requests page.
-  const downloaderOn =
-    (settingsQuery.data as { downloaderEnabled?: boolean } | undefined)?.downloaderEnabled === true
-  const LIDARR_ONLY = new Set(['missing-albums', 'unsearched-requests'])
-  const checks: HealthCheckResult[] = (healthQuery.data?.checks ?? []).filter(
-    (c) => !downloaderOn || !LIDARR_ONLY.has(c.id),
-  )
+  // The server runs Lidarr's checks only while Lidarr is the download
+  // engine; otherwise the checks come from DJ Llama's own downloads/files.
+  const lidarrActive = useLidarrActive()
+  const checks: HealthCheckResult[] = healthQuery.data?.checks ?? []
   const lastCompletedAt = healthQuery.data?.lastCompletedAt ?? null
   const syncIntervalHours = healthQuery.data?.syncIntervalHours ?? 6
   const stats: LibraryStats | undefined = statsQuery.data
   const prefs = (settingsQuery.data?.preferences ?? {}) as Record<string, unknown>
-  const lidarrBaseUrl =
-    (prefs.lidarrPublicUrl as string) || (settingsQuery.data?.lidarrUrl as string) || null
+  const lidarrBaseUrl = lidarrActive
+    ? (prefs.lidarrPublicUrl as string) || (settingsQuery.data?.lidarrUrl as string) || null
+    : null
   const pendingRescan = rescanTimer.current !== null
 
   return (
@@ -202,17 +201,6 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
           {scanning || syncMutation.isPending ? 'Syncing...' : 'Sync Now'}
         </button>
       </div>
-
-      {downloaderOn && (
-        <p className="text-xs text-muted">
-          The built-in downloader is on, so Lidarr's monitoring checks are hidden. Downloads that
-          need attention are on the{' '}
-          <Link to="/requests" className="text-accent hover:underline">
-            Requests
-          </Link>{' '}
-          page.
-        </p>
-      )}
 
       {/* Health checks */}
       <div className="space-y-3">
@@ -257,7 +245,9 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
           <LibraryStatsDisplay stats={stats} />
         ) : (
           <div className="bg-surface border border-border rounded-lg px-4 py-8 text-center text-muted text-sm">
-            Library statistics unavailable. Check your Lidarr connection in Settings.
+            {lidarrActive
+              ? 'Library statistics unavailable. Check your Lidarr connection in Settings.'
+              : 'Library statistics unavailable. Check your music folder under Settings > Downloader.'}
           </div>
         )}
       </div>

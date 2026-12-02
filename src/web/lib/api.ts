@@ -123,11 +123,11 @@ export type AuthStatus = {
   // True until the very first (owner) Plex login completes bootstrap -- the
   // sign-in screen shows different copy while this is true. See auth-gate.tsx.
   bootstrapRequired?: boolean
-  // Live check (not just "was setup ever completed") -- true whenever
-  // settings.lidarrUrl/lidarrApiKey are unset. Lidarr can't be toggled off
-  // in Settings, so this gates the whole app behind fixing it rather than
-  // letting a broken core connection run silently. See auth-gate.tsx.
+  // True only when Lidarr is the chosen download engine but has no
+  // connection; gates the app behind fixing it. See App.tsx.
   lidarrRequired?: boolean
+  /** Lidarr is switched on and connected; when false every Lidarr mention is hidden. */
+  lidarrActive?: boolean
   // Live check -- true whenever settings.aiProvider/aiModel are unset.
   // Unlike lidarrRequired this only gates the Recommendations feature (see
   // AiRequiredRoute in App.tsx), not the whole app.
@@ -487,6 +487,8 @@ export type HealthCheckItem = {
   mbid: string
   detail: string
   albumId?: number
+  downloadId?: number
+  trackId?: number
 }
 export type HealthCheckResult = {
   id: string
@@ -1666,3 +1668,12 @@ export const getLibraryArtists = (opts: {
 }
 export const getLibraryRecent = (limit = 18) =>
   fetchApi<RecentAddition[]>(`/library/browse/recent?limit=${limit}`)
+
+/** Whether a member playlist's missing songs may download (see PlaylistDownloadApproval). */
+export type PlaylistDownloadState = 'approved' | 'waiting' | 'declined' | 'none'
+export const getPlaylistDownloadApproval = (id: number) =>
+  fetchApi<{ state: PlaylistDownloadState }>(`/playlists/${id}/download-approval`)
+export const askPlaylistDownloads = (id: number) =>
+  fetchApi<{ state: PlaylistDownloadState }>(`/playlists/${id}/download-approval`, {
+    method: 'POST',
+  })

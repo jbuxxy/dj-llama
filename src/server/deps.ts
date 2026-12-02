@@ -45,6 +45,8 @@ export interface DbDeps {
 export interface SettingsDeps {
   isSetupComplete: () => Promise<boolean>
   getSettings: () => Promise<SettingsRow | null>
+  /** Same, but with Lidarr's stored connection even while it's switched off (Settings screen only). */
+  getSettingsUnmasked?: () => Promise<SettingsRow | null>
   updateSettings: (partial: Record<string, unknown>) => Promise<void>
   completeSetup: (config: SetupConfig) => Promise<unknown>
 }

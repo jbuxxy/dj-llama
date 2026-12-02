@@ -46,12 +46,17 @@ export function setupRoutes(deps: AppDependencies) {
     )
 
     const missing: string[] = []
-    // Lidarr is required -- DJ Llama has nothing to dispatch requests/
-    // recommendations to without it. AI is optional: AI-powered features
-    // (recommendations, playlist generation) just stay disabled until an
-    // admin configures a provider later in Settings.
-    if (!sanitized.lidarrUrl) missing.push('lidarrUrl')
-    if (!sanitized.lidarrApiKey) missing.push('lidarrApiKey')
+    // One download engine: the built-in downloader (its sources are set up
+    // afterwards in Settings > Downloader) or Lidarr, which needs its
+    // connection here. Older clients that don't say pick Lidarr. AI is
+    // optional: AI features stay off until a provider is configured.
+    const engine = body.downloadEngine === 'builtin' ? 'builtin' : 'lidarr'
+    if (engine === 'lidarr') {
+      if (!sanitized.lidarrUrl) missing.push('lidarrUrl')
+      if (!sanitized.lidarrApiKey) missing.push('lidarrApiKey')
+    }
+    sanitized.lidarrEnabled = engine === 'lidarr'
+    sanitized.downloaderEnabled = engine === 'builtin'
     // AI is optional - only validate if partially provided
     if (sanitized.aiProvider && !sanitized.aiModel) {
       missing.push('aiModel (required when aiProvider is set)')

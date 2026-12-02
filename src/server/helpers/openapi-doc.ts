@@ -150,6 +150,7 @@ export const openapiDoc = {
           hasMusicAccess: { type: 'boolean' },
           bootstrapRequired: { type: 'boolean' },
           lidarrRequired: { type: 'boolean' },
+          lidarrActive: { type: 'boolean' },
           aiRequired: { type: 'boolean' },
           registrationOpen: { type: 'boolean' },
         },

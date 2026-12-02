@@ -7,6 +7,7 @@ import { CollapsibleCard } from '../components/collapsible-card'
 import { Hint } from '../components/hint'
 import { ImportSettingsDialog } from '../components/import-playlist'
 import { MissingTracksList } from '../components/missing-tracks-list'
+import { PlaylistDownloadApproval } from '../components/playlist-download-approval'
 import { EnergyArc, OrderToggle, TrackAudioBadges } from '../components/playlist-energy'
 import { PlaylistForm } from '../components/playlist-form'
 import {
@@ -114,7 +115,7 @@ function TrackRow({
           missing
             ? missing.reason === 'search_error'
               ? 'Plex search failed last sync -- this may resolve on its own next sync.'
-              : 'Not in your Plex library yet -- DJ Llama requests it from Lidarr.'
+              : 'Not in your Plex library yet -- DJ Llama downloads it.'
             : undefined
         }
       >
@@ -285,7 +286,7 @@ export function PlaylistDetailPage() {
       {isImport ? (
         <Hint id="playlist-detail-import-tip" type="inline">
           This playlist mirrors one from another service. Each sync matches its songs against your
-          Plex library and requests the missing ones from Lidarr.
+          Plex library and downloads the missing ones.
         </Hint>
       ) : (
         <Hint id="playlist-detail-intro-tip" type="inline">
@@ -314,10 +315,13 @@ export function PlaylistDetailPage() {
         <CollapsibleCard
           defaultCollapsed
           title={`Missing Tracks (${missingTracks.length})`}
-          subtitle="Not in Plex yet. DJ Llama requests their albums from Lidarr; dismiss any you don't want."
+          subtitle="Not in Plex yet. DJ Llama downloads them; dismiss any you don't want."
         >
           <MissingTracksList playlistId={playlist.id} />
         </CollapsibleCard>
+      )}
+      {isImport && missingTracks && missingTracks.length > 0 && (
+        <PlaylistDownloadApproval playlistId={playlist.id} />
       )}
 
       {!isImport && <EnergyArc tracks={[...tracks].sort((a, b) => a.position - b.position)} />}

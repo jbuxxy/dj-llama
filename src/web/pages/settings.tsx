@@ -73,6 +73,8 @@ const UserManagementPage = lazy(() =>
 
 type Settings = {
   lidarrUrl?: string
+  /** Lidarr is the download engine (exclusive with the built-in downloader). */
+  lidarrEnabled?: boolean
   lidarrApiKey?: string
   skipTlsVerify?: boolean
   aiProvider?: string
@@ -920,7 +922,11 @@ function ArtworkCardInner({
     <CollapsibleCard
       defaultCollapsed
       title="Artwork & Metadata"
-      subtitle="Artist images come from TheAudioDB first, then Lidarr, fanart.tv, and an optional self-hosted metadata server."
+      subtitle={
+        settings.lidarrEnabled !== false && settings.lidarrUrl
+          ? 'Artist images come from TheAudioDB first, then Lidarr, fanart.tv, and an optional self-hosted metadata server.'
+          : 'Artist images come from TheAudioDB first, then fanart.tv, and an optional self-hosted metadata server.'
+      }
     >
       <div className="space-y-3">
         {isAdmin && (
@@ -997,6 +1003,7 @@ function ArtworkCardInner({
 }
 
 function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: () => void }) {
+  const queryClient = useQueryClient()
   const { data: currentUser } = useQuery({ queryKey: ['currentUser'], queryFn: getCurrentUser })
   const isAdmin = currentUser?.isAdmin ?? false
   const prefs = settings.preferences ?? {}
@@ -1021,20 +1028,23 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
   // working connection is already persisted, routine edits (e.g. the public
   // URL field) don't need re-testing every time.
   const lidarrPersisted = Boolean(settings.lidarrUrl && settings.lidarrApiKey)
+  // Off keeps the connection saved; its profile lookups only run while on.
+  const [lidarrOn, setLidarrOn] = useState(settings.lidarrEnabled !== false)
+  const lidarrLive = lidarrOn && lidarrPersisted
   const { data: lidarrQualityProfiles } = useQuery({
     queryKey: ['lidarrProfiles'],
     queryFn: getLidarrProfiles,
-    enabled: lidarrPersisted,
+    enabled: lidarrLive,
   })
   const { data: lidarrMetadataProfiles } = useQuery({
     queryKey: ['lidarrMetadataProfiles'],
     queryFn: getLidarrMetadataProfiles,
-    enabled: lidarrPersisted,
+    enabled: lidarrLive,
   })
   const { data: lidarrRootFolders } = useQuery({
     queryKey: ['lidarrRootFolders'],
     queryFn: getLidarrRootFolders,
-    enabled: lidarrPersisted,
+    enabled: lidarrLive,
   })
   // Snap selectors to the first real Lidarr option when none is set or the
   // stored id no longer exists among the loaded options. Otherwise the browser
@@ -1190,6 +1200,27 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
   const clearAi = createClearer('ai', aiProviderLabel, () =>
     updateSettings({ aiProvider: '', aiModel: '', aiApiKey: '', aiBaseUrl: '' }),
   )
+  // One download engine at a time (the server enforces it too). Switching
+  // Lidarr off never clears its URL or key.
+  async function handleLidarrToggle(next: boolean) {
+    setLidarrOn(next)
+    try {
+      await updateSettings({ lidarrEnabled: next })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['settings'] }),
+        queryClient.invalidateQueries({ queryKey: ['authStatus'] }),
+      ])
+      toast.success(
+        next
+          ? 'Lidarr now handles downloads; the built-in downloader is off.'
+          : 'Lidarr is off. Its connection is kept for when you switch it back on.',
+      )
+    } catch (err) {
+      setLidarrOn(!next)
+      toast.error(err instanceof Error ? err.message : 'Could not change Lidarr')
+    }
+  }
+
   function handleAiToggle(next: boolean) {
     if (next) {
       setAiOpen(true)
@@ -1229,14 +1260,17 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
           their own Plex account here. */}
       {isAdmin && (
         <>
-          {/* Lidarr -- required, no toggle: the app has nothing to dispatch
-              requests/recommendations to without it. */}
+          {/* Lidarr -- an optional download engine, exclusive with the
+              built-in downloader. Off hides it everywhere but keeps its
+              connection. */}
           <div>
             <ServiceCard
               name="Lidarr"
+              enabled={lidarrOn}
+              onEnabledChange={(next) => void handleLidarrToggle(next)}
               description={
                 <span>
-                  Music library manager - required for adding artists.{' '}
+                  Optional download engine, used instead of the built-in downloader.{' '}
                   <a
                     href="https://wiki.servarr.com/lidarr/settings#security"
                     target="_blank"

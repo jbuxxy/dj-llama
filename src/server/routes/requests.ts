@@ -1,7 +1,7 @@
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { getSharedLidarrClient } from '@/core/clients/lidarr'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
+import { getMetadataLookupClient } from '@/core/clients/skyhook'
 import { decryptChannelSecrets } from '@/core/crypto'
 import { normalizeAlbumTitle } from '@/core/library/normalize'
 import { dispatch, logDispatchFailures } from '@/core/notifications/registry'
@@ -26,7 +26,13 @@ import {
   resolveRequest,
 } from '@/db/queries/requests'
 import type { UserPublic } from '@/db/queries/users'
-import { libraryAlbums, mergePreferences, requests } from '@/db/schema'
+import {
+  libraryAlbums,
+  mergePreferences,
+  playlistMissingTracks,
+  playlists,
+  requests,
+} from '@/db/schema'
 import type { AppDependencies } from '@/server'
 import { buildAddOptions } from '@/server/helpers/add-options'
 import { notAuthenticated } from '@/server/helpers/auth-problems'
@@ -45,24 +51,14 @@ import type { HonoEnv } from '@/server/types'
 
 type RequestRow = NonNullable<Awaited<ReturnType<typeof getRequestById>>>
 
-export async function getLidarrClient(deps: AppDependencies) {
-  const settings = await deps.getSettings()
-  if (!settings?.lidarrUrl || !settings?.lidarrApiKey) return null
-  const client = getSharedLidarrClient(
-    settings.lidarrUrl as string,
-    settings.lidarrApiKey as string,
-    (settings.skipTlsVerify as boolean) ?? false,
-  )
-  // Lidarr's lookup responses return cover art as paths relative to Lidarr's
-  // own origin (e.g. "/MediaCover/104/poster.jpg"), which resolve against
-  // the wrong origin (this app's) once rendered in an <img> here. Same
-  // public/internal split library-health.tsx already uses for Lidarr links.
-  const preferences = settings.preferences as { lidarrPublicUrl?: string } | null
-  const imageBaseUrl = (preferences?.lidarrPublicUrl || (settings.lidarrUrl as string)).replace(
-    /\/+$/,
-    '',
-  )
-  return { client, imageBaseUrl }
+/**
+ * Artist/album lookups for search and the detail pages. They go straight to
+ * the public music metadata server Lidarr itself searches, so they work
+ * whether or not Lidarr is installed or switched on. Images come back as
+ * absolute URLs (no base to resolve against).
+ */
+export async function getLookupClient(_deps: AppDependencies) {
+  return { client: getMetadataLookupClient(), imageBaseUrl: '' }
 }
 
 export function resolveImageUrl(url: string | undefined, baseUrl: string): string | undefined {
@@ -127,22 +123,9 @@ export function rankSearchResults<T>(
     .map((r) => r.item)
 }
 
-// "Already in Lidarr" means Lidarr has actually downloaded this album, not
-// just that its metadata server can resolve the mbid (lookupAlbum works for
-// any valid mbid whether or not it's been added) -- so this checks DJ
-// Llama's own synced-from-Lidarr library cache instead of calling Lidarr live.
-async function getLidarrDownloadedMbids(db: Database, mbids: string[]): Promise<Set<string>> {
-  if (mbids.length === 0) return new Set()
-  const rows = await db
-    .select({ albumMbid: libraryAlbums.albumMbid })
-    .from(libraryAlbums)
-    .where(and(eq(libraryAlbums.source, 'lidarr'), inArray(libraryAlbums.albumMbid, mbids)))
-  return new Set(rows.map((r) => r.albumMbid).filter((m): m is string => !!m))
-}
-
 // Broader "you already have this" check for the request-dedup paths (album
 // search, album detail, request creation, pending-queue sweep) -- unlike
-// getLidarrDownloadedMbids above, this isn't limited to an exact
+// an exact-mbid check, this isn't limited to an exact
 // release-group mbid match against Lidarr's own sync. Two real gaps showed
 // up in practice: (1) MusicBrainz frequently splits one real studio album
 // into multiple release-groups (e.g. the title track's own "single" release
@@ -478,8 +461,8 @@ export function requestRoutes(deps: AppDependencies) {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
 
-    const resolved = await getLidarrClient(deps)
-    if (!resolved) return apiError(c, 503, 'Lidarr is not configured')
+    const resolved = await getLookupClient(deps)
+    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
     const { client, imageBaseUrl } = resolved
 
     const { q } = c.req.valid('query')
@@ -576,8 +559,8 @@ export function requestRoutes(deps: AppDependencies) {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
 
-    const resolved = await getLidarrClient(deps)
-    if (!resolved) return apiError(c, 503, 'Lidarr is not configured')
+    const resolved = await getLookupClient(deps)
+    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
     const { client, imageBaseUrl } = resolved
 
     const { q } = c.req.valid('query')
@@ -594,10 +577,14 @@ export function requestRoutes(deps: AppDependencies) {
       return apiError(c, 502, 'MusicBrainz is busy -- try the search again in a moment.')
     }
 
-    const [lidarrDownloaded, lidarrLookups] = await Promise.all([
-      getLidarrDownloadedMbids(
+    const [owned, lidarrLookups] = await Promise.all([
+      findAlreadyOwnedAlbums(
         deps.db,
-        entries.map((e) => e.releaseGroupMbid),
+        entries.map((e) => ({
+          releaseGroupMbid: e.releaseGroupMbid,
+          artistMbid: e.artistMbid,
+          albumTitle: e.albumTitle,
+        })),
       ),
       Promise.all(
         entries.map((e) =>
@@ -623,7 +610,7 @@ export function requestRoutes(deps: AppDependencies) {
                 imageBaseUrl,
               )
             : undefined,
-          inLidarr: lidarrDownloaded.has(entry.releaseGroupMbid),
+          inLidarr: owned.has(entry.releaseGroupMbid),
         }
       }),
     })
@@ -636,8 +623,8 @@ export function requestRoutes(deps: AppDependencies) {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
 
-    const resolved = await getLidarrClient(deps)
-    if (!resolved) return apiError(c, 503, 'Lidarr is not configured')
+    const resolved = await getLookupClient(deps)
+    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
     const { client, imageBaseUrl } = resolved
 
     const { mbid } = c.req.valid('param')
@@ -674,8 +661,8 @@ export function requestRoutes(deps: AppDependencies) {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
 
-    const resolved = await getLidarrClient(deps)
-    if (!resolved) return apiError(c, 503, 'Lidarr is not configured')
+    const resolved = await getLookupClient(deps)
+    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
     const { client, imageBaseUrl } = resolved
 
     const { mbid } = c.req.valid('param')
@@ -1062,6 +1049,78 @@ export function requestRoutes(deps: AppDependencies) {
       targetActions,
     })
     return c.json({ ...request, status, targetActions, decidedByUserId: auth.userId })
+  })
+
+  // Whether a playlist's missing songs may be downloaded: members' playlists
+  // ask an admin once (see autoRequestMissingPlaylistTracks in index.ts).
+  // 'approved' also covers owners who skip approval; 'declined' offers a
+  // way to ask again.
+  async function playlistDownloadState(playlistId: number, userId: number) {
+    const [pl] = await deps.db
+      .select({
+        userId: playlists.userId,
+        name: playlists.name,
+        coverUrl: playlists.coverUrl,
+        approved: playlists.missingDownloadsApproved,
+      })
+      .from(playlists)
+      .where(eq(playlists.id, playlistId))
+      .limit(1)
+    if (!pl || pl.userId !== userId) return null
+    const owner = await deps.getUserById(userId)
+    if (pl.approved || skipsApproval(owner)) return { pl, state: 'approved' as const }
+    const [last] = await deps.db
+      .select({ status: requests.status })
+      .from(requests)
+      .where(and(eq(requests.kind, 'playlist'), eq(requests.sourcePlaylistId, playlistId)))
+      .orderBy(desc(requests.createdAt))
+      .limit(1)
+    const state =
+      last?.status === 'pending' ? 'waiting' : last?.status === 'rejected' ? 'declined' : 'none'
+    return { pl, state }
+  }
+
+  router.get('/api/v1/playlists/:id/download-approval', async (c) => {
+    const auth = requireUser(c)
+    if (!auth.ok) return auth.response
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) return apiError(c, 400, 'Invalid playlist id')
+    const found = await playlistDownloadState(id, auth.userId)
+    if (!found) return apiError(c, 404, 'Playlist not found')
+    return c.json({ state: found.state })
+  })
+
+  router.post('/api/v1/playlists/:id/download-approval', async (c) => {
+    const auth = requireUser(c)
+    if (!auth.ok) return auth.response
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) return apiError(c, 400, 'Invalid playlist id')
+    const found = await playlistDownloadState(id, auth.userId)
+    if (!found) return apiError(c, 404, 'Playlist not found')
+    if (found.state === 'approved' || found.state === 'waiting') {
+      return c.json({ state: found.state })
+    }
+    const [{ n } = { n: 0 }] = await deps.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(playlistMissingTracks)
+      .where(eq(playlistMissingTracks.playlistId, id))
+    const created = await createRequest(deps.db, {
+      requestedByUserId: auth.userId,
+      kind: 'playlist',
+      artistMbid: '',
+      artistName: found.pl.name,
+      albumTitle: `${n} missing song${n === 1 ? '' : 's'}`,
+      coverUrl: found.pl.coverUrl ?? undefined,
+      sourcePlaylistId: id,
+    })
+    const requester = await deps.getUserById(auth.userId)
+    void notifyRequestEvent(
+      deps,
+      'request_pending_approval',
+      created,
+      requester?.username ?? 'Someone',
+    )
+    return c.json({ state: 'waiting' }, 201)
   })
 
   return router

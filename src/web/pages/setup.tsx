@@ -8,6 +8,8 @@ import { Select } from '../components/ui/select'
 import { ApiError, completeSetup } from '../lib/api'
 
 type FormState = {
+  /** 'builtin' = DJ Llama's own downloader; 'lidarr' = hand downloads to Lidarr. */
+  engine: 'builtin' | 'lidarr'
   lidarr: { url: string; apiKey: string; skipTlsVerify: boolean }
   ai: { provider: string; model: string; apiKey: string; baseUrl: string }
 }
@@ -58,7 +60,73 @@ function StepIndicator({ current, total }: { current: number; total: number }) {
   )
 }
 
-function StepLidarr({
+function StepDownloads({
+  engine,
+  onEngineChange,
+  form,
+  onFormChange,
+  onContinue,
+}: {
+  engine: FormState['engine']
+  onEngineChange: (v: FormState['engine']) => void
+  form: FormState['lidarr']
+  onFormChange: (v: FormState['lidarr']) => void
+  onContinue: () => void
+}) {
+  const choices: Array<{ value: FormState['engine']; label: string; detail: string }> = [
+    {
+      value: 'builtin',
+      label: 'Built-in downloader (recommended)',
+      detail:
+        'DJ Llama finds, tags and files music itself. Pick its sources (Deezer, Soulseek, Usenet, YouTube) in Settings > Downloader after setup.',
+    },
+    {
+      value: 'lidarr',
+      label: 'Lidarr',
+      detail: 'Hand downloads to a Lidarr you already run. You can switch at any time in Settings.',
+    },
+  ]
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-xl font-semibold text-text">Downloads</h2>
+        <p className="text-sm text-muted mt-1">How should DJ Llama get music you don't have yet?</p>
+      </div>
+      <fieldset className="space-y-2">
+        <legend className="sr-only">Download engine</legend>
+        {choices.map((c) => (
+          <label
+            key={c.value}
+            className={`flex items-start gap-3 rounded-md border p-3 cursor-pointer ${
+              engine === c.value ? 'border-accent bg-accent/5' : 'border-border'
+            }`}
+          >
+            <input
+              type="radio"
+              name="download-engine"
+              checked={engine === c.value}
+              onChange={() => onEngineChange(c.value)}
+              className="mt-1"
+            />
+            <span>
+              <span className="block text-sm font-medium text-text">{c.label}</span>
+              <span className="block text-xs text-muted mt-0.5">{c.detail}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {engine === 'builtin' ? (
+        <Button onClick={onContinue} className="w-full">
+          Continue
+        </Button>
+      ) : (
+        <LidarrFields form={form} onFormChange={onFormChange} onContinue={onContinue} />
+      )}
+    </div>
+  )
+}
+
+function LidarrFields({
   form,
   onFormChange,
   onContinue,
@@ -69,10 +137,6 @@ function StepLidarr({
 }) {
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold text-text">Connect Lidarr</h2>
-        <p className="text-sm text-muted mt-1">Lidarr manages your music library and downloads.</p>
-      </div>
       <Field label="Lidarr URL" id="lidarr-url">
         <Input
           id="lidarr-url"
@@ -246,7 +310,11 @@ function StepDone({
   onStart: () => void
   starting: boolean
 }) {
-  const rows: { label: string; value: string }[] = [{ label: 'Lidarr', value: form.lidarr.url }]
+  const rows: { label: string; value: string }[] = [
+    form.engine === 'lidarr'
+      ? { label: 'Downloads', value: `Lidarr (${form.lidarr.url})` }
+      : { label: 'Downloads', value: 'Built-in downloader' },
+  ]
   rows.push({
     label: 'AI Provider',
     value: form.ai.model ? `${form.ai.provider} / ${form.ai.model}` : 'Not configured',
@@ -277,12 +345,12 @@ function StepDone({
 }
 
 const DEFAULT_FORM: FormState = {
+  engine: 'builtin',
   lidarr: { url: '', apiKey: '', skipTlsVerify: false },
   ai: { provider: 'anthropic', model: '', apiKey: '', baseUrl: '' },
 }
 
-// Lidarr is the only supported target and is required, so the wizard is a
-// fixed 3-step flow (Lidarr -> AI -> review) with no mode-selection step.
+// A fixed 3-step flow: downloads (built-in or Lidarr) -> AI -> review.
 const AI_STEP = 2
 const DONE_STEP = 3
 
@@ -293,11 +361,15 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
 
   async function handleStart() {
     setStarting(true)
-    const config: Record<string, unknown> = {
-      lidarrUrl: form.lidarr.url,
-      lidarrApiKey: form.lidarr.apiKey,
-      skipTlsVerify: form.lidarr.skipTlsVerify,
-    }
+    const config: Record<string, unknown> =
+      form.engine === 'lidarr'
+        ? {
+            downloadEngine: 'lidarr',
+            lidarrUrl: form.lidarr.url,
+            lidarrApiKey: form.lidarr.apiKey,
+            skipTlsVerify: form.lidarr.skipTlsVerify,
+          }
+        : { downloadEngine: 'builtin' }
     // AI is optional -- only send these if a model was actually chosen.
     // Sending an empty aiModel alongside a (default) aiProvider would make
     // the backend think AI was partially configured and reject the request.
@@ -340,7 +412,9 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
 
         <div className="rounded-lg border border-border bg-surface p-6">
           {step === 1 && (
-            <StepLidarr
+            <StepDownloads
+              engine={form.engine}
+              onEngineChange={(engine) => setForm((f) => ({ ...f, engine }))}
               form={form.lidarr}
               onFormChange={(v) => setForm((f) => ({ ...f, lidarr: v }))}
               onContinue={() => setStep(AI_STEP)}

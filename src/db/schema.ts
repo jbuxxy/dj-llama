@@ -65,6 +65,11 @@ export const settings = pgTable('settings', {
   // Built-in downloader (core/acquire). Off until an admin enables it; while
   // off, missing songs keep going to Lidarr exactly as before.
   downloaderEnabled: boolean('downloader_enabled').notNull().default(false),
+  // Lidarr is the other download engine: on only while the built-in
+  // downloader is off (settings PATCH keeps them exclusive). Off keeps its
+  // URL/key stored but hides it everywhere -- getSettings() reports it as
+  // unconfigured -- so turning it back on restores everything.
+  lidarrEnabled: boolean('lidarr_enabled').notNull().default(true),
   deezerArl: text('deezer_arl'),
   slskdUrl: text('slskd_url'),
   slskdApiKey: text('slskd_api_key'),

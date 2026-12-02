@@ -614,7 +614,7 @@ export function recommendationRoutes(deps: AppDependencies) {
         activity.done({
           current: undefined,
           total: undefined,
-          resultSummary: failed > 0 ? `${sent} sent, ${failed} failed` : `${sent} sent to Lidarr`,
+          resultSummary: failed > 0 ? `${sent} approved, ${failed} failed` : `${sent} approved`,
           resultHref: '/discover',
         })
       }

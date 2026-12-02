@@ -240,9 +240,17 @@ export function createApp(deps: AppDependencies) {
       // it was cleared some other way) the whole app gates behind fixing it
       // rather than silently running with a broken core feature.
       // The built-in downloader stands in for Lidarr while it's on.
+      // Only when Lidarr is the chosen engine but has no connection.
       lidarrRequired:
+        settings?.lidarrEnabled !== false &&
         !(settings?.lidarrUrl && settings.lidarrApiKey) &&
         !(await deps.downloaderService?.isEnabled().catch(() => false)),
+      // Which engine downloads music, so the UI can hide Lidarr when it's off.
+      lidarrActive: !!(
+        settings?.lidarrEnabled !== false &&
+        settings?.lidarrUrl &&
+        settings.lidarrApiKey
+      ),
       // Recommendations need AI to turn raw listening signal into curated,
       // album-level suggestions -- unlike Lidarr this is a single feature
       // gate, not a whole-app gate (see AiRequiredRoute in App.tsx), but the

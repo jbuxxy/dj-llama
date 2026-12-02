@@ -88,24 +88,41 @@ function UnreconciledOverrideRow({
   )
 }
 
+/**
+ * One artist name. A source sometimes lists the same artist more than once
+ * (Plex splits an artist that only appears as a featured credit); those
+ * entries share one row here, and pinning or ignoring applies to all.
+ */
 export function LibraryUnreconciledRowComponent({
   row,
+  duplicates = [],
   onResolved,
 }: {
   row: LibraryUnreconciledRow
+  /** Other entries from the same source with the same name. */
+  duplicates?: LibraryUnreconciledRow[]
   onResolved: () => void
 }) {
+  const all = [row, ...duplicates]
   return (
     <UnreconciledOverrideRow
       title={row.name}
-      subtitle={`${row.source} - normalized: ${row.nameNormalized}`}
+      subtitle={
+        all.length > 1
+          ? `${row.source} - listed ${all.length} times there; fixing this fixes all of them`
+          : `${row.source} - normalized: ${row.nameNormalized}`
+      }
       placeholder="Paste MBID (UUID)"
       save={(correctMbid) =>
-        saveLibraryOverride({
-          source: row.source,
-          sourceArtistId: row.sourceArtistId,
-          correctMbid,
-        })
+        Promise.all(
+          all.map((r) =>
+            saveLibraryOverride({
+              source: r.source,
+              sourceArtistId: r.sourceArtistId,
+              correctMbid,
+            }),
+          ),
+        )
       }
       onResolved={onResolved}
     />

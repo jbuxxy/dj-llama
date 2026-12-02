@@ -648,9 +648,10 @@ describe('GET /api/v1/library/sources', () => {
     const res = await authedRequest(app, '/api/v1/library/sources')
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.sources).toHaveLength(2)
+    // Lidarr isn't configured/switched on in these settings, so its last
+    // sync row stays hidden.
+    expect(body.sources).toHaveLength(1)
     expect(body.sources[0].source).toBe('plex')
-    expect(body.sources[1].source).toBe('lidarr')
     expect(
       (librarySyncStore.listSyncStateForUser as ReturnType<typeof vi.fn>).mock.calls[0]?.[0],
     ).toBe(42)

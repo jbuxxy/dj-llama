@@ -7,7 +7,7 @@ import { pickBestReleaseGroup } from '@/core/pipeline/resolve'
 import type { AppDependencies } from '@/server'
 import { apiError } from '@/server/helpers/problem'
 import { requireUser } from '@/server/helpers/require-user'
-import { findAlreadyOwnedAlbums, getLidarrClient, resolveImageUrl } from '@/server/routes/requests'
+import { findAlreadyOwnedAlbums, getLookupClient, resolveImageUrl } from '@/server/routes/requests'
 import type { HonoEnv } from '@/server/types'
 
 const MAX_AUDIO_BYTES = 15 * 1024 * 1024
@@ -237,7 +237,7 @@ async function resolveReleaseGroup(
   }
   if (!best) return null
 
-  const resolved = await getLidarrClient(deps)
+  const resolved = await getLookupClient(deps)
   let coverUrl: string | undefined
   if (resolved) {
     const { client, imageBaseUrl } = resolved

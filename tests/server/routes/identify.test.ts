@@ -22,18 +22,18 @@ vi.mock('@/server/routes/requests', async () => {
   return {
     ...actual,
     findAlreadyOwnedAlbums: vi.fn(async () => new Set<string>()),
-    getLidarrClient: vi.fn(async () => null),
+    getLookupClient: vi.fn(async () => null),
   }
 })
 
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { recognizeSong } from '@/core/clients/shazam'
-import { findAlreadyOwnedAlbums, getLidarrClient } from '@/server/routes/requests'
+import { findAlreadyOwnedAlbums, getLookupClient } from '@/server/routes/requests'
 
 const mockRecognizeSong = vi.mocked(recognizeSong)
 const mockCreateMusicBrainzClient = vi.mocked(createMusicBrainzClient)
 const mockFindAlreadyOwnedAlbums = vi.mocked(findAlreadyOwnedAlbums)
-const mockGetLidarrClient = vi.mocked(getLidarrClient)
+const mockGetLidarrClient = vi.mocked(getLookupClient)
 
 const TOKEN = 'identify-test-token'
 

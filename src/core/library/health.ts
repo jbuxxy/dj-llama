@@ -24,7 +24,27 @@ type ArtistCacheEntry = {
   genres: string[] | null
 }
 
+/**
+ * The music folder and the built-in downloader, for when Lidarr isn't the
+ * download engine: checks and stats come from DJ Llama's own records.
+ */
+export type FolderHealthDeps = {
+  /** Whether Lidarr is the download engine right now (its checks apply). */
+  lidarrActive: () => Promise<boolean>
+  failedDownloads: () => Promise<
+    Array<{ id: number; artistName: string; title: string; error: string | null }>
+  >
+  retryDownload: (id: number) => Promise<void>
+  suspectLossless: () => Promise<
+    Array<{ id: number; artistName: string; title: string; albumTitle: string | null }>
+  >
+  /** Queue a better copy of one file (the upgrade job picks it up). */
+  queueUpgrade: (trackId: number) => Promise<void>
+  stats: () => Promise<LibraryStats>
+}
+
 type HealthServiceDeps = {
+  folder?: FolderHealthDeps
   lidarrClient: {
     getArtists: () => Promise<LidarrArtist[]>
     getAlbums: (artistId: number) => Promise<LidarrAlbum[]>
@@ -76,6 +96,19 @@ const CHECK_META: Record<
     severity: 'warning',
     fixable: true,
   },
+  'failed-downloads': {
+    name: 'Downloads That Gave Up',
+    description: 'Music DJ Llama tried every source for and could not get.',
+    severity: 'warning',
+    fixable: true,
+  },
+  'fake-lossless': {
+    name: 'Fake Lossless Files',
+    description:
+      'Files labelled lossless that are really re-saved MP3s. Fixing looks for a genuine copy to replace them with.',
+    severity: 'warning',
+    fixable: true,
+  },
   'unsearched-requests': {
     name: 'Requests Lidarr Isn’t Searching',
     description:
@@ -116,6 +149,9 @@ export class LibraryHealthService {
   async runChecks(): Promise<HealthCheckResult[]> {
     // A health scan means the user wants fresh numbers; drop memoized stats.
     this.statsCache.clear()
+    if (this.deps.folder && !(await this.deps.folder.lidarrActive())) {
+      return this.saveResults(await this.folderChecks(this.deps.folder))
+    }
     const [lidarrArtists, cachedArtists] = await Promise.all([
       this.deps.lidarrClient.getArtists(),
       this.deps.artistCache.getAll(),
@@ -132,7 +168,10 @@ export class LibraryHealthService {
     if (this.deps.pendingRequests) {
       results.unshift(await this.checkUnsearchedRequests(lidarrArtists))
     }
+    return this.saveResults(results)
+  }
 
+  private async saveResults(results: HealthCheckResult[]): Promise<HealthCheckResult[]> {
     this.cachedResults = results
     const lastCompletedAt = new Date()
     await this.deps.stateStore?.save({
@@ -194,6 +233,9 @@ export class LibraryHealthService {
   }
 
   private async loadStats(): Promise<LibraryStats> {
+    if (this.deps.folder && !(await this.deps.folder.lidarrActive())) {
+      return this.deps.folder.stats()
+    }
     const [lidarrArtists, rootFolders] = await Promise.all([
       this.deps.lidarrClient.getArtists(),
       this.deps.lidarrClient.getRootFolders(),
@@ -321,8 +363,50 @@ export class LibraryHealthService {
 
   // Private: fix dispatch
 
+  private async folderChecks(folder: FolderHealthDeps): Promise<HealthCheckResult[]> {
+    const [failed, fakes] = await Promise.all([folder.failedDownloads(), folder.suspectLossless()])
+    const failedMeta = CHECK_META['failed-downloads']
+    const fakeMeta = CHECK_META['fake-lossless']
+    return [
+      {
+        ...failedMeta,
+        id: 'failed-downloads',
+        count: failed.length,
+        items: failed.map((d) => ({
+          artistId: 0,
+          artistName: d.artistName,
+          mbid: '',
+          detail: d.error ? `${d.title}: ${d.error}` : d.title,
+          downloadId: d.id,
+        })),
+      },
+      {
+        ...fakeMeta,
+        id: 'fake-lossless',
+        count: fakes.length,
+        items: fakes.map((t) => ({
+          artistId: 0,
+          artistName: t.artistName,
+          mbid: '',
+          detail: t.albumTitle ? `${t.title} (${t.albumTitle})` : t.title,
+          trackId: t.id,
+        })),
+      },
+    ].filter((r) => r.count > 0) as HealthCheckResult[]
+  }
+
   private async applyFix(checkId: HealthCheckId, item: HealthCheckItem): Promise<void> {
     switch (checkId) {
+      case 'failed-downloads':
+        if (!this.deps.folder || item.downloadId == null) throw new Error('Nothing to retry')
+        await this.deps.folder.retryDownload(item.downloadId)
+        break
+
+      case 'fake-lossless':
+        if (!this.deps.folder || item.trackId == null) throw new Error('Nothing to replace')
+        await this.deps.folder.queueUpgrade(item.trackId)
+        break
+
       case 'genre-gaps':
         await this.deps.lidarrClient.triggerCommand('RefreshArtist', { artistId: item.artistId })
         break

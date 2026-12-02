@@ -155,7 +155,7 @@ export function UserManagementPage({ embedded = false }: { embedded?: boolean })
         label: user.autoApproveRequests ? 'Turn Off Auto-Approve' : 'Auto-Approve Requests',
         description: user.autoApproveRequests
           ? 'Their requests will wait for your approval again.'
-          : 'Their requests go straight to Lidarr without waiting for approval.',
+          : 'Their album requests download right away, without waiting for your approval. Discographies still need it.',
         onSelect: () =>
           toggleAutoApproveRequests.mutate({
             id: user.id,
@@ -249,7 +249,7 @@ export function UserManagementPage({ embedded = false }: { embedded?: boolean })
                       {!user.isAdmin && user.autoApproveRequests && (
                         <span
                           className={`${pill} bg-approve/15 text-approve`}
-                          title="Requests go straight to Lidarr without approval"
+                          title="Album requests download without approval"
                         >
                           Auto-Approve
                         </span>

@@ -15,7 +15,7 @@ import type { ReconciledArtist, ReconcilerOverride } from './reconciler'
 // Emby, Subsonic) can leave orphaned rows behind in library_sync_state that
 // can never sync again -- filtering by this list keeps a permanently-"failed"
 // zombie source from resurfacing in the UI after its integration is gone.
-const KNOWN_LIBRARY_SOURCE_IDS = new Set(['plex', 'lidarr'])
+const KNOWN_LIBRARY_SOURCE_IDS = new Set(['plex', 'lidarr', 'filesystem'])
 
 type Db = import('@/db').Database
 type ChunkInsertExecutor = Pick<Db, 'insert'>

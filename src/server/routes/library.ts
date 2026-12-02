@@ -23,6 +23,8 @@ import type { HonoEnv } from '@/server/types'
 
 const VALID_CHECK_IDS: Set<string> = new Set([
   'missing-albums',
+  'failed-downloads',
+  'fake-lossless',
   'genre-gaps',
   'unsearched-requests',
 ])
@@ -33,7 +35,11 @@ type LibraryRouteDeps = {
   skyhookWarmer?: SkyHookWarmer | null
   librarySync: SyncOrchestrator
   librarySyncStore: LibrarySyncStore
-  getSettings: () => Promise<{ librarySyncIntervalHours?: number } | null>
+  getSettings: () => Promise<{
+    librarySyncIntervalHours?: number
+    lidarrUrl?: string | null
+    lidarrApiKey?: string | null
+  } | null>
   albumCoverage: {
     getCoverageForArtist: (userId: number, artistMbid: string) => Promise<AlbumCoverage>
   }
@@ -122,7 +128,11 @@ export function libraryRoutes(deps: LibraryRouteDeps) {
   app.get('/api/v1/library/sources', async (c) => {
     const auth = requireSessionUser(c)
     if (!auth.ok) return auth.response
-    const sources = await deps.librarySyncStore.listSyncStateForUser(auth.userId)
+    const all = await deps.librarySyncStore.listSyncStateForUser(auth.userId)
+    // Lidarr's last sync stays on file; it's only a source while it's switched on.
+    const settings = await deps.getSettings()
+    const lidarrOn = !!(settings?.lidarrUrl && settings.lidarrApiKey)
+    const sources = all.filter((s) => s.source !== 'lidarr' || lidarrOn)
     return c.json({ sources })
   })
 

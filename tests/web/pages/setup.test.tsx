@@ -39,7 +39,8 @@ describe('SetupWizard', () => {
   }
 
   async function fillAndContinueLidarr() {
-    await screen.findByText('Connect Lidarr')
+    await screen.findByText('Downloads')
+    fireEvent.click(screen.getByLabelText(/^Lidarr/))
     fireEvent.change(screen.getByLabelText('Lidarr URL'), {
       target: { value: 'http://localhost:8686' },
     })
@@ -48,6 +49,14 @@ describe('SetupWizard', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /continue/i }))
   }
+
+  it('defaults to the built-in downloader, which needs no details', async () => {
+    renderSetupWizard()
+    await screen.findByText('Downloads')
+    expect(screen.queryByLabelText('Lidarr URL')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
+    await screen.findByText('AI Provider')
+  })
 
   it('moves to AI setup after continuing past Lidarr details', async () => {
     renderSetupWizard()

@@ -28,7 +28,7 @@ export function LibrarySourcesPanel() {
 
       {sources.length === 0 ? (
         <div className="bg-surface border border-border rounded-lg px-4 py-8 text-center text-muted text-sm">
-          No library sources configured. Add Lidarr or Plex in Settings.
+          No library sources yet. Connect Plex, or set your music folder under Downloader.
         </div>
       ) : (
         <div className="bg-surface border border-border rounded-lg divide-y divide-border">
@@ -42,7 +42,9 @@ export function LibrarySourcesPanel() {
             return (
               <div key={`${row.source}-${row.userId ?? 'global'}`} className="px-4 py-3 space-y-1">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-text capitalize">{row.source}</span>
+                  <span className="text-sm font-medium text-text capitalize">
+                    {row.source === 'filesystem' ? 'Music Folder' : row.source}
+                  </span>
                   <span className={`text-xs ${statusColor(row.lastSyncStatus)}`}>
                     {row.lastSyncStatus === 'completed' && row.lastSyncCompletedAt
                       ? `Synced ${formatRelativeTime(row.lastSyncCompletedAt)}`

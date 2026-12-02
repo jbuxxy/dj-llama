@@ -318,6 +318,20 @@ describe('POST /api/v1/setup/complete', () => {
       lidarrApiKey: 'abc123',
       aiProvider: 'ollama',
       aiModel: 'llama3',
+      lidarrEnabled: true,
+      downloaderEnabled: false,
     })
+  })
+
+  it('sets up the built-in downloader without any Lidarr details', async () => {
+    const completeSetup = vi.fn(async () => ({ id: 1, setupComplete: true }))
+    const app = createApp(makeDeps({ completeSetup }))
+    const res = await app.request('/api/v1/setup/complete', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ downloadEngine: 'builtin' }),
+    })
+    expect(res.status).toBe(204)
+    expect(completeSetup).toHaveBeenCalledWith({ lidarrEnabled: false, downloaderEnabled: true })
   })
 })

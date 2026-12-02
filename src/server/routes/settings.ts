@@ -228,7 +228,7 @@ async function buildSettingsResponse(
   userId: number | undefined,
   isAdmin: boolean,
 ): Promise<Record<string, unknown> | null> {
-  const row = await deps.getSettings()
+  const row = await (deps.getSettingsUnmasked ?? deps.getSettings)()
   if (!row) return null
 
   let response: Record<string, unknown> = { ...row }
@@ -578,6 +578,7 @@ export function settingsRoutes(deps: AppDependencies) {
   )
 
   const GLOBAL_MUTABLE_FIELDS = new Set([
+    'lidarrEnabled',
     'lidarrUrl',
     'lidarrApiKey',
     'skipTlsVerify',
@@ -677,6 +678,10 @@ export function settingsRoutes(deps: AppDependencies) {
       return apiError(c, 403, 'Admin access required to modify global settings')
     }
 
+    // One download engine at a time: switching either on switches the other off.
+    if (globalFields.downloaderEnabled === true) globalFields.lidarrEnabled = false
+    else if (globalFields.lidarrEnabled === true) globalFields.downloaderEnabled = false
+
     // Quality slider: validate the post-save combination, not just the fields sent.
     if (
       'qualityMinimum' in globalFields ||
@@ -737,12 +742,14 @@ export function settingsRoutes(deps: AppDependencies) {
     if (
       'lidarrUrl' in globalFields ||
       'lidarrApiKey' in globalFields ||
-      'skipTlsVerify' in globalFields
+      'skipTlsVerify' in globalFields ||
+      'lidarrEnabled' in globalFields ||
+      'downloaderEnabled' in globalFields
     ) {
-      const current = await deps.getSettings()
+      const current = await (deps.getSettingsUnmasked ?? deps.getSettings)()
       const url = current?.lidarrUrl as string | undefined
       const apiKey = current?.lidarrApiKey as string | undefined
-      if (url && apiKey) {
+      if (url && apiKey && current?.lidarrEnabled !== false) {
         await upsertSystemTarget(deps.db, 'lidarr', 'Lidarr', {
           url,
           apiKey,
@@ -823,7 +830,7 @@ export function settingsRoutes(deps: AppDependencies) {
     const testUserId = c.get('userId')
 
     // Fall back to stored credentials when the request sends empty keys
-    const stored = await deps.getSettings()
+    const stored = await (deps.getSettingsUnmasked ?? deps.getSettings)()
     const userConns = testUserId ? await getUserConnections(deps.db, testUserId) : null
 
     const missingInput = (message: string) =>

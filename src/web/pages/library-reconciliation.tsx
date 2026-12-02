@@ -36,11 +36,16 @@ export function LibraryReconciliationPage({ embedded = false }: { embedded?: boo
 
   const albumPageStart = (albumPage - 1) * ALBUMS_PER_PAGE
   const albumPageItems = albumItems.slice(albumPageStart, albumPageStart + ALBUMS_PER_PAGE)
-  const grouped = new Map<string, typeof items>()
-
+  // By source, then one row per name (a source can list one artist twice).
+  const grouped = new Map<
+    string,
+    Array<{ row: (typeof items)[number]; duplicates: typeof items }>
+  >()
   for (const row of items) {
     const list = grouped.get(row.source) ?? []
-    list.push(row)
+    const same = list.find((g) => g.row.nameNormalized === row.nameNormalized)
+    if (same) same.duplicates.push(row)
+    else list.push({ row, duplicates: [] })
     grouped.set(row.source, list)
   }
 
@@ -65,7 +70,7 @@ export function LibraryReconciliationPage({ embedded = false }: { embedded?: boo
         <p className="text-sm text-muted">
           {isLoading
             ? 'Loading unmatched artists...'
-            : `${items.length} artists could not be automatically matched to MusicBrainz.`}
+            : `${[...grouped.values()].reduce((n, g) => n + g.length, 0)} artists could not be automatically matched to MusicBrainz.`}
         </p>
       </div>
 
@@ -97,10 +102,11 @@ export function LibraryReconciliationPage({ embedded = false }: { embedded?: boo
               {source} ({rows.length})
             </h2>
             <div className="space-y-2">
-              {rows.map((row) => (
+              {rows.map(({ row, duplicates }) => (
                 <LibraryUnreconciledRowComponent
                   key={row.id}
                   row={row}
+                  duplicates={duplicates}
                   onResolved={handleResolved}
                 />
               ))}

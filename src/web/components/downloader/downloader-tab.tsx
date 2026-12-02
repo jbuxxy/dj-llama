@@ -193,6 +193,8 @@ export function DownloaderTab({
       })
       toast.success('Downloader settings saved')
       await qc.invalidateQueries({ queryKey: ['plex-folder'] })
+      // Switching the downloader on switches Lidarr off.
+      await qc.invalidateQueries({ queryKey: ['authStatus'] })
       onSaved()
     } catch (err) {
       toast.error(`Failed to save: ${err instanceof Error ? err.message : 'unknown error'}`)
@@ -216,14 +218,15 @@ export function DownloaderTab({
     <div className="space-y-4">
       <CollapsibleCard
         title="Built-In Downloader"
-        subtitle="Fetch music directly instead of through Lidarr: missing playlist songs, album requests and approved recommendations."
+        subtitle="DJ Llama downloads music itself: missing playlist songs, requests and approved recommendations."
         headerExtra={
           <Toggle checked={enabled} onChange={setEnabled} label="Enable built-in downloader" />
         }
       >
         <p className="text-xs text-muted">
-          While this is on, your music folder is also the record of what you own. Turn it off and
-          everything goes back to Lidarr as before.
+          While this is on, your music folder is also the record of what you own. Only one download
+          engine runs at a time: switching this on switches Lidarr off (its connection is kept, and
+          you can switch back under Connections).
         </p>
       </CollapsibleCard>
 
@@ -420,7 +423,7 @@ export function DownloaderTab({
                     </Row>
                     <Row
                       label="Category"
-                      help="Keep this separate from Lidarr's, so Lidarr never grabs DJ Llama's downloads."
+                      help="A category of its own, so other apps never grab DJ Llama's downloads."
                     >
                       <Input
                         value={sabCategory}
