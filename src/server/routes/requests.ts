@@ -1,17 +1,29 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
+import {
+  findAlbum,
+  findArtistByName,
+  getAlbum as getCatalogAlbum,
+  getArtist as getCatalogArtist,
+  parseCatalogId,
+  searchCatalog,
+  searchSongs,
+} from '@/core/catalog/browse'
+import { matchKeyFor } from '@/core/catalog/match'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { getMetadataLookupClient } from '@/core/clients/skyhook'
 import { decryptChannelSecrets } from '@/core/crypto'
-import { normalizeAlbumTitle } from '@/core/library/normalize'
+import { normalizeAlbumTitle, normalizeArtistName } from '@/core/library/normalize'
 import { dispatch, logDispatchFailures } from '@/core/notifications/registry'
 import type { WebhookPayload } from '@/core/notifications/types'
 import { realtimeBroker } from '@/core/realtime/broker'
 import { searchTrackAlbums } from '@/core/search/track-albums'
 import { dispatchToTargets, isTargetSuccess } from '@/core/targets/dispatch'
+import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
 import { getArtistImageCacheByMbids } from '@/db/queries/artists'
+import { findOwnedTrack } from '@/db/queries/downloads'
 import {
   createRequest,
   dismissAllRequests,
@@ -27,7 +39,9 @@ import {
 } from '@/db/queries/requests'
 import type { UserPublic } from '@/db/queries/users'
 import {
+  artists,
   libraryAlbums,
+  libraryArtists,
   mergePreferences,
   playlistMissingTracks,
   playlists,
@@ -186,59 +200,193 @@ export async function findAlreadyOwnedAlbums(
   return owned
 }
 
+const isMbid = (v: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+
+/** A name for an artist MusicBrainz id, from what DJ Llama already knows (no MusicBrainz call). */
+async function artistNameForMbid(db: Database, mbid: string): Promise<string | null> {
+  const [known] = await db
+    .select({ name: artists.name })
+    .from(artists)
+    .where(eq(artists.mbid, mbid))
+    .limit(1)
+  if (known) return known.name
+  const [owned] = await db
+    .select({ name: libraryArtists.name })
+    .from(libraryArtists)
+    .where(eq(libraryArtists.mbid, mbid))
+    .limit(1)
+  if (owned) return owned.name
+  const [meta] = await getMetadataLookupClient()
+    .lookupArtist(`lidarr:${mbid}`)
+    .catch(() => [])
+  return meta?.artistName ?? null
+}
+
+/**
+ * Which of these catalog albums are already in the library, matched by
+ * artist name and album title against every synced source (Plex, the music
+ * folder, Lidarr). Returns their ids.
+ */
+export async function findOwnedAlbumsByName(
+  db: Database,
+  albums: Array<{ id: string; artistName: string; title: string }>,
+): Promise<Set<string>> {
+  if (albums.length === 0) return new Set()
+  const names = [...new Set(albums.map((a) => normalizeArtistName(a.artistName)))]
+  const rows = await db
+    .select({ artist: libraryArtists.nameNormalized, title: libraryAlbums.titleNormalized })
+    .from(libraryAlbums)
+    .innerJoin(
+      libraryArtists,
+      and(
+        eq(libraryArtists.source, libraryAlbums.source),
+        eq(libraryArtists.sourceArtistId, libraryAlbums.sourceArtistId),
+        sql`${libraryArtists.userId} IS NOT DISTINCT FROM ${libraryAlbums.userId}`,
+      ),
+    )
+    .where(inArray(libraryArtists.nameNormalized, names))
+  const have = new Set(rows.map((r) => `${r.artist}::${r.title}`))
+  return new Set(
+    albums
+      .filter((a) =>
+        have.has(`${normalizeArtistName(a.artistName)}::${normalizeAlbumTitle(a.title)}`),
+      )
+      .map((a) => a.id),
+  )
+}
+
 /** Dispatch a request to every enabled target that supports its kind, mirroring recommendation approval. */
 async function dispatchRequest(
   deps: AppDependencies,
   request: RequestRow,
   requesterId: number,
 ): Promise<{ status: RequestStatus; targetActions: Record<string, unknown> }> {
+  if (request.kind === 'track') return dispatchSongRequest(deps, request, requesterId)
   const targets = await deps.getEnabledTargetsForUser(requesterId)
+  const viaLidarr = targets.some((t) => t.type === 'lidarr')
 
-  // Whole-discography requests monitor a specific set of release groups
-  // rather than Lidarr's blunt "monitor all" -- getReleaseGroups only
-  // returns Album/EP primary types, so singles, compilations, and live
-  // releases never get pulled in by a discography request.
+  // A whole discography: the built-in downloader takes the artist's studio
+  // albums and EPs from Apple Music ('all'). Lidarr picks from MusicBrainz,
+  // so it gets those release groups as a selection (Album/EP only -- never
+  // singles, compilations or live releases).
   const follow = request.kind === 'artist' && request.monitorOption === 'new'
-  const selectedAlbumIds =
-    request.kind === 'artist' && !follow
-      ? (
-          await createMusicBrainzClient()
-            .getReleaseGroups(request.artistMbid)
-            .catch((err: unknown) => {
-              console.warn(
-                '[requests] release-group lookup failed:',
-                err instanceof Error ? err.message : err,
-              )
-              return []
-            })
-        ).map((rg) => rg.id)
-      : undefined
+  let selectedAlbumIds: string[] | undefined
+  if (request.kind === 'artist' && !follow && viaLidarr && request.artistMbid) {
+    selectedAlbumIds = (
+      await createMusicBrainzClient()
+        .getReleaseGroups(request.artistMbid)
+        .catch((err: unknown) => {
+          console.warn('[requests] release-group lookup failed:', errMsg(err))
+          return []
+        })
+    ).map((rg) => rg.id)
+  }
 
   const addOptions = await buildAddOptions(
     deps,
     requesterId,
     { mbid: request.artistMbid, name: request.artistName },
     {
-      monitorOption: request.kind === 'artist' ? (follow ? 'new' : 'selected') : undefined,
+      monitorOption:
+        request.kind === 'artist' ? (follow ? 'new' : viaLidarr ? 'selected' : 'all') : undefined,
       selectedAlbumIds,
     },
   )
   addOptions.requestId = request.id
 
+  const isAlbum = request.kind === 'album' && !!(request.releaseGroupMbid || request.catalogAlbumId)
   const result = await dispatchToTargets(
-    request.kind === 'album' && request.releaseGroupMbid
+    isAlbum
       ? {
           kind: 'album',
           artistMbid: request.artistMbid,
           artistName: request.artistName,
-          releaseGroupMbid: request.releaseGroupMbid,
+          releaseGroupMbid: request.releaseGroupMbid ?? '',
+          catalogAlbumId: request.catalogAlbumId ?? undefined,
+          title: request.albumTitle ?? undefined,
         }
-      : { kind: 'artist', mbid: request.artistMbid, name: request.artistName },
+      : {
+          kind: 'artist',
+          mbid: request.artistMbid,
+          name: request.artistName,
+          catalogId: request.catalogArtistId ?? undefined,
+        },
     targets,
     addOptions,
     { jobRecorder: deps.jobRecorder, userId: requesterId },
   )
 
+  const anySuccess = Object.values(result.targetActions).some(isTargetSuccess)
+  return { status: anySuccess ? 'dispatched' : 'failed', targetActions: result.targetActions }
+}
+
+/**
+ * A song from Search: the built-in downloader fetches the album it first
+ * appeared on (or the single). With Lidarr as the engine, that original
+ * album is looked up in the catalog and requested as an album.
+ */
+async function dispatchSongRequest(
+  deps: AppDependencies,
+  request: RequestRow,
+  requesterId: number,
+): Promise<{ status: RequestStatus; targetActions: Record<string, unknown> }> {
+  const svc = deps.downloaderService
+  const wanted = {
+    artistName: request.artistName,
+    title: request.trackTitle ?? '',
+    durationMs: request.durationMs ?? undefined,
+  }
+  if (svc && (await svc.isEnabled())) {
+    try {
+      const res = await svc.downloader.planMissingSong({ ...wanted, requestId: request.id })
+      return {
+        status: 'dispatched',
+        targetActions: {
+          [svc.target.id]: {
+            status: res.outcome === 'owned' ? 'added' : 'queued',
+            externalId: res.downloadId,
+            ...(res.outcome === 'owned' ? { warning: 'Already in your library' } : {}),
+          },
+        },
+      }
+    } catch (err) {
+      return {
+        status: 'failed',
+        targetActions: { [svc.target.id]: { status: 'failed', error: errMsg(err) } },
+      }
+    }
+  }
+  const resolved = svc ? await svc.catalog.resolveRecording(wanted).catch(() => null) : null
+  const album = resolved?.originalAlbum
+  if (!album) {
+    return {
+      status: 'failed',
+      targetActions: {
+        lidarr: { status: 'failed', error: 'Could not tell which album this song is on' },
+      },
+    }
+  }
+  const targets = await deps.getEnabledTargetsForUser(requesterId)
+  const addOptions = await buildAddOptions(
+    deps,
+    requesterId,
+    { mbid: '', name: request.artistName },
+    {},
+  )
+  addOptions.requestId = request.id
+  const result = await dispatchToTargets(
+    {
+      kind: 'album',
+      artistMbid: '',
+      artistName: album.artistName,
+      releaseGroupMbid: '',
+      title: album.title,
+    },
+    targets,
+    addOptions,
+    { jobRecorder: deps.jobRecorder, userId: requesterId },
+  )
   const anySuccess = Object.values(result.targetActions).some(isTargetSuccess)
   return { status: anySuccess ? 'dispatched' : 'failed', targetActions: result.targetActions }
 }
@@ -292,6 +440,9 @@ async function cancelRequestInTargets(
 }
 
 function requestSubjectTitle(request: RequestRow): string {
+  if (request.kind === 'track' && request.trackTitle) {
+    return `${request.artistName} — ${request.trackTitle}`
+  }
   if (request.kind === 'album' && request.albumTitle) {
     return `${request.artistName} — ${request.albumTitle}`
   }
@@ -317,11 +468,17 @@ export const isAdminUser = (user: Partial<Requester> | null | undefined): boolea
   !!user && (user.isAdmin === true || user.isOwner === true)
 
 export type SubmitRequestInput = {
-  kind: 'artist' | 'album'
+  kind: 'artist' | 'album' | 'track'
+  /** '' when the artist came from the catalog (catalogArtistId names it). */
   artistMbid: string
   artistName: string
+  catalogArtistId?: string
   releaseGroupMbid?: string
+  catalogAlbumId?: string
   albumTitle?: string
+  trackTitle?: string
+  isrc?: string
+  durationMs?: number
   coverUrl?: string
   /** kind = 'artist' only: whole discography ('all', default) or new releases ('new'). */
   monitorOption?: 'all' | 'new'
@@ -350,14 +507,20 @@ export async function submitRequest(
     kind: input.kind,
     artistMbid: input.artistMbid,
     artistName: input.artistName,
+    catalogArtistId: input.catalogArtistId,
     releaseGroupMbid: input.kind === 'album' ? input.releaseGroupMbid : undefined,
-    albumTitle: input.kind === 'album' ? input.albumTitle : undefined,
+    catalogAlbumId: input.kind === 'album' ? input.catalogAlbumId : undefined,
+    albumTitle: input.kind === 'artist' ? undefined : input.albumTitle,
+    trackTitle: input.kind === 'track' ? input.trackTitle : undefined,
+    isrc: input.kind === 'track' ? input.isrc : undefined,
+    durationMs: input.kind === 'track' ? input.durationMs : undefined,
     coverUrl: input.coverUrl,
     monitorOption: input.kind === 'artist' ? (input.monitorOption ?? 'all') : undefined,
   })
 
+  // Albums and songs: trusted users skip approval. Discographies/follows: see above.
   const autoDispatches =
-    input.kind === 'album'
+    input.kind !== 'artist'
       ? skipsApproval(requester)
       : isAdminUser(requester) && opts.confirmed === true
   if (!autoDispatches) {
@@ -457,256 +620,157 @@ export function requestRoutes(deps: AppDependencies) {
   // Fast album+artist search scoped to
   // exactly what Lidarr itself can resolve (its own metadata-server lookup),
   // so every result is guaranteed requestable.
+  // Search & Request: Apple Music's catalog (Deezer when Apple has nothing).
+  // Ids are catalog ids ("apple:123"); "In Library" is matched by artist
+  // and album name against everything synced.
   router.get('/api/v1/requests/search', zQuery(searchRequestQuerySchema), async (c) => {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
-
-    const resolved = await getLookupClient(deps)
-    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
-    const { client, imageBaseUrl } = resolved
-
     const { q } = c.req.valid('query')
-    const [albums, artists] = await Promise.all([
-      client.lookupAlbum(q).catch((err: unknown) => {
-        console.warn('[requests] album lookup failed:', err instanceof Error ? err.message : err)
-        return []
-      }),
-      client.lookupArtist(q).catch((err: unknown) => {
-        console.warn('[requests] artist lookup failed:', err instanceof Error ? err.message : err)
-        return []
-      }),
-    ])
-
-    // Lidarr/MusicBrainz's own lookup ordering doesn't account for which
-    // same-titled result is actually the famous one, nor does it reward a
-    // result that matches both an artist and album name the user typed
-    // together (e.g. "michael jackson thriller" buries the real Thriller
-    // behind seven unrelated same-titled albums) -- see rankSearchResults.
-    const queryTokens = tokenize(q)
-    const rankedAlbums = rankSearchResults(
-      albums.filter((a) => a.artist?.foreignArtistId),
-      queryTokens,
-      (a) => ({
-        tokens: [...tokenize(a.title), ...tokenize(a.artist?.artistName ?? '')],
-        ratings: a.ratings,
-      }),
-    )
-    const rankedArtists = rankSearchResults(artists, queryTokens, (a) => ({
-      tokens: tokenize(a.artistName),
-      ratings: a.ratings,
-    }))
-
-    // Lidarr's MusicBrainz-backed artist lookup never returns an artist
-    // photo (only album/release covers have images) -- fall back to
-    // whatever image DJ Llama's own pipeline has already cached for artists
-    // it has previously resolved, rather than always showing the generic
-    // placeholder icon.
-    const artistSlice = rankedArtists.slice(0, 20)
-    const albumsWithArtist = rankedAlbums
-    const [imageCache, alreadyOwned] = await Promise.all([
-      getArtistImageCacheByMbids(
-        deps.db,
-        artistSlice.map((a) => a.foreignArtistId),
-      ),
-      findAlreadyOwnedAlbums(
-        deps.db,
-        albumsWithArtist.map((a) => ({
-          releaseGroupMbid: a.foreignAlbumId,
-          artistMbid: a.artist?.foreignArtistId,
-          albumTitle: a.title,
-        })),
-      ),
-    ])
-    const cachedImageByMbid = new Map(imageCache.map((row) => [row.mbid, row.imageUrl]))
-
+    let found: Awaited<ReturnType<typeof searchCatalog>>
+    try {
+      found = await searchCatalog(q)
+    } catch (err) {
+      console.warn('[requests] catalog search failed:', errMsg(err))
+      return apiError(c, 502, 'Search is unavailable right now -- try again in a moment.')
+    }
+    const owned = await findOwnedAlbumsByName(deps.db, found.albums)
     return c.json({
-      albums: albumsWithArtist.map((a) => ({
+      albums: found.albums.map((a) => ({
         kind: 'album' as const,
-        artistMbid: a.artist?.foreignArtistId,
-        artistName: a.artist?.artistName,
-        releaseGroupMbid: a.foreignAlbumId,
-        albumTitle: a.title,
-        releaseDate: a.releaseDate,
-        coverUrl: resolveImageUrl(
-          a.images.find((img) => img.coverType === 'cover')?.url ?? a.images[0]?.url,
-          imageBaseUrl,
-        ),
-        alreadyOwned: alreadyOwned.has(a.foreignAlbumId),
-      })),
-      artists: artistSlice.map((a) => ({
-        kind: 'artist' as const,
-        artistMbid: a.foreignArtistId,
+        albumId: a.id,
+        artistId: a.artistId,
         artistName: a.artistName,
-        genres: a.genres ?? [],
-        coverUrl:
-          resolveImageUrl(
-            a.images?.find((img) => img.coverType === 'poster')?.url ?? a.images?.[0]?.url,
-            imageBaseUrl,
-          ) ??
-          cachedImageByMbid.get(a.foreignArtistId) ??
-          undefined,
+        albumTitle: a.title,
+        releaseKind: a.kind,
+        releaseDate: a.releaseDate,
+        coverUrl: a.coverUrl,
+        alreadyOwned: owned.has(a.id),
+      })),
+      artists: found.artists.slice(0, 20).map((a) => ({
+        kind: 'artist' as const,
+        artistId: a.id,
+        artistName: a.name,
+        genres: a.genres,
+        coverUrl: a.imageUrl,
       })),
     })
   })
 
-  // Free-text track/song-name search.
-  // Unlike the Lidarr-backed search above, this goes straight to MusicBrainz
-  // (no Lidarr equivalent exists for recording search), so it's deliberately
-  // not "as you type" -- a search costs several requests against
-  // MusicBrainz's shared 1-req/sec rate limit, so this is meant to be
-  // triggered by an explicit search action, not live keystrokes.
+  // Song search. Requesting a song fetches the album it first appeared on
+  // (or the single), decided at download time -- so results needn't pick an
+  // album here.
   router.get('/api/v1/requests/search-tracks', zQuery(searchRequestQuerySchema), async (c) => {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
-
-    const resolved = await getLookupClient(deps)
-    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
-    const { client, imageBaseUrl } = resolved
-
     const { q } = c.req.valid('query')
-    // Identify the song from free text, then rank every album it appears on
-    // under that artist -- see searchTrackAlbums for why it takes two steps.
-    // A MusicBrainz failure (it's often 503-busy) is reported as an error,
-    // not an empty result -- "No matches found" for a search that never ran
-    // reads as "this song doesn't exist".
-    let entries: Awaited<ReturnType<typeof searchTrackAlbums>>
+    let songs: Awaited<ReturnType<typeof searchSongs>>
     try {
-      entries = await searchTrackAlbums(createMusicBrainzClient(), q)
+      songs = await searchSongs(q)
     } catch (err) {
-      console.warn('[requests] track search failed:', errMsg(err))
-      return apiError(c, 502, 'MusicBrainz is busy -- try the search again in a moment.')
+      console.warn('[requests] song search failed:', errMsg(err))
+      return apiError(c, 502, 'Search is unavailable right now -- try again in a moment.')
     }
-
-    const [owned, lidarrLookups] = await Promise.all([
-      findAlreadyOwnedAlbums(
-        deps.db,
-        entries.map((e) => ({
-          releaseGroupMbid: e.releaseGroupMbid,
-          artistMbid: e.artistMbid,
-          albumTitle: e.albumTitle,
-        })),
-      ),
-      Promise.all(
-        entries.map((e) =>
-          client.lookupAlbum(`lidarr:${e.releaseGroupMbid}`).catch((err: unknown) => {
-            console.warn(
-              '[requests] track-search album cover lookup failed:',
-              err instanceof Error ? err.message : err,
-            )
-            return []
-          }),
-        ),
-      ),
-    ])
-
-    return c.json({
-      tracks: entries.map((entry, i) => {
-        const album = lidarrLookups[i]?.[0]
-        return {
-          ...entry,
-          coverUrl: album
-            ? resolveImageUrl(
-                album.images.find((img) => img.coverType === 'cover')?.url ?? album.images[0]?.url,
-                imageBaseUrl,
-              )
-            : undefined,
-          inLidarr: owned.has(entry.releaseGroupMbid),
-        }
-      }),
+    // One row per song: the same recording turns up on singles and compilations.
+    const seen = new Set<string>()
+    const unique = songs.filter((t) => {
+      const key = t.isrc ?? `${normalize(t.artistName)}::${normalize(t.title)}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
     })
-  })
-
-  // Discography page header (name/genres/
-  // cover). The album list itself reuses the existing GET /api/v1/albums/:mbid
-  // (artists.ts, MusicBrainz release-groups) rather than duplicating it here.
-  router.get('/api/v1/requests/artist/:mbid', zParam(mbidParamSchema), async (c) => {
-    const auth = requireUser(c)
-    if (!auth.ok) return auth.response
-
-    const resolved = await getLookupClient(deps)
-    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
-    const { client, imageBaseUrl } = resolved
-
-    const { mbid } = c.req.valid('param')
-    const matches = await client.lookupArtist(`lidarr:${mbid}`).catch((err: unknown) => {
-      console.warn(
-        '[requests] artist detail lookup failed:',
-        err instanceof Error ? err.message : err,
-      )
-      return []
-    })
-    const artist = matches[0]
-    if (!artist) return apiError(c, 404, 'Artist not found')
-
-    const lidarrCoverUrl = resolveImageUrl(
-      artist.images?.find((img) => img.coverType === 'poster')?.url ?? artist.images?.[0]?.url,
-      imageBaseUrl,
+    const tracks = await Promise.all(
+      unique.map(async (t) => ({
+        trackId: t.id,
+        trackName: t.title,
+        artistName: t.artistName,
+        isrc: t.isrc,
+        durationMs: t.durationMs,
+        albumTitle: t.album?.title,
+        coverUrl: t.album?.coverUrl,
+        releaseDate: t.album?.releaseDate,
+        inLibrary: !!(await findOwnedTrack(deps.db, {
+          isrc: t.isrc,
+          matchKey: matchKeyFor(t.artistName, t.title),
+          durationMs: t.durationMs,
+        }).catch(() => null)),
+      })),
     )
-    const cachedImage = lidarrCoverUrl
-      ? null
-      : (await getArtistImageCacheByMbids(deps.db, [mbid]))[0]
+    return c.json({ tracks })
+  })
 
+  // Artist page: who they are and every release, newest first. Takes a
+  // catalog id, or a MusicBrainz id from places keyed that way (Discover
+  // picks, the library) -- those are found in the catalog by name.
+  router.get('/api/v1/requests/artist/:id', async (c) => {
+    const auth = requireUser(c)
+    if (!auth.ok) return auth.response
+    const id = c.req.param('id')
+    let catalogId = parseCatalogId(id) ? id : null
+    if (!catalogId) {
+      if (!isMbid(id)) return apiError(c, 400, 'Unknown artist id')
+      const name = await artistNameForMbid(deps.db, id)
+      catalogId = name ? ((await findArtistByName(name).catch(() => null))?.id ?? null) : null
+    }
+    const found = catalogId ? await getCatalogArtist(catalogId).catch(() => null) : null
+    if (!found) return apiError(c, 404, 'Artist not found')
+    const owned = await findOwnedAlbumsByName(deps.db, found.albums)
     return c.json({
-      artistMbid: mbid,
-      artistName: artist.artistName,
-      genres: artist.genres ?? [],
-      coverUrl: lidarrCoverUrl ?? cachedImage?.imageUrl ?? undefined,
+      artistId: found.artist.id,
+      artistMbid: isMbid(id) ? id : undefined,
+      artistName: found.artist.name,
+      genres: found.artist.genres,
+      coverUrl: found.artist.imageUrl,
+      albums: found.albums.map((a) => ({
+        albumId: a.id,
+        title: a.title,
+        kind: a.kind,
+        releaseDate: a.releaseDate,
+        coverUrl: a.coverUrl,
+        trackCount: a.trackCount,
+        owned: owned.has(a.id),
+      })),
     })
   })
 
-  // Album detail page (title/artist/cover
-  // from Lidarr's own lookup, tracklist from MusicBrainz -- Lidarr has no
-  // tracklist for an album that isn't added yet).
-  router.get('/api/v1/requests/album/:mbid', zParam(mbidParamSchema), async (c) => {
+  // Album page: cover, tracklist, and whether it's already owned.
+  router.get('/api/v1/requests/album/:id', async (c) => {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
-
-    const resolved = await getLookupClient(deps)
-    if (!resolved) return apiError(c, 503, 'Search is unavailable right now')
-    const { client, imageBaseUrl } = resolved
-
-    const { mbid } = c.req.valid('param')
-    const [matches, tracks] = await Promise.all([
-      client.lookupAlbum(`lidarr:${mbid}`).catch((err: unknown) => {
-        console.warn(
-          '[requests] album detail lookup failed:',
-          err instanceof Error ? err.message : err,
-        )
-        return []
-      }),
-      createMusicBrainzClient()
-        .getReleaseTracks(mbid)
-        .catch((err: unknown) => {
-          console.warn(
-            '[requests] tracklist lookup failed:',
-            err instanceof Error ? err.message : err,
-          )
-          return []
-        }),
-    ])
-    const album = matches[0]
-    if (!album) return apiError(c, 404, 'Album not found')
-
-    const alreadyOwned = await findAlreadyOwnedAlbums(deps.db, [
-      {
-        releaseGroupMbid: mbid,
-        artistMbid: album.artist?.foreignArtistId,
-        albumTitle: album.title,
-      },
-    ])
-
+    const id = c.req.param('id')
+    let catalogId = parseCatalogId(id) ? id : null
+    if (!catalogId) {
+      if (!isMbid(id)) return apiError(c, 400, 'Unknown album id')
+      // A MusicBrainz release group (Discover album picks): its title and
+      // artist from the metadata server, then the same album in the catalog.
+      const named = (
+        await getMetadataLookupClient()
+          .lookupAlbum(`lidarr:${id}`)
+          .catch(() => [])
+      )[0]
+      catalogId = named?.artist
+        ? ((await findAlbum(named.artist.artistName, named.title).catch(() => null))?.id ?? null)
+        : null
+    }
+    const found = catalogId ? await getCatalogAlbum(catalogId).catch(() => null) : null
+    if (!found) return apiError(c, 404, 'Album not found')
+    const owned = await findOwnedAlbumsByName(deps.db, [found.album])
     return c.json({
-      releaseGroupMbid: mbid,
-      albumTitle: album.title,
-      artistMbid: album.artist?.foreignArtistId,
-      artistName: album.artist?.artistName,
-      releaseDate: album.releaseDate,
-      coverUrl: resolveImageUrl(
-        album.images.find((img) => img.coverType === 'cover')?.url ?? album.images[0]?.url,
-        imageBaseUrl,
-      ),
-      alreadyOwned: alreadyOwned.has(mbid),
-      tracks,
+      albumId: found.album.id,
+      releaseGroupMbid: isMbid(id) ? id : undefined,
+      albumTitle: found.album.title,
+      artistId: found.album.artistId,
+      artistName: found.album.artistName,
+      releaseKind: found.album.kind,
+      releaseDate: found.album.releaseDate,
+      coverUrl: found.album.coverUrl,
+      alreadyOwned: owned.has(found.album.id),
+      tracks: found.tracks.map((t) => ({
+        title: t.title,
+        position: t.trackNumber,
+        disc: t.discNumber,
+        lengthMs: t.durationMs,
+      })),
     })
   })
 
@@ -722,22 +786,14 @@ export function requestRoutes(deps: AppDependencies) {
 
     const body = c.req.valid('json')
 
-    // The album-detail page's request button (album-details.tsx) has no
-    // already-owned check at all -- unlike /requests/search's alreadyOwned
-    // badge, which only warns, not blocks. Guard here too so a stale or
-    // unchecked entry point can't create a request for something already
-    // in the library.
-    if (body.kind === 'album' && body.releaseGroupMbid && body.albumTitle) {
-      const owned = await findAlreadyOwnedAlbums(deps.db, [
-        {
-          releaseGroupMbid: body.releaseGroupMbid,
-          artistMbid: body.artistMbid,
-          albumTitle: body.albumTitle,
-        },
+    // Guard here as well as in the UI's "In Library" badge: a stale page
+    // shouldn't be able to request something already owned.
+    if (body.kind === 'album' && body.albumTitle) {
+      const id = body.albumId ?? body.releaseGroupMbid ?? ''
+      const owned = await findOwnedAlbumsByName(deps.db, [
+        { id, artistName: body.artistName, title: body.albumTitle },
       ])
-      if (owned.has(body.releaseGroupMbid)) {
-        return apiError(c, 409, 'This album is already in your library')
-      }
+      if (owned.has(id)) return apiError(c, 409, 'This album is already in your library')
     }
 
     const created = await submitRequest(
@@ -745,10 +801,15 @@ export function requestRoutes(deps: AppDependencies) {
       requester,
       {
         kind: body.kind,
-        artistMbid: body.artistMbid,
+        artistMbid: body.artistMbid ?? '',
         artistName: body.artistName,
+        catalogArtistId: body.artistId,
         releaseGroupMbid: body.releaseGroupMbid,
+        catalogAlbumId: body.albumId,
         albumTitle: body.albumTitle,
+        trackTitle: body.trackTitle,
+        isrc: body.isrc,
+        durationMs: body.durationMs,
         coverUrl: body.coverUrl,
         monitorOption: body.monitorOption,
       },
@@ -837,19 +898,15 @@ export function requestRoutes(deps: AppDependencies) {
     const { limit, offset } = c.req.valid('query')
     const items = await listPendingRequests(deps.db, { limit, offset })
 
+    // Matched by artist and title, whichever id the request carries.
     const albumItems = items.filter(
-      (r): r is typeof r & { releaseGroupMbid: string; albumTitle: string } =>
-        r.kind === 'album' && !!r.releaseGroupMbid && !!r.albumTitle,
+      (r): r is typeof r & { albumTitle: string } => r.kind === 'album' && !!r.albumTitle,
     )
-    const alreadyOwned = await findAlreadyOwnedAlbums(
+    const alreadyOwned = await findOwnedAlbumsByName(
       deps.db,
-      albumItems.map((r) => ({
-        releaseGroupMbid: r.releaseGroupMbid,
-        artistMbid: r.artistMbid,
-        albumTitle: r.albumTitle,
-      })),
+      albumItems.map((r) => ({ id: String(r.id), artistName: r.artistName, title: r.albumTitle })),
     )
-    const staleIds = albumItems.filter((r) => alreadyOwned.has(r.releaseGroupMbid)).map((r) => r.id)
+    const staleIds = albumItems.filter((r) => alreadyOwned.has(String(r.id))).map((r) => r.id)
 
     if (staleIds.length === 0) return c.json(items)
 

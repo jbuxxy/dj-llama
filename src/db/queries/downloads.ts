@@ -304,13 +304,20 @@ export async function cancelDownload(db: Database, id: number): Promise<void> {
 }
 
 /** Cancel every not-yet-finished album download for an artist (artist request cancelled). */
-export async function cancelArtistDownloads(db: Database, artistMbid: string): Promise<number> {
+export async function cancelArtistDownloads(
+  db: Database,
+  artist: { mbid?: string; name: string },
+): Promise<number> {
+  const who = artist.mbid
+    ? sql`(${downloads.catalog}->'musicbrainz'->>'artistId' = ${artist.mbid} OR lower(${downloads.artistName}) = lower(${artist.name}))`
+    : sql`lower(${downloads.artistName}) = lower(${artist.name})`
   const rows = await db
     .update(downloads)
     .set({ status: 'failed', error: 'Cancelled', nextAttemptAt: null, updatedAt: new Date() })
     .where(
       and(
-        sql`${downloads.catalog}->'musicbrainz'->>'artistId' = ${artistMbid}`,
+        who,
+        eq(downloads.kind, 'album'),
         inArray(downloads.status, [...ACTIVE, 'not_found', 'failed']),
         sql`coalesce(${downloads.error}, '') <> 'Cancelled'`,
       ),
@@ -323,19 +330,28 @@ export async function cancelArtistDownloads(db: Database, artistMbid: string): P
 // followed_artists ("new releases only" approvals)
 // ---------------------------------------------------------------------------
 
+/** The key a follow is stored under: MusicBrainz id, else catalog id, else the name. */
+export const followKey = (artist: { mbid?: string; catalogId?: string; name: string }) =>
+  artist.mbid || artist.catalogId || `name:${artist.name.toLowerCase()}`
+
 export async function followArtist(
   db: Database,
-  artist: { mbid: string; name: string },
+  artist: { mbid?: string; catalogId?: string; name: string },
   userId?: number,
 ): Promise<void> {
   await db
     .insert(followedArtists)
-    .values({ artistMbid: artist.mbid, artistName: artist.name, userId })
-    .onConflictDoNothing({ target: followedArtists.artistMbid })
+    .values({
+      artistMbid: artist.mbid || null,
+      artistKey: followKey(artist),
+      artistName: artist.name,
+      userId,
+    })
+    .onConflictDoNothing({ target: followedArtists.artistKey })
 }
 
-export async function unfollowArtist(db: Database, artistMbid: string): Promise<void> {
-  await db.delete(followedArtists).where(eq(followedArtists.artistMbid, artistMbid))
+export async function unfollowArtist(db: Database, key: string): Promise<void> {
+  await db.delete(followedArtists).where(eq(followedArtists.artistKey, key))
 }
 
 export async function listFollowedArtists(db: Database) {

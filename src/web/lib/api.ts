@@ -760,19 +760,24 @@ function getDownloadFilename(contentDisposition: string | null, fallbackFilename
 
 // Requests -- user-submitted, admin-approved artist/album requests dispatched
 // to Lidarr. Distinct from Recommendations (AI-curated, self-approve).
+/** Catalog id: "apple:123" (or "deezer:456" when Apple had nothing). */
+export type CatalogId = string
+export type ReleaseKind = 'album' | 'ep' | 'single' | 'compilation' | 'live'
+
 export type RequestSearchAlbum = {
   kind: 'album'
-  artistMbid?: string
-  artistName?: string
-  releaseGroupMbid: string
+  albumId: CatalogId
+  artistId?: CatalogId
+  artistName: string
   albumTitle: string
+  releaseKind: ReleaseKind
   releaseDate?: string
   coverUrl?: string
   alreadyOwned: boolean
 }
 export type RequestSearchArtist = {
   kind: 'artist'
-  artistMbid: string
+  artistId: CatalogId
   artistName: string
   genres: string[]
   coverUrl?: string
@@ -786,17 +791,15 @@ export const searchRequestable = (q: string, signal?: AbortSignal) =>
   fetchApi<RequestSearchResults>(`/requests/search?q=${encodeURIComponent(q)}`, { signal })
 
 export type RequestSearchTrack = {
-  recordingMbid: string
+  trackId: CatalogId
   trackName: string
-  artistMbid: string
   artistName: string
-  releaseGroupMbid: string
-  albumTitle: string
-  releaseDate?: string
-  primaryType: string
-  secondaryTypes?: string[]
+  isrc?: string
+  durationMs?: number
+  albumTitle?: string
   coverUrl?: string
-  inLidarr: boolean
+  releaseDate?: string
+  inLibrary: boolean
 }
 
 export const searchTracksRequestable = (q: string, signal?: AbortSignal) =>
@@ -812,9 +815,9 @@ export type IdentifySongResult =
       resolved: true
       artist: string
       title: string
-      artistMbid: string
       artistName: string
-      releaseGroupMbid: string
+      /** The album the song first appeared on. */
+      albumId: CatalogId
       albumTitle: string
       releaseDate?: string
       coverUrl?: string
@@ -842,6 +845,8 @@ export type RequestRecord = {
   monitorOption?: 'all' | 'new' | null
   sourcePlaylistId?: number | null
   trackTitle?: string | null
+  catalogArtistId?: string | null
+  catalogAlbumId?: string | null
   status: RequestStatus
   targetActions: Record<string, unknown> | null
   rejectionReason: string | null
@@ -854,11 +859,17 @@ export type RequestRecord = {
 export type PendingRequestRecord = RequestRecord & { requestedByUsername: string }
 
 export type CreateRequestInput = {
-  kind: 'artist' | 'album'
-  artistMbid: string
+  kind: 'artist' | 'album' | 'track'
+  /** One of artistId (catalog) / artistMbid names the artist. */
+  artistId?: CatalogId
+  artistMbid?: string
   artistName: string
+  albumId?: CatalogId
   releaseGroupMbid?: string
   albumTitle?: string
+  trackTitle?: string
+  isrc?: string
+  durationMs?: number
   coverUrl?: string
   monitorOption?: 'all' | 'new'
   confirmed?: boolean
@@ -909,30 +920,48 @@ export const dismissRequest = (id: number) =>
 export const dismissAllInLibraryRequests = () =>
   fetchApi<{ count: number }>('/requests/dismiss-all', { method: 'POST' })
 
+export type ArtistRelease = {
+  albumId: CatalogId
+  title: string
+  kind: ReleaseKind
+  releaseDate?: string
+  coverUrl?: string
+  trackCount?: number
+  owned: boolean
+}
 export type ArtistRequestDetail = {
-  artistMbid: string
+  artistId: CatalogId
+  /** Set when the page was opened by MusicBrainz id (Discover, Library). */
+  artistMbid?: string
   artistName: string
   genres: string[]
   coverUrl?: string
+  /** Every release, newest first. */
+  albums: ArtistRelease[]
 }
-export const getRequestArtistDetail = (mbid: string) =>
-  fetchApi<ArtistRequestDetail>(`/requests/artist/${encodeURIComponent(mbid)}`)
+/** Takes a catalog id or a MusicBrainz artist id. */
+export const getRequestArtistDetail = (id: string) =>
+  fetchApi<ArtistRequestDetail>(`/requests/artist/${encodeURIComponent(id)}`)
 
 export type AlbumTrack = {
   title: string
-  position: string
-  length?: number
+  position?: number
+  disc?: number
+  lengthMs?: number
 }
 export type AlbumRequestDetail = {
-  releaseGroupMbid: string
+  albumId: CatalogId
+  releaseGroupMbid?: string
   albumTitle: string
-  artistMbid?: string
-  artistName?: string
+  artistId?: CatalogId
+  artistName: string
+  releaseKind: ReleaseKind
   releaseDate?: string
   coverUrl?: string
   alreadyOwned: boolean
   tracks: AlbumTrack[]
 }
+/** Takes a catalog id or a MusicBrainz release-group id. */
 export const getRequestAlbumDetail = (mbid: string) =>
   fetchApi<AlbumRequestDetail>(`/requests/album/${encodeURIComponent(mbid)}`)
 

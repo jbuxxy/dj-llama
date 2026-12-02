@@ -97,7 +97,7 @@ export function AlbumApprove({
       )}
       {confirming && (
         <DiscographyDialog
-          artistMbid={artistMbid}
+          artistId={artistMbid}
           artistName={artistName}
           mode="request"
           startsNow={admin}

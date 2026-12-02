@@ -40,12 +40,12 @@ export function AlbumDetailsPage() {
 
   function requestThisAlbum() {
     const album = albumQuery.data
-    if (!album || !mbid || !album.artistMbid || !album.artistName) return
+    if (!album) return
     submit.mutate({
       kind: 'album',
-      artistMbid: album.artistMbid,
+      albumId: album.albumId,
+      artistId: album.artistId,
       artistName: album.artistName,
-      releaseGroupMbid: mbid,
       albumTitle: album.albumTitle,
       coverUrl: album.coverUrl,
     })
@@ -80,9 +80,9 @@ export function AlbumDetailsPage() {
           )}
           <div className="flex-1 min-w-0">
             <h1 className="text-xl font-bold text-text">{album.albumTitle}</h1>
-            {album.artistMbid ? (
+            {album.artistId ? (
               <Link
-                to={`/requests/artist/${album.artistMbid}`}
+                to={`/requests/artist/${album.artistId}`}
                 className="text-sm text-accent hover:underline"
               >
                 {album.artistName}
@@ -102,7 +102,7 @@ export function AlbumDetailsPage() {
                 size="sm"
                 className="mt-3"
                 onClick={requestThisAlbum}
-                disabled={submit.isPending || !album.artistMbid}
+                disabled={submit.isPending}
                 title={trusted ? 'Download this album' : 'Ask an admin for this album'}
               >
                 <Plus size={14} aria-hidden="true" />
@@ -120,13 +120,13 @@ export function AlbumDetailsPage() {
           </h2>
           {album.tracks.map((track) => (
             <div
-              key={`${track.position}-${track.title}`}
+              key={`${track.disc ?? 1}-${track.position}-${track.title}`}
               className="flex items-center gap-3 px-3 py-2 rounded-lg border border-border bg-surface text-sm"
             >
               <span className="text-muted w-6 text-right flex-shrink-0">{track.position}</span>
               <span className="flex-1 min-w-0 truncate text-text">{track.title}</span>
-              {formatDuration(track.length) && (
-                <span className="text-muted flex-shrink-0">{formatDuration(track.length)}</span>
+              {formatDuration(track.lengthMs) && (
+                <span className="text-muted flex-shrink-0">{formatDuration(track.lengthMs)}</span>
               )}
             </div>
           ))}

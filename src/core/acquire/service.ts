@@ -1,5 +1,11 @@
+import {
+  findArtistByName,
+  getAlbum as getCatalogAlbum,
+  getArtist as getCatalogArtist,
+  parseCatalogId,
+} from '@/core/catalog/browse'
 import { dirname } from 'node:path'
-import { createCatalog } from '@/core/catalog'
+import { type CatalogAlbum, type CatalogTrack, createCatalog } from '@/core/catalog'
 import { artistCreditMatches } from '@/core/catalog/match'
 import { createAppleCatalogProvider } from '@/core/catalog/providers/apple'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
@@ -248,20 +254,53 @@ export function createDownloaderService(deps: {
   // Album/artist requests and recommendation approvals (core/targets/downloader.ts).
   const target = createDownloaderTarget({
     planAlbum: (req) => downloader.planAlbum(req),
-    async studioAlbums(artistMbid) {
-      const studio = (await mb.getReleaseGroups(artistMbid, ['Album', 'EP'])).filter(
-        (g) => !g.secondaryTypes?.length,
-      )
-      if (studio.length > 0) return studio
-      // Singles-only artists (common for newer acts) still get their music.
-      return (await mb.getReleaseGroups(artistMbid, ['Single'])).filter(
-        (g) => !g.secondaryTypes?.length,
-      )
+    async planCatalogAlbum({ catalogAlbumId, artistMbid, requestId, requestedByUserId }) {
+      const found = await getCatalogAlbum(catalogAlbumId)
+      if (!found) return { outcome: 'unknown' }
+      const [provider, rawId] = parseCatalogId(catalogAlbumId) ?? ['apple', catalogAlbumId]
+      const a = found.album
+      const album: CatalogAlbum = {
+        provider,
+        id: rawId,
+        title: a.title,
+        artistName: a.artistName,
+        releaseDate: a.releaseDate,
+        upc: a.upc,
+        isCompilation: a.kind === 'compilation',
+        isSingle: a.kind === 'single',
+        trackCount: a.trackCount,
+        coverUrl: a.coverUrl,
+      }
+      const tracks: CatalogTrack[] = found.tracks.map((t) => ({
+        provider,
+        id: t.id,
+        title: t.title,
+        artistName: t.artistName,
+        isrc: t.isrc,
+        durationMs: t.durationMs,
+        trackNumber: t.trackNumber,
+        discNumber: t.discNumber,
+        album,
+      }))
+      return downloader.planCatalogAlbum(album, { artistMbid, requestId, requestedByUserId }, tracks)
+    },
+    // From Apple Music (Deezer when Apple has nothing): studio albums and
+    // EPs; an artist with only singles (common for new acts) gets those.
+    async studioAlbums(artist) {
+      const id = artist.catalogId ?? (await findArtistByName(artist.name))?.id
+      if (!id) return []
+      const releases = (await getCatalogArtist(id))?.albums ?? []
+      const pick = (kinds: string[]) =>
+        releases
+          .filter((r) => kinds.includes(r.kind))
+          .map((r) => ({ catalogAlbumId: r.id, title: r.title }))
+      const studio = pick(['album', 'ep'])
+      return studio.length > 0 ? studio : pick(['single'])
     },
     follow: (artist, userId) => followArtist(deps.db, artist, userId),
-    unfollow: (mbid) => unfollowArtist(deps.db, mbid),
+    unfollow: (key) => unfollowArtist(deps.db, key),
     cancelDownload: (id) => cancelDownload(deps.db, id),
-    cancelArtistDownloads: (mbid) => cancelArtistDownloads(deps.db, mbid),
+    cancelArtistDownloads: (artist) => cancelArtistDownloads(deps.db, artist),
     async testConnection() {
       const results = Object.values(await testSourcesNow())
       const ok = results.filter((r) => r.success).length
@@ -294,7 +333,7 @@ export function createDownloaderService(deps: {
         )
         for (const album of fresh) {
           const res = await downloader.planCatalogAlbum(album, {
-            artistMbid: f.artistMbid,
+            artistMbid: f.artistMbid ?? undefined,
             requestedByUserId: f.userId,
           })
           if (res.outcome === 'queued') {

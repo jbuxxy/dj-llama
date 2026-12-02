@@ -220,7 +220,7 @@ export function MonitoringOptions({
       )}
       {confirmScope && (
         <DiscographyDialog
-          artistMbid={artistMbid}
+          artistId={artistMbid}
           artistName={artistName}
           initialScope={confirmScope}
           mode="request"

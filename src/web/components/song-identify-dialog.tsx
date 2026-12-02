@@ -14,9 +14,8 @@ type Phase = 'listening' | 'identifying' | 'confirm' | 'requesting' | 'result' |
 type Candidate = {
   artist: string
   title: string
-  artistMbid: string
   artistName: string
-  releaseGroupMbid: string
+  albumId: string
   albumTitle: string
   coverUrl?: string
 }
@@ -123,13 +122,12 @@ export function SongIdentifyDialog({ onClose }: Props) {
       }
       // Not owned and resolved to an album -- ask before requesting rather
       // than dispatching automatically, so a wrong/ambiguous identification
-      // never silently fires off a Lidarr add.
+      // never silently starts a download.
       setCandidate({
         artist: res.artist,
         title: res.title,
-        artistMbid: res.artistMbid,
         artistName: res.artistName,
-        releaseGroupMbid: res.releaseGroupMbid,
+        albumId: res.albumId,
         albumTitle: res.albumTitle,
         coverUrl: res.coverUrl,
       })
@@ -194,9 +192,8 @@ export function SongIdentifyDialog({ onClose }: Props) {
     try {
       const created = await createRequest({
         kind: 'album',
-        artistMbid: candidate.artistMbid,
         artistName: candidate.artistName,
-        releaseGroupMbid: candidate.releaseGroupMbid,
+        albumId: candidate.albumId,
         albumTitle: candidate.albumTitle,
         coverUrl: candidate.coverUrl,
       })

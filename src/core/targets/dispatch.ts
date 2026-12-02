@@ -7,9 +7,18 @@ import { recordFailureSafely } from '@/core/jobs/record-failure-safely'
 import type { JobRecorder } from '@/core/jobs/types'
 import type { DestinationTarget, TargetAddOptions, TargetType } from './types'
 
+// MusicBrainz ids may be '' for things found in Apple Music/Deezer: then
+// catalogId / catalogAlbumId ("apple:123") name them instead.
 export type DispatchItem =
-  | { kind: 'artist'; mbid: string; name: string }
-  | { kind: 'album'; artistMbid: string; artistName: string; releaseGroupMbid: string }
+  | { kind: 'artist'; mbid: string; name: string; catalogId?: string }
+  | {
+      kind: 'album'
+      artistMbid: string
+      artistName: string
+      releaseGroupMbid: string
+      catalogAlbumId?: string
+      title?: string
+    }
 
 export type TargetAction = {
   status: 'added' | 'queued' | 'failed'
@@ -127,12 +136,17 @@ export async function dispatchToTargets(
 
     const result =
       item.kind === 'artist'
-        ? await target.addArtist?.({ mbid: item.mbid, name: item.name }, options)
+        ? await target.addArtist?.(
+            { mbid: item.mbid, name: item.name, catalogId: item.catalogId },
+            options,
+          )
         : await target.addAlbum?.(
             {
               artistMbid: item.artistMbid,
               artistName: item.artistName,
               releaseGroupMbid: item.releaseGroupMbid,
+              catalogAlbumId: item.catalogAlbumId,
+              title: item.title,
             },
             options,
           )

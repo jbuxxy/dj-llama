@@ -6,7 +6,7 @@ import { notifyUsers } from './change-events'
 
 type RequestRow = typeof requests.$inferSelect
 
-export type RequestKind = 'artist' | 'album' | 'playlist'
+export type RequestKind = 'artist' | 'album' | 'track' | 'playlist'
 export type RequestStatus = 'pending' | 'dispatched' | 'failed' | 'rejected'
 
 export type CreateRequestInput = {
@@ -19,6 +19,11 @@ export type CreateRequestInput = {
   coverUrl?: string
   sourcePlaylistId?: number
   monitorOption?: 'all' | 'new'
+  catalogArtistId?: string
+  catalogAlbumId?: string
+  trackTitle?: string
+  isrc?: string
+  durationMs?: number
 }
 
 export async function createRequest(db: Database, data: CreateRequestInput): Promise<RequestRow> {
@@ -39,16 +44,28 @@ export async function findOpenRequest(
   match: {
     kind: RequestKind
     artistMbid: string
+    artistName?: string
     releaseGroupMbid?: string
+    catalogAlbumId?: string
+    catalogArtistId?: string
+    trackTitle?: string
     sourcePlaylistId?: number
   },
 ): Promise<RequestRow | null> {
   const subject =
-    match.kind === 'album' && match.releaseGroupMbid
-      ? eq(requests.releaseGroupMbid, match.releaseGroupMbid)
-      : match.kind === 'playlist' && match.sourcePlaylistId != null
-        ? eq(requests.sourcePlaylistId, match.sourcePlaylistId)
-        : eq(requests.artistMbid, match.artistMbid)
+    match.kind === 'album' && match.catalogAlbumId
+      ? eq(requests.catalogAlbumId, match.catalogAlbumId)
+      : match.kind === 'album' && match.releaseGroupMbid
+        ? eq(requests.releaseGroupMbid, match.releaseGroupMbid)
+        : match.kind === 'playlist' && match.sourcePlaylistId != null
+          ? eq(requests.sourcePlaylistId, match.sourcePlaylistId)
+          : match.kind === 'track'
+            ? sql`lower(${requests.artistName}) = lower(${match.artistName ?? ''}) AND lower(${requests.trackTitle}) = lower(${match.trackTitle ?? ''})`
+            : match.artistMbid
+              ? eq(requests.artistMbid, match.artistMbid)
+              : match.catalogArtistId
+                ? eq(requests.catalogArtistId, match.catalogArtistId)
+                : sql`lower(${requests.artistName}) = lower(${match.artistName ?? ''})`
   const rows = await db
     .select()
     .from(requests)

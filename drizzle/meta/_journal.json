@@ -694,6 +694,20 @@
       "when": 1796187217840,
       "tag": "0098_lidarr_toggle",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1796189525505,
+      "tag": "0099_request_catalog_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796189625815,
+      "tag": "0100_follow_artist_key",
+      "breakpoints": true
     }
   ]
 }

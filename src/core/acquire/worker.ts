@@ -304,9 +304,11 @@ export function createDownloader(deps: DownloaderDeps) {
    */
   async function planCatalogAlbum(
     album: CatalogAlbum,
-    ctx: { artistMbid?: string; requestedByUserId?: number | null },
+    ctx: { artistMbid?: string; requestedByUserId?: number | null; requestId?: number | null },
+    /** The tracklist when the caller already has it (Deezer albums the catalog can't list). */
+    known?: CatalogTrack[],
   ) {
-    const tracks = await deps.catalog.albumTracks(album)
+    const tracks = known ?? (await deps.catalog.albumTracks(album))
     if (tracks.length === 0) return { outcome: 'unknown' as const }
     return queueAlbum(
       {

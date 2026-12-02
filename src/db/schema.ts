@@ -445,6 +445,12 @@ export const requests = pgTable(
     // rather than a MusicBrainz id -- artistMbid is '' when no MBID is known.
     trackTitle: text('track_title'),
     isrc: text('isrc'),
+    durationMs: integer('duration_ms'),
+    // Catalog ids ("apple:123", "deezer:456") -- how Search & Request names
+    // what was asked for. artistMbid/releaseGroupMbid stay for requests
+    // that came from MusicBrainz-keyed places (Discover picks).
+    catalogArtistId: text('catalog_artist_id'),
+    catalogAlbumId: text('catalog_album_id'),
   },
   (table) => ({
     requestedByCreatedIdx: index('requests_requested_by_created_idx').on(
@@ -1370,13 +1376,16 @@ export const followedArtists = pgTable(
   'followed_artists',
   {
     id: serial('id').primaryKey(),
-    artistMbid: uuid('artist_mbid').notNull(),
+    // MusicBrainz id when known; follows started from Search name a
+    // catalog artist instead ("apple:123"). artistKey is whichever is set.
+    artistMbid: uuid('artist_mbid'),
+    artistKey: text('artist_key').notNull(),
     artistName: text('artist_name').notNull(),
     userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     followedAt: timestamp('followed_at', { withTimezone: true }).defaultNow().notNull(),
     lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
   },
   (table) => ({
-    artistIdx: uniqueIndex('followed_artists_artist_idx').on(table.artistMbid),
+    artistIdx: uniqueIndex('followed_artists_key_idx').on(table.artistKey),
   }),
 )

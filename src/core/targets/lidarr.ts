@@ -1,4 +1,6 @@
 import { createLidarrClient } from '@/core/clients/lidarr'
+import { getMetadataLookupClient } from '@/core/clients/skyhook'
+import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import { throttledLidarrWrite, waitForLidarrIdle } from './lidarr-throttle'
 import type { DestinationTarget, TargetAddOptions, TargetResult } from './types'
@@ -315,13 +317,61 @@ export function createLidarrTarget(
   // lidarr-throttle.ts for why a burst of adds otherwise times out en masse.
   const getCommands = () => client.getCommands()
   const { addArtist, addAlbum } = target
+  const notFound = (what: string): TargetResult => ({
+    success: false,
+    targetType: 'lidarr',
+    targetId,
+    error: `Lidarr's metadata has no match for ${what}`,
+  })
+  // Requests from Search are named by Apple Music/Deezer ids; Lidarr only
+  // knows MusicBrainz ids, so look those up in its own metadata first.
   if (addArtist) {
-    target.addArtist = (...args) =>
-      throttledLidarrWrite(config.url, getCommands, () => addArtist(...args))
+    target.addArtist = async (artist, options) => {
+      const mbid = artist.mbid || (await mbidForArtist(artist.name))
+      if (!mbid) return notFound(artist.name)
+      return throttledLidarrWrite(config.url, getCommands, () =>
+        addArtist({ ...artist, mbid }, options),
+      )
+    }
   }
   if (addAlbum) {
-    target.addAlbum = (...args) =>
-      throttledLidarrWrite(config.url, getCommands, () => addAlbum(...args))
+    target.addAlbum = async (album, options) => {
+      const found = album.releaseGroupMbid
+        ? { releaseGroupMbid: album.releaseGroupMbid, artistMbid: album.artistMbid }
+        : await mbidsForAlbum(album.artistName, album.title ?? '')
+      if (!found) return notFound(`${album.artistName} - ${album.title ?? 'this album'}`)
+      return throttledLidarrWrite(config.url, getCommands, () =>
+        addAlbum({ ...album, ...found }, options),
+      )
+    }
   }
   return target
+}
+
+async function mbidForArtist(name: string): Promise<string | null> {
+  const want = normalize(name)
+  const found = await getMetadataLookupClient()
+    .lookupArtist(name)
+    .catch(() => [])
+  return found.find((a) => normalize(a.artistName) === want)?.foreignArtistId ?? null
+}
+
+async function mbidsForAlbum(
+  artistName: string,
+  title: string,
+): Promise<{ releaseGroupMbid: string; artistMbid: string } | null> {
+  if (!title) return null
+  const a = normalize(artistName)
+  const t = normalize(title)
+  const found = await getMetadataLookupClient()
+    .lookupAlbum(`${artistName} ${title}`)
+    .catch(() => [])
+  const hit =
+    found.find((x) => normalize(x.artist?.artistName ?? '') === a && normalize(x.title) === t) ??
+    found.find(
+      (x) => normalize(x.artist?.artistName ?? '') === a && normalize(x.title).startsWith(t),
+    )
+  return hit?.artist
+    ? { releaseGroupMbid: hit.foreignAlbumId, artistMbid: hit.artist.foreignArtistId }
+    : null
 }

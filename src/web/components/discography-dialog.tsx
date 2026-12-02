@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { Disc3, Radio } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import { getAlbums, getLibraryAlbumCoverage } from '../lib/api'
+import { getRequestArtistDetail } from '../lib/api'
 import { Button } from './ui/button'
 
 export type DiscographyScope = 'all' | 'new'
 
 type Props = {
-  artistMbid: string
+  /** Catalog id ("apple:123") or MusicBrainz artist id. */
+  artistId: string
   artistName: string
   /** Which choice starts selected. */
   initialScope?: DiscographyScope
@@ -30,7 +31,7 @@ type Props = {
  * choice between everything now and only new releases explicit.
  */
 export function DiscographyDialog({
-  artistMbid,
+  artistId,
   artistName,
   initialScope = 'all',
   mode,
@@ -44,15 +45,11 @@ export function DiscographyDialog({
   const titleId = useId()
   const cancelRef = useRef<HTMLButtonElement>(null)
 
+  // Same query (and cache) as the artist page.
   const albums = useQuery({
-    queryKey: ['request-artist-albums', artistMbid],
-    queryFn: () => getAlbums(artistMbid),
+    queryKey: ['request-artist', artistId],
+    queryFn: () => getRequestArtistDetail(artistId),
     staleTime: 10 * 60_000,
-  })
-  const coverage = useQuery({
-    queryKey: ['library-album-coverage', artistMbid],
-    queryFn: () => getLibraryAlbumCoverage(artistMbid),
-    staleTime: 5 * 60_000,
   })
 
   useEffect(() => {
@@ -64,12 +61,11 @@ export function DiscographyDialog({
     return () => document.removeEventListener('keydown', onKey)
   }, [onCancel])
 
-  const list = albums.data ?? []
-  const albumCount = list.filter((a) => a.type === 'Album').length
-  const epCount = list.filter((a) => a.type === 'EP').length
+  const list = (albums.data?.albums ?? []).filter((a) => a.kind === 'album' || a.kind === 'ep')
+  const albumCount = list.filter((a) => a.kind === 'album').length
+  const epCount = list.filter((a) => a.kind === 'ep').length
   const total = albumCount + epCount
-  const owned = new Set(coverage.data?.owned.map((a) => a.albumMbid) ?? [])
-  const ownedCount = list.filter((a) => owned.has(a.id)).length
+  const ownedCount = list.filter((a) => a.owned).length
   const toFetch = Math.max(0, total - ownedCount)
 
   const size = albums.isLoading

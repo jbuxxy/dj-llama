@@ -54,6 +54,14 @@ const SEARCH_TRACK_KEY = 'djllama:requests-track-query'
 
 const MY_REQUESTS_PAGE_SIZE = 10
 
+const RELEASE_KIND_LABEL: Record<string, string> = {
+  album: 'Album',
+  ep: 'EP',
+  single: 'Single',
+  compilation: 'Compilation',
+  live: 'Live',
+}
+
 const REQUEST_STATUS_LABEL: Record<RequestRecord['status'], string> = {
   pending: 'Waiting for Approval',
   dispatched: 'Requested',
@@ -417,9 +425,10 @@ export function RequestsPage() {
     onSuccess: (result, variables) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
       toast.success(requestOutcomeMessage(result))
-      if (variables.releaseGroupMbid) {
+      const key = keyOf(variables)
+      if (key) {
         if (justRequestedTimeoutRef.current) clearTimeout(justRequestedTimeoutRef.current)
-        setJustRequested(variables.releaseGroupMbid)
+        setJustRequested(key)
         justRequestedTimeoutRef.current = setTimeout(() => setJustRequested(null), 2000)
       }
     },
@@ -638,27 +647,34 @@ export function RequestsPage() {
   }
 
   function requestAlbum(album: RequestSearchAlbum) {
-    if (!album.artistMbid || !album.artistName) return
     submit.mutate({
       kind: 'album',
-      artistMbid: album.artistMbid,
+      albumId: album.albumId,
+      artistId: album.artistId,
       artistName: album.artistName,
-      releaseGroupMbid: album.releaseGroupMbid,
       albumTitle: album.albumTitle,
       coverUrl: album.coverUrl,
     })
   }
 
-  function requestTrackAlbum(track: RequestSearchTrack) {
+  // A song: the downloader fetches the album it first appeared on (or the single).
+  function requestSong(track: RequestSearchTrack) {
     submit.mutate({
-      kind: 'album',
-      artistMbid: track.artistMbid,
+      kind: 'track',
       artistName: track.artistName,
-      releaseGroupMbid: track.releaseGroupMbid,
-      albumTitle: track.albumTitle,
+      trackTitle: track.trackName,
+      isrc: track.isrc,
+      durationMs: track.durationMs,
       coverUrl: track.coverUrl,
+      albumId: undefined,
+      // shown in Your Requests until it's downloaded
+      albumTitle: track.albumTitle,
     })
   }
+
+  // What the button that was just clicked asked for.
+  const keyOf = (v?: { albumId?: string; trackTitle?: string; artistName?: string } | null) =>
+    v?.albumId ?? (v?.trackTitle ? `${v.artistName}::${v.trackTitle}` : undefined)
 
   const showResults = mode === 'artists' && deferredQuery.trim().length >= 2
   const isPending = query.trim() !== deferredQuery || searchQuery.isFetching
@@ -893,16 +909,16 @@ export function RequestsPage() {
           <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">Albums</h2>
           {albums.map((album) => (
             <div
-              key={album.releaseGroupMbid}
+              key={album.albumId}
               className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
             >
               <Link
-                to={`/requests/album/${album.releaseGroupMbid}`}
+                to={`/requests/album/${album.albumId}`}
                 className="flex items-center gap-3 flex-1 min-w-0"
               >
                 <CoverThumb
                   coverUrl={album.coverUrl}
-                  releaseGroupMbid={album.releaseGroupMbid}
+                  releaseGroupMbid={null}
                   shape="square"
                   placeholderIcon={Disc3}
                 />
@@ -910,7 +926,13 @@ export function RequestsPage() {
                   <p className="text-sm font-medium text-text truncate hover:underline">
                     {album.albumTitle}
                   </p>
-                  <p className="text-xs text-muted truncate">{album.artistName}</p>
+                  <p className="text-xs text-muted truncate">
+                    {album.artistName}
+                    {album.releaseKind !== 'album'
+                      ? ` · ${RELEASE_KIND_LABEL[album.releaseKind]}`
+                      : ''}
+                    {album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}
+                  </p>
                 </div>
               </Link>
               {album.alreadyOwned ? (
@@ -922,22 +944,17 @@ export function RequestsPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => requestAlbum(album)}
-                  disabled={
-                    (submit.isPending &&
-                      submit.variables?.releaseGroupMbid === album.releaseGroupMbid) ||
-                    !album.artistMbid
-                  }
+                  disabled={submit.isPending && keyOf(submit.variables) === album.albumId}
                   aria-label="Request"
                   title={trusted ? 'Download this album' : 'Ask an admin for this album'}
                   className="shrink-0"
                 >
-                  {justRequested === album.releaseGroupMbid ? (
+                  {justRequested === album.albumId ? (
                     <>
                       <Check size={14} className="text-approve" aria-hidden="true" />
                       Requested
                     </>
-                  ) : submit.isPending &&
-                    submit.variables?.releaseGroupMbid === album.releaseGroupMbid ? (
+                  ) : submit.isPending && keyOf(submit.variables) === album.albumId ? (
                     <Loader2 size={14} className="animate-spin" aria-hidden="true" />
                   ) : (
                     <>
@@ -957,8 +974,8 @@ export function RequestsPage() {
           <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">Artists</h2>
           {artists.map((artist) => (
             <Link
-              key={artist.artistMbid}
-              to={`/requests/artist/${artist.artistMbid}`}
+              key={artist.artistId}
+              to={`/requests/artist/${artist.artistId}`}
               className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface hover:border-accent/40 transition-colors"
             >
               <CoverThumb
@@ -974,7 +991,6 @@ export function RequestsPage() {
                     {artist.genres.slice(0, 3).join(', ')}
                   </p>
                 )}
-                <LibraryAlbumCoverageBadge artistMbid={artist.artistMbid} />
               </div>
             </Link>
           ))}
@@ -1002,63 +1018,64 @@ export function RequestsPage() {
 
       {showTrackResults && !isTrackPending && tracks.length > 0 && (
         <div className="space-y-2">
-          {tracks.map((track) => (
-            <div
-              key={track.releaseGroupMbid}
-              className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
-            >
-              <Link
-                to={`/requests/album/${track.releaseGroupMbid}`}
-                className="flex items-center gap-3 flex-1 min-w-0"
+          {tracks.map((track) => {
+            const key = `${track.artistName}::${track.trackName}`
+            return (
+              <div
+                key={track.trackId}
+                className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
               >
-                <CoverThumb
-                  coverUrl={track.coverUrl}
-                  releaseGroupMbid={track.releaseGroupMbid}
-                  shape="square"
-                  placeholderIcon={Music}
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-text truncate">{track.trackName}</p>
-                  <p className="text-xs text-muted truncate">
-                    {`Track found on ${track.albumTitle}`} · {track.artistName}
-                  </p>
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <CoverThumb
+                    coverUrl={track.coverUrl}
+                    releaseGroupMbid={null}
+                    shape="square"
+                    placeholderIcon={Music}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-text truncate">{track.trackName}</p>
+                    <p className="text-xs text-muted truncate">
+                      {track.artistName}
+                      {track.releaseDate ? ` · ${track.releaseDate.slice(0, 4)}` : ''}
+                    </p>
+                  </div>
                 </div>
-              </Link>
-              {track.inLidarr ? (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
-                  In Library
-                </span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => requestTrackAlbum(track)}
-                  disabled={
-                    submit.isPending &&
-                    submit.variables?.releaseGroupMbid === track.releaseGroupMbid
-                  }
-                  aria-label="Request"
-                  title={trusted ? 'Download this album' : 'Ask an admin for this album'}
-                  className="shrink-0"
-                >
-                  {justRequested === track.releaseGroupMbid ? (
-                    <>
-                      <Check size={14} className="text-approve" aria-hidden="true" />
-                      Requested
-                    </>
-                  ) : submit.isPending &&
-                    submit.variables?.releaseGroupMbid === track.releaseGroupMbid ? (
-                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <>
-                      <Plus size={14} aria-hidden="true" />
-                      Request
-                    </>
-                  )}
-                </Button>
-              )}
-            </div>
-          ))}
+                {track.inLibrary ? (
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
+                    In Library
+                  </span>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => requestSong(track)}
+                    disabled={submit.isPending && keyOf(submit.variables) === key}
+                    aria-label="Request"
+                    title={
+                      trusted
+                        ? 'Download the album this song first appeared on (or the single)'
+                        : 'Ask an admin for this song'
+                    }
+                    className="shrink-0"
+                  >
+                    {justRequested === key ? (
+                      <>
+                        <Check size={14} className="text-approve" aria-hidden="true" />
+                        Requested
+                      </>
+                    ) : submit.isPending && keyOf(submit.variables) === key ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <>
+                        <Plus size={14} aria-hidden="true" />
+                        Request
+                      </>
+                    )}
+                  </Button>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
 
@@ -1214,7 +1231,7 @@ export function RequestsPage() {
       )}
       {approvingDiscography && (
         <DiscographyDialog
-          artistMbid={approvingDiscography.artistMbid}
+          artistId={approvingDiscography.catalogArtistId || approvingDiscography.artistMbid}
           artistName={approvingDiscography.artistName}
           initialScope={approvingDiscography.monitorOption === 'new' ? 'new' : 'all'}
           mode="approve"

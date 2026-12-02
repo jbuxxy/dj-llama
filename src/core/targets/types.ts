@@ -63,12 +63,20 @@ export interface DestinationTarget {
   capabilities: TargetCapability[]
 
   addArtist?(
-    artist: { mbid: string; name: string },
+    /** mbid may be '' when only a catalog id ("apple:123") is known. */
+    artist: { mbid: string; name: string; catalogId?: string },
     options?: TargetAddOptions,
   ): Promise<TargetResult>
 
   addAlbum?(
-    album: { artistMbid: string; artistName: string; releaseGroupMbid: string },
+    /** releaseGroupMbid may be '' when only catalogAlbumId ("apple:123") is known. */
+    album: {
+      artistMbid: string
+      artistName: string
+      releaseGroupMbid: string
+      catalogAlbumId?: string
+      title?: string
+    },
     options?: TargetAddOptions,
   ): Promise<TargetResult>
 
