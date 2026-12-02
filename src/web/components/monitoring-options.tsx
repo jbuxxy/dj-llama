@@ -1,9 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useMe } from '../hooks/use-me'
+import { DiscographyDialog } from './discography-dialog'
 import { Button } from './ui/button'
 
 export type MonitorOption = 'all' | 'new' | 'selected' | 'popular' | 'none'
 
 type Props = {
+  /** The artist, for the whole-discography / follow confirm. */
+  artistMbid: string
+  artistName: string
   onApprove: (option: MonitorOption, selectedAlbumIds?: string[]) => void
   onOpenAlbumPicker: () => void
   loading?: boolean
@@ -13,6 +18,8 @@ type Props = {
 }
 
 export function MonitoringOptions({
+  artistMbid,
+  artistName,
   onApprove,
   onOpenAlbumPicker,
   loading,
@@ -20,49 +27,54 @@ export function MonitoringOptions({
   popularAvailable = true,
 }: Props) {
   const [open, setOpen] = useState(false)
+  const [confirmScope, setConfirmScope] = useState<'all' | 'new' | null>(null)
+  const { admin, trusted } = useMe()
+  const ask = admin ? '' : ' (needs approval)'
   const menuId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
-  const options: Array<{
+  const allOptions: Array<{
     value: MonitorOption
     label: string
     description: string
     disabled?: boolean
   }> = [
     {
-      value: 'all',
-      label: 'All Albums',
-      description: 'Monitor and search for all albums',
-    },
-    {
-      value: 'new',
-      label: 'Future Releases Only',
-      description: 'Only monitor new releases going forward',
-    },
-    {
-      value: 'selected',
-      label: 'Selected Albums',
-      description: 'Choose which albums to monitor',
-    },
-    {
       value: 'popular',
-      label: 'Popular Albums',
+      label: 'Top 3 Albums',
       description: popularAvailable
-        ? 'Monitor the top 3 album releases'
+        ? 'Download their three most popular albums'
         : 'Popular albums unavailable',
       disabled: !popularAvailable,
     },
     {
-      value: 'none',
-      label: 'None',
-      description: 'Add unmonitored (tracking only)',
+      value: 'selected',
+      label: 'Choose Albums...',
+      description: 'Pick which albums to download',
+    },
+    {
+      value: 'all',
+      label: `Whole Discography...${ask}`,
+      description: 'Every studio album and EP',
+    },
+    {
+      value: 'new',
+      label: `New Releases Only...${ask}`,
+      description: 'Nothing now; new albums as they come out',
     },
   ]
+  // Members without Auto-Approve can't pick albums here (an admin decides);
+  // they can still ask for a discography or a follow.
+  const options = trusted
+    ? allOptions
+    : allOptions.filter((o) => o.value === 'all' || o.value === 'new')
 
   function handleOptionClick(option: MonitorOption) {
     setOpen(false)
     if (option === 'selected') {
       onOpenAlbumPicker()
+    } else if (option === 'all' || option === 'new') {
+      setConfirmScope(option)
     } else {
       onApprove(option)
     }
@@ -112,8 +124,8 @@ export function MonitoringOptions({
 
   return (
     <div className={`relative inline-flex ${fill ? 'w-full' : ''}`}>
-      {/* Primary approve button - safe default: add the artist unmonitored.
-          Use the dropdown for eager monitoring/searching all albums. */}
+      {/* Primary approve: likes the pick without downloading anything.
+          Downloads are the deliberate choices in the dropdown. */}
       <Button
         size="sm"
         variant="outline"
@@ -123,6 +135,7 @@ export function MonitoringOptions({
           e.stopPropagation()
           onApprove('none')
         }}
+        title="Approve without downloading anything"
       >
         Approve
       </Button>
@@ -142,7 +155,7 @@ export function MonitoringOptions({
           }
         }}
         className={`inline-flex items-center justify-center px-1.5 py-1.5 rounded-r-md text-xs border border-approve/40 text-approve hover:bg-approve/10 transition-colors disabled:pointer-events-none disabled:opacity-50 ${fill ? 'px-2 py-2' : ''}`}
-        aria-label="Monitoring options"
+        aria-label="Download options"
         aria-expanded={open}
         aria-haspopup="menu"
         aria-controls={open ? menuId : undefined}
@@ -176,7 +189,7 @@ export function MonitoringOptions({
           <div
             id={menuId}
             role="menu"
-            aria-label="Monitoring options"
+            aria-label="Download options"
             onKeyDown={handleMenuKeyDown}
             className="absolute right-0 bottom-full mb-1 z-50 bg-surface border border-border rounded-lg shadow-lg py-1 min-w-[200px]"
           >
@@ -204,6 +217,20 @@ export function MonitoringOptions({
             ))}
           </div>
         </>
+      )}
+      {confirmScope && (
+        <DiscographyDialog
+          artistMbid={artistMbid}
+          artistName={artistName}
+          initialScope={confirmScope}
+          mode="request"
+          startsNow={admin}
+          onConfirm={(scope) => {
+            setConfirmScope(null)
+            onApprove(scope)
+          }}
+          onCancel={() => setConfirmScope(null)}
+        />
       )}
     </div>
   )

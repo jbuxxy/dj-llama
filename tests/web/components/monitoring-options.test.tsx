@@ -1,8 +1,25 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render as rtlRender, screen } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { MonitoringOptions } from '@/web/components/monitoring-options'
+import { MonitoringOptions as RawMonitoringOptions } from '@/web/components/monitoring-options'
+
+type Who = { isAdmin: boolean; autoApproveRequests?: boolean }
+const ADMIN: Who = { isAdmin: true }
+
+function render(ui: ReactElement, who: Who = ADMIN) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  qc.setQueryData(['currentUser'], { id: 1, username: 'u', email: null, ...who })
+  return rtlRender(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>)
+}
+
+function MonitoringOptions(
+  props: Omit<Parameters<typeof RawMonitoringOptions>[0], 'artistMbid' | 'artistName'>,
+) {
+  return <RawMonitoringOptions artistMbid="a" artistName="Artist" {...props} />
+}
 
 describe('MonitoringOptions', () => {
   it('renders button and dropdown labels', () => {
@@ -10,21 +27,18 @@ describe('MonitoringOptions', () => {
 
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Monitoring options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download options' }))
 
-    expect(screen.getByText('All Albums')).toBeInTheDocument()
-    expect(screen.getByText('Monitor and search for all albums')).toBeInTheDocument()
-    expect(screen.getByText('Future Releases Only')).toBeInTheDocument()
-    expect(screen.getByText('Only monitor new releases going forward')).toBeInTheDocument()
-    expect(screen.getByText('Selected Albums')).toBeInTheDocument()
-    expect(screen.getByText('Choose which albums to monitor')).toBeInTheDocument()
-    expect(screen.getByText('None')).toBeInTheDocument()
-    expect(screen.getByText('Add unmonitored (tracking only)')).toBeInTheDocument()
+    expect(screen.getByText('Top 3 Albums')).toBeInTheDocument()
+    expect(screen.getByText('Choose Albums...')).toBeInTheDocument()
+    expect(screen.getByText('Whole Discography...')).toBeInTheDocument()
+    expect(screen.getByText('New Releases Only...')).toBeInTheDocument()
+    expect(screen.queryByText('None')).not.toBeInTheDocument()
   })
 
   it('keeps all options enabled when popularAvailable defaults to true', () => {
     render(<MonitoringOptions onApprove={vi.fn()} onOpenAlbumPicker={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Monitoring options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download options' }))
     const disabled = screen.getAllByRole('button').filter((b) => (b as HTMLButtonElement).disabled)
     expect(disabled).toHaveLength(0)
   })
@@ -38,7 +52,7 @@ describe('MonitoringOptions', () => {
         popularAvailable={false}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Monitoring options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download options' }))
     const disabled = screen
       .getAllByRole('menuitem')
       .filter((b) => (b as HTMLButtonElement).disabled)
@@ -49,7 +63,7 @@ describe('MonitoringOptions', () => {
   })
 
   function openMenu() {
-    const toggle = screen.getByRole('button', { name: 'Monitoring options' })
+    const toggle = screen.getByRole('button', { name: 'Download options' })
     fireEvent.click(toggle)
     return toggle
   }
@@ -61,7 +75,7 @@ describe('MonitoringOptions', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     const menu = screen.getByRole('menu')
     expect(menu).toBeInTheDocument()
-    expect(screen.getAllByRole('menuitem')).toHaveLength(5)
+    expect(screen.getAllByRole('menuitem')).toHaveLength(4)
   })
 
   it('focuses the first menuitem when opened', () => {
@@ -115,5 +129,29 @@ describe('MonitoringOptions', () => {
     fireEvent.keyDown(menu, { key: 'Escape' })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(toggle)
+  })
+
+  it('asks for confirmation before a whole discography, then approves', () => {
+    const onApprove = vi.fn()
+    render(<MonitoringOptions onApprove={onApprove} onOpenAlbumPicker={vi.fn()} />)
+    openMenu()
+    fireEvent.click(screen.getByText('Whole Discography...'))
+    expect(onApprove).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start Downloading' }))
+    expect(onApprove).toHaveBeenCalledWith('all')
+  })
+
+  it('offers members only discography/follow, marked as needing approval', () => {
+    const onApprove = vi.fn()
+    render(<MonitoringOptions onApprove={onApprove} onOpenAlbumPicker={vi.fn()} />, {
+      isAdmin: false,
+    })
+    openMenu()
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+    expect(screen.queryByText('Choose Albums...')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('New Releases Only... (needs approval)'))
+    fireEvent.click(screen.getByRole('button', { name: 'Send for Approval' }))
+    expect(onApprove).toHaveBeenCalledWith('new')
   })
 })

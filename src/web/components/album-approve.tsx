@@ -1,13 +1,18 @@
 import { ChevronDown } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useClickOutside } from '../hooks/use-click-outside'
+import { useMe } from '../hooks/use-me'
+import { DiscographyDialog, type DiscographyScope } from './discography-dialog'
 import { Button } from './ui/button'
 
 type AlbumApproveProps = {
+  artistMbid: string
+  artistName: string
   loading?: boolean
   fill?: boolean
   onApprove: () => void
-  onApproveWholeDiscography: () => void
+  /** Only called after the confirm dialog: everything ('all') or a follow ('new'). */
+  onApproveWholeDiscography: (scope: DiscographyScope) => void
 }
 
 /**
@@ -20,12 +25,16 @@ type AlbumApproveProps = {
  * none menu that doesn't apply to a single album.
  */
 export function AlbumApprove({
+  artistMbid,
+  artistName,
   loading,
   fill,
   onApprove,
   onApproveWholeDiscography,
 }: AlbumApproveProps) {
   const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const { admin, trusted } = useMe()
   const containerRef = useRef<HTMLDivElement>(null)
   useClickOutside(containerRef, () => setOpen(false), open)
 
@@ -40,6 +49,9 @@ export function AlbumApprove({
           e.stopPropagation()
           onApprove()
         }}
+        title={
+          trusted ? 'Approve and download this album' : 'Approve and ask an admin for this album'
+        }
       >
         Approve
       </Button>
@@ -70,16 +82,31 @@ export function AlbumApprove({
             onClick={(e) => {
               e.stopPropagation()
               setOpen(false)
-              onApproveWholeDiscography()
+              setConfirming(true)
             }}
             className="w-full text-left px-3 py-2 transition-colors hover:bg-bg/50"
           >
-            <div className="text-sm text-text font-medium">Approve Whole Discography</div>
+            <div className="text-sm text-text font-medium">
+              More From {artistName}...{admin ? '' : ' (needs approval)'}
+            </div>
             <div className="text-xs text-muted mt-0.5">
-              Add the whole artist and monitor every album, not just this one
+              The whole discography, or new releases as they come out
             </div>
           </button>
         </div>
+      )}
+      {confirming && (
+        <DiscographyDialog
+          artistMbid={artistMbid}
+          artistName={artistName}
+          mode="request"
+          startsNow={admin}
+          onConfirm={(scope) => {
+            setConfirming(false)
+            onApproveWholeDiscography(scope)
+          }}
+          onCancel={() => setConfirming(false)}
+        />
       )}
     </div>
   )

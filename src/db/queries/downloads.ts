@@ -241,7 +241,7 @@ export async function listActivity(
     FROM downloads d
     LEFT JOIN playlists p ON p.id = d.playlist_id
     LEFT JOIN requests r ON r.id = d.request_id
-    WHERE ${BUCKET_SQL[opts.bucket]} AND ${visibleTo(opts.userId)}
+    WHERE ${BUCKET_SQL[opts.bucket]} AND ${visibleTo(opts.userId)} AND d.replaces_path IS NULL
     ORDER BY d.updated_at DESC
     LIMIT ${opts.limit} OFFSET ${opts.offset}
   `)
@@ -261,7 +261,8 @@ export async function activityCounts(
     FROM downloads d
     LEFT JOIN playlists p ON p.id = d.playlist_id
     LEFT JOIN requests r ON r.id = d.request_id
-    WHERE ${visibleTo(userId)}
+    -- Quality upgrades are housekeeping, listed under Settings > Downloader.
+    WHERE ${visibleTo(userId)} AND d.replaces_path IS NULL
   `)
   const row = (res.rows[0] ?? {}) as Record<ActivityBucket, number>
   return {

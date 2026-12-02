@@ -318,9 +318,9 @@ describe('DiscoverPage', () => {
       expect(screen.getByText('Test Artist')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByLabelText('Monitoring options'))
+    fireEvent.click(screen.getByLabelText('Download options'))
 
-    expect(screen.getByText('Popular Albums')).toBeInTheDocument()
+    expect(screen.getByText('Top 3 Albums')).toBeInTheDocument()
   })
 
   it('clears all pending recommendations in bounded batches', async () => {

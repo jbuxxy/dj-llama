@@ -755,7 +755,7 @@ describe('SettingsPage', () => {
     })
   })
 
-  it('hides the notification channels card from non-admins', async () => {
+  it('shows members only their own account, no server connections', async () => {
     setupMocks()
     mockGetCurrentUser.mockResolvedValue({
       id: 2,
@@ -765,14 +765,14 @@ describe('SettingsPage', () => {
     })
     renderWithQuery(<SettingsPage />)
 
-    // Non-admins get read-only Lidarr/AI cards and no notifications card at all.
     await waitFor(() => {
-      expect(screen.queryByLabelText('Expand Notifications')).toBeNull()
-      expect(screen.queryByLabelText('Expand Lidarr')).not.toBeNull()
+      expect(
+        screen.getByText('Your account and what DJ Llama recommends to you.'),
+      ).toBeInTheDocument()
     })
-    fireEvent.click(screen.getByLabelText('Expand Lidarr'))
-    expect(screen.getByText('Only admins can modify global settings.')).toBeInTheDocument()
-    expect(screen.queryByLabelText('URL')).toBeNull()
+    expect(screen.queryByLabelText('Expand Notifications')).toBeNull()
+    expect(screen.queryByLabelText('Expand Lidarr')).toBeNull()
+    expect(screen.queryByText('Integration Capabilities')).toBeNull()
     expect(screen.queryByText('Add Channel')).toBeNull()
   })
 

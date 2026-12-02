@@ -239,7 +239,10 @@ export function createApp(deps: AppDependencies) {
       // off in Settings, so if it's ever unset (setup never finished it, or
       // it was cleared some other way) the whole app gates behind fixing it
       // rather than silently running with a broken core feature.
-      lidarrRequired: !(settings?.lidarrUrl && settings.lidarrApiKey),
+      // The built-in downloader stands in for Lidarr while it's on.
+      lidarrRequired:
+        !(settings?.lidarrUrl && settings.lidarrApiKey) &&
+        !(await deps.downloaderService?.isEnabled().catch(() => false)),
       // Recommendations need AI to turn raw listening signal into curated,
       // album-level suggestions -- unlike Lidarr this is a single feature
       // gate, not a whole-app gate (see AiRequiredRoute in App.tsx), but the

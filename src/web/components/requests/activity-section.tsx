@@ -128,7 +128,11 @@ export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
         <h2 id="activity-heading" className="text-sm font-semibold text-text">
           Downloads
         </h2>
-        <p className="text-xs text-muted">Missing songs are fetched automatically</p>
+        <p className="text-xs text-muted">
+          {isAdmin
+            ? 'Missing playlist songs are fetched automatically'
+            : 'For your requests and playlists'}
+        </p>
       </div>
 
       <div

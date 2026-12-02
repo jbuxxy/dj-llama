@@ -72,7 +72,7 @@ vi.mock('@/web/lib/api', () => ({
   getAuthStatus: vi.fn().mockResolvedValue({ authenticated: true, isAdmin: false }),
   updatePlaylistApi: vi.fn(),
   updateUserPreferences: vi.fn().mockResolvedValue({}),
-  getCurrentUser: vi.fn().mockResolvedValue({ id: 1, username: 'admin', isAdmin: false }),
+  getCurrentUser: vi.fn().mockResolvedValue({ id: 1, username: 'admin', isAdmin: true }),
   getJobHealth: vi.fn().mockResolvedValue({
     discovery: {
       status: 'ok',
@@ -273,8 +273,8 @@ describe('Dashboard', () => {
 
     await screen.findByText('Sigur Ros')
 
-    fireEvent.click(screen.getByLabelText('Monitoring options'))
-    fireEvent.click(screen.getByText('Popular Albums'))
+    fireEvent.click(screen.getByLabelText('Download options'))
+    fireEvent.click(screen.getByText('Top 3 Albums'))
 
     await waitFor(() => {
       expect(mockApproveRecommendation).toHaveBeenCalledWith(1, { monitorOption: 'popular' })

@@ -812,12 +812,12 @@ export function DiscoverPage() {
   )
 
   const handleApproveWholeDiscography = useCallback(
-    async (id: number, prevStatus = 'pending') => {
+    async (id: number, prevStatus = 'pending', scope: 'all' | 'new' = 'all') => {
       setActingIds((prev) => new Set([...prev, id]))
       const rollback = optimisticallyMarkApproved(id)
       try {
         const res = await approveRecommendation(id, {
-          monitorOption: 'all',
+          monitorOption: scope,
           expandToDiscography: true,
         })
         if (reportApprovalOutcome(res)) showUndo({ id, prevStatus, action: 'Approved' })
@@ -1393,15 +1393,19 @@ export function DiscoverPage() {
                           !isActing && !bulkMode && !hasMultipleTargets ? (
                             rec.kind === 'album' ? (
                               <AlbumApprove
+                                artistMbid={rec.artist.mbid}
+                                artistName={rec.artist.name}
                                 loading={isActing}
                                 fill
                                 onApprove={() => handleApprove(rec.id, rec.status)}
-                                onApproveWholeDiscography={() =>
-                                  handleApproveWholeDiscography(rec.id, rec.status)
+                                onApproveWholeDiscography={(scope) =>
+                                  handleApproveWholeDiscography(rec.id, rec.status, scope)
                                 }
                               />
                             ) : (
                               <MonitoringOptions
+                                artistMbid={rec.artist.mbid}
+                                artistName={rec.artist.name}
                                 loading={isActing}
                                 fill
                                 popularAvailable={popularAvailable}
@@ -1467,14 +1471,18 @@ export function DiscoverPage() {
                         !isActing && !bulkMode && !hasMultipleTargets ? (
                           rec.kind === 'album' ? (
                             <AlbumApprove
+                              artistMbid={rec.artist.mbid}
+                              artistName={rec.artist.name}
                               loading={isActing}
                               onApprove={() => handleApprove(rec.id, rec.status)}
-                              onApproveWholeDiscography={() =>
-                                handleApproveWholeDiscography(rec.id, rec.status)
+                              onApproveWholeDiscography={(scope) =>
+                                handleApproveWholeDiscography(rec.id, rec.status, scope)
                               }
                             />
                           ) : (
                             <MonitoringOptions
+                              artistMbid={rec.artist.mbid}
+                              artistName={rec.artist.name}
                               loading={isActing}
                               popularAvailable={popularAvailable}
                               onApprove={(option) =>

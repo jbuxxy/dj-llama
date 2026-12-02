@@ -166,6 +166,9 @@ export type UserProfile = {
   id: number
   username: string
   isAdmin: boolean
+  isOwner?: boolean
+  /** Admin-granted: this user's album requests skip the approval queue. */
+  autoApproveRequests?: boolean
   email: string | null
 }
 export async function getCurrentUser(): Promise<UserProfile | null> {
@@ -305,6 +308,9 @@ export type ApprovalResponse = {
   targetActions?: Record<string, unknown>
   targetSummary?: ApprovalTargetSummary
   lidarrError?: string | null
+  /** The download became a request an admin has to approve first. */
+  awaitingApproval?: boolean
+  requestId?: number
 }
 export const updateRecommendation = (id: number, body: Record<string, unknown>) =>
   fetchApi<ApprovalResponse>(`/recommendations/${id}`, {
@@ -323,8 +329,20 @@ export const approveRecommendation = (
     // "approve whole discography" secondary action) instead of the default
     // single-release-group approve.
     expandToDiscography?: boolean
+    /** Required from an admin for a whole discography or a follow. */
+    confirmed?: boolean
   },
-) => updateRecommendation(id, { status: 'approved', ...options })
+) =>
+  updateRecommendation(id, {
+    status: 'approved',
+    ...options,
+    // These only ever come from the discography confirm dialog.
+    confirmed:
+      options?.confirmed ??
+      (options?.expandToDiscography === true ||
+        options?.monitorOption === 'all' ||
+        options?.monitorOption === 'new'),
+  })
 export const bulkAction = (
   ids: number[],
   action: string,
@@ -811,12 +829,17 @@ export type RequestStatus = 'pending' | 'dispatched' | 'failed' | 'rejected'
 export type RequestRecord = {
   id: number
   requestedByUserId: number
-  kind: 'artist' | 'album'
+  /** 'playlist': a member playlist's missing songs, waiting for an admin's OK. */
+  kind: 'artist' | 'album' | 'track' | 'playlist'
   artistMbid: string
   artistName: string
   releaseGroupMbid: string | null
   albumTitle: string | null
   coverUrl: string | null
+  /** kind = 'artist': 'all' (whole discography, the default) or 'new' (follow). */
+  monitorOption?: 'all' | 'new' | null
+  sourcePlaylistId?: number | null
+  trackTitle?: string | null
   status: RequestStatus
   targetActions: Record<string, unknown> | null
   rejectionReason: string | null
@@ -835,6 +858,8 @@ export type CreateRequestInput = {
   releaseGroupMbid?: string
   albumTitle?: string
   coverUrl?: string
+  monitorOption?: 'all' | 'new'
+  confirmed?: boolean
 }
 
 export const createRequest = (data: CreateRequestInput) =>
@@ -855,8 +880,14 @@ export const listMyRequests = (params?: Record<string, string>) => {
 
 export const listPendingRequests = () => fetchApi<PendingRequestRecord[]>('/requests/pending')
 
-export const approveRequest = (id: number) =>
-  fetchApi<RequestRecord>(`/requests/${id}/approve`, { method: 'POST' })
+export const approveRequest = (
+  id: number,
+  opts?: { confirmed?: boolean; monitorOption?: 'all' | 'new' },
+) =>
+  fetchApi<RequestRecord>(`/requests/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify(opts ?? {}),
+  })
 
 export const rejectRequest = (id: number, rejectionReason?: string) =>
   fetchApi<RequestRecord>(`/requests/${id}/reject`, {

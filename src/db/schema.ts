@@ -398,7 +398,10 @@ export const requests = pgTable(
     requestedByUserId: integer('requested_by_user_id')
       .references(() => users.id)
       .notNull(),
-    kind: text('kind').notNull(), // 'artist' | 'album'
+    kind: text('kind').notNull(), // 'artist' | 'album' | 'track' | 'playlist'
+    // kind = 'artist': 'all' fetches the whole discography (albums + EPs),
+    // 'new' follows the artist and fetches only new releases. Null = 'all'.
+    monitorOption: text('monitor_option'),
     artistMbid: text('artist_mbid').notNull(),
     artistName: text('artist_name').notNull(),
     // Set only for kind = 'album'.
@@ -590,6 +593,10 @@ export const playlists = pgTable(
     // live Plexamp playlist. Every other strategy always pushes per the
     // autoPush logic in executePlaylistGeneration and ignores this column.
     autoPushToPlex: boolean('auto_push_to_plex').notNull().default(false),
+    // Built-in downloader: an admin has OK'd fetching this playlist's missing
+    // songs (members' playlists ask once, via a kind='playlist' request).
+    // Admins', the owner's and Auto-Approve users' playlists never ask.
+    missingDownloadsApproved: boolean('missing_downloads_approved').notNull().default(false),
     // ai_prompt (Mediasage) only: a short AI/generator-produced blurb shown
     // alongside the generated title -- see core/playlists/mix-title.ts's
     // generateMixDescription(). Null for every other strategy.

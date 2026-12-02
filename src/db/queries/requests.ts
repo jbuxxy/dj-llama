@@ -6,7 +6,7 @@ import { notifyUsers } from './change-events'
 
 type RequestRow = typeof requests.$inferSelect
 
-export type RequestKind = 'artist' | 'album'
+export type RequestKind = 'artist' | 'album' | 'playlist'
 export type RequestStatus = 'pending' | 'dispatched' | 'failed' | 'rejected'
 
 export type CreateRequestInput = {
@@ -18,6 +18,7 @@ export type CreateRequestInput = {
   albumTitle?: string
   coverUrl?: string
   sourcePlaylistId?: number
+  monitorOption?: 'all' | 'new'
 }
 
 export async function createRequest(db: Database, data: CreateRequestInput): Promise<RequestRow> {
@@ -25,6 +26,55 @@ export async function createRequest(db: Database, data: CreateRequestInput): Pro
   if (!row) throw new Error('createRequest: no row returned')
   notifyUsers([row.requestedByUserId], { type: 'request-updated', requestId: row.id })
   return row
+}
+
+/**
+ * The requester's own still-open request for the same thing (waiting for
+ * approval, or sent and not yet in the library), so approving the same
+ * recommendation twice or re-asking for a playlist doesn't stack duplicates.
+ */
+export async function findOpenRequest(
+  db: Database,
+  userId: number,
+  match: {
+    kind: RequestKind
+    artistMbid: string
+    releaseGroupMbid?: string
+    sourcePlaylistId?: number
+  },
+): Promise<RequestRow | null> {
+  const subject =
+    match.kind === 'album' && match.releaseGroupMbid
+      ? eq(requests.releaseGroupMbid, match.releaseGroupMbid)
+      : match.kind === 'playlist' && match.sourcePlaylistId != null
+        ? eq(requests.sourcePlaylistId, match.sourcePlaylistId)
+        : eq(requests.artistMbid, match.artistMbid)
+  const rows = await db
+    .select()
+    .from(requests)
+    .where(
+      and(
+        eq(requests.requestedByUserId, userId),
+        eq(requests.kind, match.kind),
+        subject,
+        or(eq(requests.status, 'pending'), eq(requests.status, 'dispatched')),
+        isNull(requests.dismissedAt),
+        isNull(requests.libraryConfirmedAt),
+      ),
+    )
+    .orderBy(desc(requests.createdAt))
+    .limit(1)
+  return rows[0] ?? null
+}
+
+/** Whether a playlist has ever had a fetch-missing-songs request (any outcome) -- members are asked once per playlist. */
+export async function hasPlaylistRequest(db: Database, playlistId: number): Promise<boolean> {
+  const rows = await db
+    .select({ id: requests.id })
+    .from(requests)
+    .where(and(eq(requests.kind, 'playlist'), eq(requests.sourcePlaylistId, playlistId)))
+    .limit(1)
+  return rows.length > 0
 }
 
 export async function getRequestById(db: Database, id: number): Promise<RequestRow | null> {
@@ -143,6 +193,7 @@ export async function listFailedOpenRequests(db: Database, userId: number): Prom
       and(
         eq(requests.requestedByUserId, userId),
         eq(requests.status, 'failed'),
+        sql`${requests.kind} <> 'playlist'`,
         isNull(requests.dismissedAt),
         isNull(requests.libraryConfirmedAt),
       ),
@@ -237,6 +288,8 @@ export async function listPendingRequests(
         // trust level, so those still show.
         or(
           eq(requests.kind, 'artist'),
+          // A playlist's missing songs: only ever created when it needs a decision.
+          eq(requests.kind, 'playlist'),
           and(
             eq(users.isAdmin, false),
             eq(users.isOwner, false),

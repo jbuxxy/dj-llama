@@ -131,6 +131,9 @@ function StatusBadge({
       </div>
     )
   }
+  if (status === 'approved' && targetActions?.['approval-queue']) {
+    return <span className="text-xs text-muted font-medium">Waiting for admin approval</span>
+  }
   if (status === 'rejected') {
     return <span className="text-xs text-reject font-medium">Rejected</span>
   }
@@ -632,7 +635,10 @@ export function RecommendationCard({
   layout = 'card',
   loading,
 }: RecommendationCardProps) {
-  const isPending = rec.status === 'pending' || rec.status === 'approved'
+  const awaitingAdmin =
+    rec.status === 'approved' &&
+    !!(rec.targetActions as Record<string, unknown> | null | undefined)?.['approval-queue']
+  const isPending = rec.status === 'pending' || (rec.status === 'approved' && !awaitingAdmin)
   const isActed = rec.status !== 'pending'
   const isApproved =
     rec.status === 'added_to_lidarr' || rec.status === 'add_failed' || rec.status === 'approved'

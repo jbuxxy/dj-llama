@@ -56,6 +56,10 @@ describe('encryption-key rotation coverage', () => {
             audd_api_key text,
             integrations_api_key text,
             plex_admin_token text,
+            deezer_arl text,
+            slskd_api_key text,
+            prowlarr_api_key text,
+            sabnzbd_api_key text,
             preferences jsonb
           );
           CREATE TABLE users (

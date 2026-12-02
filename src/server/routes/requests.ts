@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { getSharedLidarrClient } from '@/core/clients/lidarr'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
@@ -16,6 +16,7 @@ import {
   createRequest,
   dismissAllRequests,
   dismissRequest,
+  findOpenRequest,
   getRequestById,
   listFailedOpenRequests,
   listPendingRequests,
@@ -24,7 +25,8 @@ import {
   resolvePendingRequest,
   resolveRequest,
 } from '@/db/queries/requests'
-import { libraryAlbums, mergePreferences } from '@/db/schema'
+import type { UserPublic } from '@/db/queries/users'
+import { libraryAlbums, mergePreferences, requests } from '@/db/schema'
 import type { AppDependencies } from '@/server'
 import { buildAddOptions } from '@/server/helpers/add-options'
 import { notAuthenticated } from '@/server/helpers/auth-problems'
@@ -213,8 +215,9 @@ async function dispatchRequest(
   // rather than Lidarr's blunt "monitor all" -- getReleaseGroups only
   // returns Album/EP primary types, so singles, compilations, and live
   // releases never get pulled in by a discography request.
+  const follow = request.kind === 'artist' && request.monitorOption === 'new'
   const selectedAlbumIds =
-    request.kind === 'artist'
+    request.kind === 'artist' && !follow
       ? (
           await createMusicBrainzClient()
             .getReleaseGroups(request.artistMbid)
@@ -233,7 +236,7 @@ async function dispatchRequest(
     requesterId,
     { mbid: request.artistMbid, name: request.artistName },
     {
-      monitorOption: request.kind === 'artist' ? 'selected' : undefined,
+      monitorOption: request.kind === 'artist' ? (follow ? 'new' : 'selected') : undefined,
       selectedAlbumIds,
     },
   )
@@ -306,9 +309,87 @@ async function cancelRequestInTargets(
 }
 
 function requestSubjectTitle(request: RequestRow): string {
-  return request.kind === 'album' && request.albumTitle
-    ? `${request.artistName} — ${request.albumTitle}`
-    : request.artistName
+  if (request.kind === 'album' && request.albumTitle) {
+    return `${request.artistName} — ${request.albumTitle}`
+  }
+  if (request.kind === 'playlist') return `missing songs for the playlist ${request.artistName}`
+  if (request.kind === 'artist') {
+    return request.monitorOption === 'new'
+      ? `new releases from ${request.artistName}`
+      : `${request.artistName}'s whole discography`
+  }
+  return request.artistName
+}
+
+type Requester = Pick<UserPublic, 'id' | 'username' | 'isAdmin' | 'isOwner' | 'autoApproveRequests'>
+
+/** Admins, the owner and users an admin marked Auto-Approve get albums without a review step. */
+export function skipsApproval(user: Partial<Requester> | null | undefined): boolean {
+  return (
+    !!user && (user.isAdmin === true || user.isOwner === true || user.autoApproveRequests === true)
+  )
+}
+
+export const isAdminUser = (user: Partial<Requester> | null | undefined): boolean =>
+  !!user && (user.isAdmin === true || user.isOwner === true)
+
+export type SubmitRequestInput = {
+  kind: 'artist' | 'album'
+  artistMbid: string
+  artistName: string
+  releaseGroupMbid?: string
+  albumTitle?: string
+  coverUrl?: string
+  /** kind = 'artist' only: whole discography ('all', default) or new releases ('new'). */
+  monitorOption?: 'all' | 'new'
+}
+
+/**
+ * The one way anything asks for music, whoever asks (search, artist page,
+ * Discover approvals, auto-request):
+ *  - an album from a trusted user (admin, owner, Auto-Approve) is fetched
+ *    right away; from anyone else it waits for an admin;
+ *  - a whole discography or a follow always waits for an admin, unless the
+ *    admin started it themselves and confirmed it (confirmed: true).
+ * Asking again for something already open returns that request.
+ */
+export async function submitRequest(
+  deps: AppDependencies,
+  requester: Requester,
+  input: SubmitRequestInput,
+  opts: { confirmed?: boolean } = {},
+): Promise<RequestRow & { reused?: boolean }> {
+  const existing = await findOpenRequest(deps.db, requester.id, input)
+  if (existing) return { ...existing, reused: true }
+
+  const created = await createRequest(deps.db, {
+    requestedByUserId: requester.id,
+    kind: input.kind,
+    artistMbid: input.artistMbid,
+    artistName: input.artistName,
+    releaseGroupMbid: input.kind === 'album' ? input.releaseGroupMbid : undefined,
+    albumTitle: input.kind === 'album' ? input.albumTitle : undefined,
+    coverUrl: input.coverUrl,
+    monitorOption: input.kind === 'artist' ? (input.monitorOption ?? 'all') : undefined,
+  })
+
+  const autoDispatches =
+    input.kind === 'album'
+      ? skipsApproval(requester)
+      : isAdminUser(requester) && opts.confirmed === true
+  if (!autoDispatches) {
+    void notifyRequestEvent(deps, 'request_pending_approval', created, requester.username)
+    return created
+  }
+
+  const { status, targetActions } = await dispatchRequest(deps, created, requester.id)
+  await resolveRequest(deps.db, created.id, {
+    status,
+    decidedByUserId: requester.id,
+    targetActions,
+  })
+  void notifyRequestEvent(deps, 'request_auto_approved', created, requester.username, status)
+  return { ...created, status, targetActions }
 }
 
 // Fire-and-forget, admin-facing only (mirrors the pipeline's batch_complete
@@ -360,6 +441,31 @@ async function notifyRequestEvent(
   dispatch(channels, event, payload)
     .then(logDispatchFailures)
     .catch((err) => console.error('Notification dispatch failed:', err))
+}
+
+/**
+ * A Discover pick a member approved waits on its request (see the
+ * 'approval-queue' marker in routes/recommendations.ts); once an admin
+ * decides, the pick shows what happened instead of "waiting".
+ */
+async function settleWaitingRecommendation(
+  db: Database,
+  requestId: number,
+  outcome: { status: RequestStatus; targetActions?: Record<string, unknown> },
+): Promise<void> {
+  const recStatus =
+    outcome.status === 'dispatched'
+      ? 'added_to_lidarr'
+      : outcome.status === 'failed'
+        ? 'add_failed'
+        : 'approved'
+  await db.execute(sql`
+    UPDATE recommendations
+    SET status = ${recStatus},
+        target_actions = ${JSON.stringify(outcome.status === 'rejected' ? {} : (outcome.targetActions ?? {}))}::jsonb
+    WHERE status = 'approved'
+      AND target_actions->'approval-queue'->>'requestId' = ${String(requestId)}
+  `)
 }
 
 export function requestRoutes(deps: AppDependencies) {
@@ -617,13 +723,9 @@ export function requestRoutes(deps: AppDependencies) {
     })
   })
 
-  // Admins, the server owner, and
-  // any user an admin has flagged autoApproveRequests dispatch albums
-  // immediately; everyone else lands in the pending admin queue. Artist-kind
-  // requests (whole discography -- monitors and searches every album) always
-  // land in the queue regardless of trust level: it's the one request type
-  // with a blast radius big enough that a second, deliberate approval step
-  // is worth requiring even from an otherwise-trusted requester.
+  // Who waits for approval is decided in submitRequest: albums from trusted
+  // users go straight out, whole discographies and follows always need an
+  // admin's explicit, confirmed OK.
   router.post('/api/v1/requests', zJson(createRequestSchema), async (c) => {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
@@ -651,32 +753,21 @@ export function requestRoutes(deps: AppDependencies) {
       }
     }
 
-    const created = await createRequest(deps.db, {
-      requestedByUserId: auth.userId,
-      kind: body.kind,
-      artistMbid: body.artistMbid,
-      artistName: body.artistName,
-      releaseGroupMbid: body.releaseGroupMbid,
-      albumTitle: body.albumTitle,
-      coverUrl: body.coverUrl,
-    })
-
-    const autoDispatches =
-      body.kind === 'album' &&
-      (requester.isAdmin || requester.isOwner || requester.autoApproveRequests === true)
-    if (!autoDispatches) {
-      void notifyRequestEvent(deps, 'request_pending_approval', created, requester.username)
-      return c.json(created, 201)
-    }
-
-    const { status, targetActions } = await dispatchRequest(deps, created, auth.userId)
-    await resolveRequest(deps.db, created.id, {
-      status,
-      decidedByUserId: auth.userId,
-      targetActions,
-    })
-    void notifyRequestEvent(deps, 'request_auto_approved', created, requester.username, status)
-    return c.json({ ...created, status, targetActions }, 201)
+    const created = await submitRequest(
+      deps,
+      requester,
+      {
+        kind: body.kind,
+        artistMbid: body.artistMbid,
+        artistName: body.artistName,
+        releaseGroupMbid: body.releaseGroupMbid,
+        albumTitle: body.albumTitle,
+        coverUrl: body.coverUrl,
+        monitorOption: body.monitorOption,
+      },
+      { confirmed: body.confirmed },
+    )
+    return c.json(created, created.reused ? 200 : 201)
   })
 
   // Users with a "Retry failed" run in progress (see the retry-failed route
@@ -795,6 +886,42 @@ export function requestRoutes(deps: AppDependencies) {
     if (request.status !== 'pending') {
       return apiError(c, 409, `Request is already ${request.status}`)
     }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      confirmed?: unknown
+      monitorOption?: unknown
+    }
+    if (request.kind === 'artist' && body.confirmed !== true) {
+      return apiError(c, 400, 'Approving a whole discography or a follow needs confirming first')
+    }
+    // The admin may approve a narrower (or the other) scope than was asked for.
+    if (
+      request.kind === 'artist' &&
+      (body.monitorOption === 'all' || body.monitorOption === 'new') &&
+      body.monitorOption !== (request.monitorOption ?? 'all')
+    ) {
+      await deps.db
+        .update(requests)
+        .set({ monitorOption: body.monitorOption })
+        .where(eq(requests.id, id))
+      request.monitorOption = body.monitorOption
+    }
+
+    if (request.kind === 'playlist') {
+      // OK once: this and every later sync of the playlist fetches its missing songs.
+      const started = request.sourcePlaylistId
+        ? await deps.approvePlaylistDownloads?.(request.sourcePlaylistId)
+        : false
+      const status: RequestStatus = started ? 'dispatched' : 'failed'
+      const applied = await resolvePendingRequest(deps.db, id, {
+        status,
+        decidedByUserId: auth.userId,
+        targetActions: started
+          ? {}
+          : { playlist: { status: 'failed', error: 'Playlist not found' } },
+      })
+      if (!applied) return apiError(c, 409, 'Request was already decided')
+      return c.json({ ...request, status, decidedByUserId: auth.userId })
+    }
 
     const { status, targetActions } = await dispatchRequest(
       deps,
@@ -809,6 +936,7 @@ export function requestRoutes(deps: AppDependencies) {
     if (!applied) {
       return apiError(c, 409, 'Request was already decided')
     }
+    await settleWaitingRecommendation(deps.db, id, { status, targetActions }).catch(() => {})
     return c.json({ ...request, status, targetActions, decidedByUserId: auth.userId })
   })
 
@@ -836,6 +964,7 @@ export function requestRoutes(deps: AppDependencies) {
       if (!applied) {
         return apiError(c, 409, 'Request was already decided')
       }
+      await settleWaitingRecommendation(deps.db, id, { status: 'rejected' }).catch(() => {})
       return c.json({
         ...request,
         status: 'rejected',
@@ -916,7 +1045,7 @@ export function requestRoutes(deps: AppDependencies) {
     const ownerAutoDispatches =
       !!owner && (owner.isAdmin || owner.isOwner || owner.autoApproveRequests === true)
     const retryable =
-      request.status === 'failed' ||
+      (request.status === 'failed' && request.kind !== 'playlist') ||
       (request.status === 'pending' && request.targetActions == null && ownerAutoDispatches)
     if (!retryable) {
       return apiError(c, 409, `Request is ${request.status} and cannot be retried`)

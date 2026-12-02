@@ -45,7 +45,7 @@ type TodaysPickProps = {
   onApproveToTarget?: (recId: number, targetId: string) => void
   onApproveWithOption?: (recId: number, option: MonitorOption) => void
   onOpenAlbumPicker?: (recId: number) => void
-  onApproveWholeDiscography?: (recId: number) => void
+  onApproveWholeDiscography?: (recId: number, scope?: 'all' | 'new') => void
 }
 
 export function TodaysPick({
@@ -333,9 +333,11 @@ export function TodaysPick({
               {rec.kind === 'album' ? (
                 onApproveWholeDiscography ? (
                   <AlbumApprove
+                    artistMbid={rec.artist.mbid ?? ''}
+                    artistName={rec.artist.name}
                     fill
                     onApprove={() => onApprove(rec.id)}
-                    onApproveWholeDiscography={() => onApproveWholeDiscography(rec.id)}
+                    onApproveWholeDiscography={(scope) => onApproveWholeDiscography(rec.id, scope)}
                   />
                 ) : (
                   <button
@@ -356,6 +358,8 @@ export function TodaysPick({
                 </button>
               ) : (
                 <MonitoringOptions
+                  artistMbid={rec.artist.mbid ?? ''}
+                  artistName={rec.artist.name}
                   fill
                   popularAvailable={popularAvailable}
                   onApprove={(option) => onApproveWithOption(rec.id, option)}

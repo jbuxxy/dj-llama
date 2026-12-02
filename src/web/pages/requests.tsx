@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   Check,
   Disc3,
+  ListMusic,
   Loader2,
   Music,
   Plus,
@@ -16,6 +17,7 @@ import { toast } from 'sonner'
 import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { ConfirmDialog } from '../components/confirm-dialog'
+import { DiscographyDialog } from '../components/discography-dialog'
 import { LibraryAlbumCoverageBadge } from '../components/library-album-coverage-badge'
 import { PagerBar } from '../components/pager-bar'
 import { ActivitySection } from '../components/requests/activity-section'
@@ -23,6 +25,7 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Segmented } from '../components/ui/segmented'
 import { useDebouncedValue } from '../hooks/use-debounced-value'
+import { useMe } from '../hooks/use-me'
 import {
   approveRequest,
   createRequest,
@@ -41,6 +44,7 @@ import {
   searchRequestable,
   searchTracksRequestable,
 } from '../lib/api'
+import { requestOutcomeMessage } from '../lib/request-outcome'
 
 type SearchMode = 'artists' | 'tracks'
 
@@ -51,9 +55,9 @@ const SEARCH_TRACK_KEY = 'djllama:requests-track-query'
 const MY_REQUESTS_PAGE_SIZE = 10
 
 const REQUEST_STATUS_LABEL: Record<RequestRecord['status'], string> = {
-  pending: 'Pending Approval',
-  dispatched: 'Sent to Lidarr',
-  failed: 'Failed',
+  pending: 'Waiting for Approval',
+  dispatched: 'Requested',
+  failed: "Couldn't Start",
   rejected: 'Rejected',
 }
 
@@ -83,9 +87,33 @@ function requestFailureReason(req: RequestRecord): string | null {
   return null
 }
 
+/** What a request is for, as its row's title and subtitle. */
+export function requestTitle(req: RequestRecord): string {
+  if (req.kind === 'album') return req.albumTitle ?? req.artistName
+  if (req.kind === 'track') return req.trackTitle ?? req.artistName
+  return req.artistName
+}
+export function requestSubtitle(req: RequestRecord): string {
+  if (req.kind === 'album' || req.kind === 'track') return req.artistName
+  if (req.kind === 'playlist') return `${req.albumTitle ?? 'Missing songs'} · playlist`
+  return req.monitorOption === 'new' ? 'New releases from now on' : 'Whole discography'
+}
+
+/** Members get a plain explanation; admins see what actually went wrong. */
+function friendlyFailure(req: RequestRecord, admin: boolean): string | null {
+  const raw = requestFailureReason(req)
+  if (admin) return raw
+  if (req.status !== 'failed') return null
+  return "The download couldn't start. Try again, or it'll be looked at by an admin."
+}
+
 // Whether dismissing this request will actually cancel something in Lidarr
 // (see server/routes/requests.ts's cancelRequestInTargets) vs. just a plain
 // hide -- a still-pending/failed/rejected request never reached Lidarr at all.
+function sentToLidarr(req: RequestRecord): boolean {
+  return Object.keys(req.targetActions ?? {}).some((k) => k.startsWith('lidarr'))
+}
+
 function hasDispatchedTarget(req: RequestRecord): boolean {
   if (!req.targetActions) return false
   return Object.values(req.targetActions).some((action) => {
@@ -153,8 +181,10 @@ function RequestThumb({ req }: { req: RequestRecord }) {
     <CoverThumb
       coverUrl={req.coverUrl}
       releaseGroupMbid={req.kind === 'album' ? req.releaseGroupMbid : null}
-      shape={req.kind === 'album' ? 'square' : 'circle'}
-      placeholderIcon={req.kind === 'album' ? Disc3 : UserIcon}
+      shape={req.kind === 'artist' ? 'circle' : 'square'}
+      placeholderIcon={
+        req.kind === 'artist' ? UserIcon : req.kind === 'playlist' ? ListMusic : Disc3
+      }
     />
   )
 }
@@ -179,28 +209,36 @@ function ExpandableReason({ text }: { text: string }) {
 
 function RequestRow({
   req,
+  admin,
   onRetry,
   retrying,
   onDismiss,
   dismissing,
 }: {
   req: RequestRecord
+  admin: boolean
   onRetry?: () => void
   retrying?: boolean
   onDismiss?: () => void
   dismissing?: boolean
 }) {
-  const failureReason = req.status === 'failed' ? requestFailureReason(req) : null
+  const failureReason = req.status === 'failed' ? friendlyFailure(req, admin) : null
 
   return (
     <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border bg-surface">
       <div className="flex items-center gap-3 min-w-0">
         <RequestThumb req={req} />
         <div className="min-w-0">
-          <p className="text-sm font-medium text-text truncate">
-            {req.kind === 'album' ? req.albumTitle : req.artistName}
+          <p className="text-sm font-medium text-text truncate">{requestTitle(req)}</p>
+          <p className="text-xs text-muted truncate">{requestSubtitle(req)}</p>
+          {/* Phones: status sits under the title so the title keeps its width. */}
+          <p className="sm:hidden text-xs mt-0.5">
+            <span
+              className={`inline-block px-2 py-0.5 rounded-full ${req.libraryConfirmedAt ? 'bg-approve/15 text-approve' : statusBadgeClass(req.status)}`}
+            >
+              {req.libraryConfirmedAt ? 'Added to Library' : REQUEST_STATUS_LABEL[req.status]}
+            </span>
           </p>
-          {req.kind === 'album' && <p className="text-xs text-muted truncate">{req.artistName}</p>}
           {req.status === 'rejected' && req.rejectionReason && (
             <ExpandableReason text={req.rejectionReason} />
           )}
@@ -209,15 +247,17 @@ function RequestRow({
       </div>
       <div className="flex items-center gap-1.5 flex-shrink-0">
         {req.libraryConfirmedAt ? (
-          <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve">
+          <span className="hidden sm:inline text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve">
             Added to Library
           </span>
         ) : (
-          <span className={`text-xs px-2 py-0.5 rounded-full ${statusBadgeClass(req.status)}`}>
+          <span
+            className={`hidden sm:inline text-xs px-2 py-0.5 rounded-full ${statusBadgeClass(req.status)}`}
+          >
             {REQUEST_STATUS_LABEL[req.status]}
           </span>
         )}
-        {req.status === 'failed' && onRetry && (
+        {req.status === 'failed' && req.kind !== 'playlist' && onRetry && (
           <Button
             size="icon"
             variant="outline"
@@ -297,6 +337,7 @@ export function RequestsPage() {
   }, [])
 
   const { data: currentUser } = useQuery({ queryKey: ['currentUser'], queryFn: getCurrentUser })
+  const { trusted } = useMe()
 
   const searchQuery = useQuery({
     queryKey: ['requests-search', deferredQuery],
@@ -375,13 +416,7 @@ export function RequestsPage() {
     mutationFn: createRequest,
     onSuccess: (result, variables) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
-      toast.success(
-        result.status === 'dispatched'
-          ? 'Request sent to Lidarr'
-          : result.status === 'failed'
-            ? 'Request approved, but Lidarr could not add it'
-            : 'Request submitted for admin approval',
-      )
+      toast.success(requestOutcomeMessage(result))
       if (variables.releaseGroupMbid) {
         if (justRequestedTimeoutRef.current) clearTimeout(justRequestedTimeoutRef.current)
         setJustRequested(variables.releaseGroupMbid)
@@ -395,8 +430,16 @@ export function RequestsPage() {
   // the click happens (instead of waiting on the round trip + refetch) so
   // it's obvious the click registered; rolled back if the request fails.
   const approve = useMutation({
-    mutationFn: approveRequest,
-    onMutate: async (id) => {
+    mutationFn: ({
+      id,
+      confirmed,
+      monitorOption,
+    }: {
+      id: number
+      confirmed?: boolean
+      monitorOption?: 'all' | 'new'
+    }) => approveRequest(id, { confirmed, monitorOption }),
+    onMutate: async ({ id }) => {
       await queryClient.cancelQueries({ queryKey: queryKeys.requests.pending })
       const previous = queryClient.getQueryData<PendingRequestRecord[]>(queryKeys.requests.pending)
       queryClient.setQueryData<PendingRequestRecord[]>(queryKeys.requests.pending, (old) =>
@@ -404,10 +447,12 @@ export function RequestsPage() {
       )
       return { previous }
     },
-    onSuccess: () => {
-      toast.success('Request approved and sent to Lidarr')
+    onSuccess: (result) => {
+      toast.success(
+        result.status === 'failed' ? "Approved, but the download couldn't start" : 'Approved',
+      )
     },
-    onError: (err, _id, context) => {
+    onError: (err, _vars, context) => {
       if (context?.previous) queryClient.setQueryData(queryKeys.requests.pending, context.previous)
       toast.error(errMsg(err))
     },
@@ -442,11 +487,7 @@ export function RequestsPage() {
     mutationFn: retryRequest,
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
-      toast.success(
-        result.status === 'dispatched'
-          ? 'Request sent to Lidarr'
-          : 'Request approved, but Lidarr could not add it',
-      )
+      toast.success(requestOutcomeMessage(result))
     },
     onError: (err) => toast.error(errMsg(err)),
   })
@@ -513,6 +554,9 @@ export function RequestsPage() {
   const requestToDismiss = myRequests.find((r) => r.id === confirmDismissId) ?? null
 
   const [rejectingId, setRejectingId] = useState<number | null>(null)
+  const [approvingDiscography, setApprovingDiscography] = useState<PendingRequestRecord | null>(
+    null,
+  )
   const [rejectReason, setRejectReason] = useState('')
 
   function confirmReject(id: number) {
@@ -539,8 +583,10 @@ export function RequestsPage() {
   // pending queue is admin-reviewed one at a time by design, so this just
   // drives approve/rejectRequest sequentially and reports one summary toast
   // instead of firing the per-row mutations' individual success toasts.
+  // Discographies and follows are left out: each gets its own confirm.
+  const bulkApprovable = (pendingQuery.data ?? []).filter((r) => r.kind !== 'artist')
   async function handleApproveAllPending() {
-    const ids = (pendingQuery.data ?? []).map((r) => r.id)
+    const ids = bulkApprovable.map((r) => r.id)
     if (ids.length === 0) return
     setBulkAction('approve')
     setBulkProgress({ done: 0, total: ids.length })
@@ -559,7 +605,7 @@ export function RequestsPage() {
     setBulkProgress(null)
     queryClient.invalidateQueries({ queryKey: queryKeys.requests.all })
     if (succeeded === ids.length) {
-      toast.success(`Request approved and sent to Lidarr (${succeeded})`)
+      toast.success(`Approved ${succeeded} request${succeeded === 1 ? '' : 's'}`)
     } else {
       toast.error(`Approved ${succeeded} of ${ids.length} requests - some failed`)
     }
@@ -645,7 +691,17 @@ export function RequestsPage() {
                   variant="outline"
                   className="text-approve border-approve/40 hover:bg-approve/10"
                   onClick={() => setShowApproveAllConfirm(true)}
-                  disabled={bulkActing || approve.isPending || reject.isPending}
+                  disabled={
+                    bulkApprovable.length === 0 ||
+                    bulkActing ||
+                    approve.isPending ||
+                    reject.isPending
+                  }
+                  title={
+                    bulkApprovable.length === 0
+                      ? 'Discographies and follows are approved one at a time'
+                      : undefined
+                  }
                 >
                   {bulkAction === 'approve' && bulkProgress ? (
                     <>
@@ -680,12 +736,8 @@ export function RequestsPage() {
                   <div className="flex items-center gap-3">
                     <RequestThumb req={req} />
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-text truncate">
-                        {req.kind === 'album' ? req.albumTitle : req.artistName}
-                      </p>
-                      <p className="text-xs text-muted truncate">
-                        {req.kind === 'album' ? req.artistName : 'Whole Discography'}
-                      </p>
+                      <p className="text-sm font-medium text-text truncate">{requestTitle(req)}</p>
+                      <p className="text-xs text-muted truncate">{requestSubtitle(req)}</p>
                       <p className="text-xs text-muted truncate">
                         Requested by {req.requestedByUsername}
                       </p>
@@ -700,7 +752,7 @@ export function RequestsPage() {
                         setRejectingId((current) => (current === req.id ? null : req.id))
                       }
                       disabled={bulkActing || approve.isPending || reject.isPending}
-                      aria-label={`Reject request for ${req.kind === 'album' ? req.albumTitle : req.artistName}`}
+                      aria-label={`Reject request for ${requestTitle(req)}`}
                     >
                       {reject.isPending && reject.variables?.id === req.id ? (
                         <Loader2 size={14} className="animate-spin" aria-hidden="true" />
@@ -711,12 +763,20 @@ export function RequestsPage() {
                     </Button>
                     <Button
                       size="sm"
-                      onClick={() => approve.mutate(req.id)}
+                      onClick={() =>
+                        req.kind === 'artist'
+                          ? setApprovingDiscography(req)
+                          : approve.mutate({ id: req.id })
+                      }
                       disabled={bulkActing || approve.isPending || reject.isPending}
-                      aria-label={`Approve request for ${req.kind === 'album' ? req.albumTitle : req.artistName}`}
-                      title="Approve and send to Lidarr"
+                      aria-label={`Approve request for ${requestTitle(req)}`}
+                      title={
+                        req.kind === 'playlist'
+                          ? 'Download its missing songs now and whenever it syncs'
+                          : 'Approve and start downloading'
+                      }
                     >
-                      {approve.isPending && approve.variables === req.id ? (
+                      {approve.isPending && approve.variables?.id === req.id ? (
                         <Loader2 size={14} className="animate-spin" aria-hidden="true" />
                       ) : (
                         <Check size={14} aria-hidden="true" />
@@ -868,7 +928,7 @@ export function RequestsPage() {
                     !album.artistMbid
                   }
                   aria-label="Request"
-                  title="Request this album from Lidarr"
+                  title={trusted ? 'Download this album' : 'Ask an admin for this album'}
                   className="shrink-0"
                 >
                   {justRequested === album.releaseGroupMbid ? (
@@ -966,7 +1026,7 @@ export function RequestsPage() {
               </Link>
               {track.inLidarr ? (
                 <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
-                  In Lidarr
+                  In Library
                 </span>
               ) : (
                 <Button
@@ -978,7 +1038,7 @@ export function RequestsPage() {
                     submit.variables?.releaseGroupMbid === track.releaseGroupMbid
                   }
                   aria-label="Request"
-                  title="Request this album from Lidarr"
+                  title={trusted ? 'Download this album' : 'Ask an admin for this album'}
                   className="shrink-0"
                 >
                   {justRequested === track.releaseGroupMbid ? (
@@ -1005,7 +1065,7 @@ export function RequestsPage() {
       <ActivitySection isAdmin={!!currentUser?.isAdmin} />
 
       <div className="space-y-2">
-        <h2 className="text-sm font-semibold text-text">Lidarr Requests</h2>
+        <h2 className="text-sm font-semibold text-text">Your Requests</h2>
         <div className="flex items-center justify-between gap-2">
           <Segmented
             label="Your requests"
@@ -1043,7 +1103,7 @@ export function RequestsPage() {
                     <RotateCcw size={14} aria-hidden="true" />
                     <span className="hidden sm:inline">Retry Failed</span>
                     <span className="sm:hidden tabular-nums">
-                      {myRequestsQuery.data?.failedCount}
+                      Retry {myRequestsQuery.data?.failedCount}
                     </span>
                   </>
                 )}
@@ -1072,6 +1132,7 @@ export function RequestsPage() {
           <RequestRow
             key={req.id}
             req={req}
+            admin={!!currentUser?.isAdmin}
             onRetry={() => retry.mutate(req.id)}
             retrying={retry.isPending && retry.variables === req.id}
             onDismiss={
@@ -1093,7 +1154,11 @@ export function RequestsPage() {
       {showApproveAllConfirm && (
         <ConfirmDialog
           title="Approve All Pending Requests?"
-          message={`This approves all ${pendingQuery.data?.length ?? 0} pending requests and sends them to Lidarr. This cannot be undone in bulk.`}
+          message={`This approves ${bulkApprovable.length} pending request${bulkApprovable.length === 1 ? '' : 's'} and starts downloading.${
+            bulkApprovable.length < (pendingQuery.data?.length ?? 0)
+              ? ' Discographies and follows are left for you to approve one at a time.'
+              : ''
+          }`}
           confirmLabel="Approve All"
           destructive={false}
           onConfirm={() => {
@@ -1129,17 +1194,15 @@ export function RequestsPage() {
       )}
       {requestToDismiss && (
         <ConfirmDialog
-          title={`Dismiss "${
-            requestToDismiss.kind === 'album'
-              ? (requestToDismiss.albumTitle ?? requestToDismiss.artistName)
-              : requestToDismiss.artistName
-          }"?`}
+          title={`Dismiss "${requestTitle(requestToDismiss)}"?`}
           message={
             !hasDispatchedTarget(requestToDismiss)
               ? 'This removes it from your Open Requests list.'
-              : requestToDismiss.kind === 'album'
-                ? "This un-monitors the album in Lidarr so it stops searching for it. Anything already downloaded isn't affected."
-                : 'This removes the artist from Lidarr and stops it searching for the rest of the discography. Anything already downloaded stays on disk.'
+              : !sentToLidarr(requestToDismiss)
+                ? "This stops anything still waiting to download. What's already in the library stays."
+                : requestToDismiss.kind === 'album'
+                  ? "This un-monitors the album in Lidarr so it stops searching for it. Anything already downloaded isn't affected."
+                  : 'This removes the artist from Lidarr and stops it searching for the rest of the discography. Anything already downloaded stays on disk.'
           }
           confirmLabel="Dismiss"
           onConfirm={() => {
@@ -1147,6 +1210,21 @@ export function RequestsPage() {
             setConfirmDismissId(null)
           }}
           onCancel={() => setConfirmDismissId(null)}
+        />
+      )}
+      {approvingDiscography && (
+        <DiscographyDialog
+          artistMbid={approvingDiscography.artistMbid}
+          artistName={approvingDiscography.artistName}
+          initialScope={approvingDiscography.monitorOption === 'new' ? 'new' : 'all'}
+          mode="approve"
+          startsNow
+          requesterName={approvingDiscography.requestedByUsername}
+          onConfirm={(scope) => {
+            approve.mutate({ id: approvingDiscography.id, confirmed: true, monitorOption: scope })
+            setApprovingDiscography(null)
+          }}
+          onCancel={() => setApprovingDiscography(null)}
         />
       )}
     </div>

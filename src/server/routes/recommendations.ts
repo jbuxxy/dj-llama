@@ -29,6 +29,7 @@ import {
 } from '@/server/schemas/recommendations'
 import { zJson, zParam, zQuery } from '@/server/schemas/validator'
 import type { HonoEnv } from '@/server/types'
+import { isAdminUser, skipsApproval, submitRequest } from './requests'
 
 type TargetActionRecord = { status?: string; error?: string; warning?: string } | null
 
@@ -259,12 +260,72 @@ export function recommendationRoutes(deps: AppDependencies) {
         metadataProfileId: mpOverride,
         rootFolderId: rfOverride,
         expandToDiscography,
+        confirmed,
       } = body
 
       if (status === 'approved') {
         const loaded = await loadOwnedRecommendation(c, id)
         if (loaded instanceof Response) return loaded
         const { rec, userId } = loaded
+
+        // Who may download what (see submitRequest): a whole discography or a
+        // follow is only ever fetched straight away for an admin who
+        // confirmed it; everyone else's becomes a request for an admin.
+        // Members without Auto-Approve also send albums for approval.
+        // Approving still counts as liking the pick either way.
+        const user = userId ? await deps.getUserById(userId) : null
+        const wholeArtist =
+          expandToDiscography === true ||
+          (rec.kind !== 'album' && (monitorOption === 'all' || monitorOption === 'new'))
+        const albumMbid =
+          rec.kind === 'album' && !expandToDiscography ? rec.recommendedReleaseGroupId : null
+        if (user && wholeArtist && isAdminUser(user) && confirmed !== true) {
+          return apiError(
+            c,
+            400,
+            'Fetching a whole discography or following needs confirming first',
+          )
+        }
+        const viaRequest = user && (wholeArtist ? !isAdminUser(user) : !skipsApproval(user))
+        if (user && viaRequest) {
+          if (!wholeArtist && (monitorOption === 'selected' || monitorOption === 'popular')) {
+            return apiError(
+              c,
+              403,
+              'Ask an admin to pick albums for you, or request them from Search',
+            )
+          }
+          const request = wholeArtist
+            ? await submitRequest(deps, user, {
+                kind: 'artist',
+                artistMbid: rec.artist.mbid,
+                artistName: rec.artist.name,
+                coverUrl: rec.artist.imageUrl ?? undefined,
+                monitorOption: monitorOption === 'new' ? 'new' : 'all',
+              })
+            : albumMbid
+              ? await submitRequest(deps, user, {
+                  kind: 'album',
+                  artistMbid: rec.artist.mbid,
+                  artistName: rec.artist.name,
+                  releaseGroupMbid: albumMbid,
+                  albumTitle: rec.recommendedReleaseGroupTitle ?? rec.artist.name,
+                  coverUrl: `https://coverartarchive.org/release-group/${albumMbid}/front-500`,
+                })
+              : null
+          // Marks the pick as waiting on an admin, so its card says so.
+          const targetActions =
+            request?.status === 'pending'
+              ? { 'approval-queue': { status: 'pending_approval', requestId: request.id } }
+              : {}
+          await deps.updateRecommendationStatus(id, 'approved', { targetActions })
+          return c.json({
+            status: 'approved',
+            targetActions,
+            awaitingApproval: request?.status === 'pending',
+            requestId: request?.id,
+          })
+        }
 
         const targets = userId ? await deps.getEnabledTargetsForUser(userId) : []
         const effectiveTargets = targetId ? targets.filter((t) => t.id === targetId) : targets
@@ -471,12 +532,13 @@ export function recommendationRoutes(deps: AppDependencies) {
       userId && ids.length > 1
         ? activityTracker.start(userId, {
             kind: 'bulk_action',
-            label: `Sending ${ids.length} picks to Lidarr`,
+            label: `Approving ${ids.length} picks`,
             current: 0,
             total: ids.length,
           })
         : null
 
+    const user = userId ? await deps.getUserById(userId) : null
     const runBatch = async () => {
       const results: Array<{ id: number; status: string; error?: string }> = []
       for (const id of ids) {
@@ -486,9 +548,42 @@ export function recommendationRoutes(deps: AppDependencies) {
           activity?.update({ current: results.length })
           continue
         }
+        const albumMbid = rec.kind === 'album' ? rec.recommendedReleaseGroupId : null
+
+        // Same rule as a single approve: members without Auto-Approve ask an
+        // admin for the album; an artist pick on its own downloads nothing.
+        if (user && !skipsApproval(user)) {
+          let request: Awaited<ReturnType<typeof submitRequest>> | null = null
+          if (albumMbid) {
+            request = await submitRequest(deps, user, {
+              kind: 'album',
+              artistMbid: rec.artist.mbid,
+              artistName: rec.artist.name,
+              releaseGroupMbid: albumMbid,
+              albumTitle: rec.recommendedReleaseGroupTitle ?? rec.artist.name,
+              coverUrl: `https://coverartarchive.org/release-group/${albumMbid}/front-500`,
+            })
+          }
+          await deps.updateRecommendationStatus(id, 'approved', {
+            targetActions:
+              request?.status === 'pending'
+                ? { 'approval-queue': { status: 'pending_approval', requestId: request.id } }
+                : {},
+          })
+          results.push({ id, status: 'approved' })
+          activity?.update({ current: results.length, message: `Approved ${rec.artist.name}` })
+          continue
+        }
 
         const result = await dispatchToTargets(
-          { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
+          albumMbid
+            ? {
+                kind: 'album',
+                artistMbid: rec.artist.mbid,
+                artistName: rec.artist.name,
+                releaseGroupMbid: albumMbid,
+              }
+            : { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
           effectiveTargets,
           addOptions,
           { jobRecorder: deps.jobRecorder, userId, recommendationId: id },

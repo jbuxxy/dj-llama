@@ -6,10 +6,11 @@ import { toast } from 'sonner'
 import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { BackLink } from '../components/back-link'
-import { ConfirmDialog } from '../components/confirm-dialog'
+import { DiscographyDialog, type DiscographyScope } from '../components/discography-dialog'
 import { LibraryAlbumCoverageBadge } from '../components/library-album-coverage-badge'
 import { SimilarArtists } from '../components/similar-artists'
 import { Button } from '../components/ui/button'
+import { useMe } from '../hooks/use-me'
 import {
   createRequest,
   getAlbums,
@@ -17,6 +18,7 @@ import {
   getRequestArtistDetail,
   type ReleaseGroup,
 } from '../lib/api'
+import { requestOutcomeMessage } from '../lib/request-outcome'
 
 export function ArtistDiscographyPage() {
   const { mbid } = useParams<{ mbid: string }>()
@@ -25,6 +27,7 @@ export function ArtistDiscographyPage() {
   // Albums requested this visit, so the row shows "Requested" instead of
   // offering the same request again.
   const [requestedIds, setRequestedIds] = useState<Set<string>>(new Set())
+  const { admin, trusted } = useMe()
 
   const artistQuery = useQuery({
     queryKey: ['request-artist', mbid],
@@ -56,13 +59,7 @@ export function ArtistDiscographyPage() {
         setRequestedIds((prev) => new Set(prev).add(id))
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
-      toast.success(
-        result.status === 'dispatched'
-          ? 'Request sent to Lidarr'
-          : result.status === 'failed'
-            ? 'Request approved, but Lidarr could not add it'
-            : 'Request submitted for admin approval',
-      )
+      toast.success(requestOutcomeMessage(result))
     },
     onError: (err) => toast.error(errMsg(err)),
   })
@@ -78,9 +75,15 @@ export function ArtistDiscographyPage() {
     })
   }
 
-  function requestDiscography() {
+  function requestDiscography(scope: DiscographyScope) {
     if (!artistQuery.data || !mbid) return
-    submit.mutate({ kind: 'artist', artistMbid: mbid, artistName: artistQuery.data.artistName })
+    submit.mutate({
+      kind: 'artist',
+      artistMbid: mbid,
+      artistName: artistQuery.data.artistName,
+      monitorOption: scope,
+      confirmed: true,
+    })
     setConfirmDiscography(false)
   }
 
@@ -131,7 +134,7 @@ export function ArtistDiscographyPage() {
             disabled={submit.isPending}
           >
             <Plus size={14} aria-hidden="true" />
-            Request Whole Discography
+            Whole Discography...
           </Button>
         </div>
       )}
@@ -166,9 +169,7 @@ export function ArtistDiscographyPage() {
               key={album.id}
               className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
             >
-              <div className="w-10 h-10 rounded bg-bg flex items-center justify-center flex-shrink-0">
-                <Disc3 size={18} className="text-muted" />
-              </div>
+              <AlbumCover id={album.id} />
               <Link to={`/requests/album/${album.id}`} className="flex-1 min-w-0 hover:underline">
                 <p className="text-sm font-medium text-text truncate">{album.title}</p>
                 <p className="text-xs text-muted truncate">
@@ -193,7 +194,7 @@ export function ArtistDiscographyPage() {
                   onClick={() => requestAlbum(album)}
                   disabled={submit.isPending}
                   aria-label={`Request ${album.title}`}
-                  title="Request this album from Lidarr"
+                  title={trusted ? 'Download this album' : 'Ask an admin for this album'}
                 >
                   {submit.isPending && submit.variables?.releaseGroupMbid === album.id ? (
                     <Loader2 size={14} className="animate-spin" aria-hidden="true" />
@@ -208,15 +209,37 @@ export function ArtistDiscographyPage() {
         </div>
       )}
 
-      {confirmDiscography && artistQuery.data && (
-        <ConfirmDialog
-          title="Request Entire Discography?"
-          message={`This will monitor and download every album by ${artistQuery.data.artistName} -- not just one. It always needs admin approval, even for trusted accounts. Continue?`}
-          confirmLabel="Request Whole Discography"
+      {confirmDiscography && artistQuery.data && mbid && (
+        <DiscographyDialog
+          artistMbid={mbid}
+          artistName={artistQuery.data.artistName}
+          mode="request"
+          startsNow={admin}
           onConfirm={requestDiscography}
           onCancel={() => setConfirmDiscography(false)}
         />
       )}
     </div>
+  )
+}
+
+/** Cover from the Cover Art Archive, with the disc icon when there isn't one. */
+function AlbumCover({ id }: { id: string }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) {
+    return (
+      <div className="w-10 h-10 rounded bg-bg flex items-center justify-center flex-shrink-0">
+        <Disc3 size={18} className="text-muted" aria-hidden="true" />
+      </div>
+    )
+  }
+  return (
+    <img
+      src={`https://coverartarchive.org/release-group/${id}/front-250`}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="w-10 h-10 rounded object-cover flex-shrink-0 bg-bg"
+    />
   )
 }

@@ -100,7 +100,10 @@ describe('POST /api/v1/requests/:id/approve - whole-discography album-type restr
     const deps = makeDeps()
     const app = makeApp(deps)
 
-    const res = await app.request('/api/v1/requests/1/approve', { method: 'POST' })
+    const res = await app.request('/api/v1/requests/1/approve', {
+      method: 'POST',
+      body: JSON.stringify({ confirmed: true }),
+    })
 
     expect(res.status).toBe(200)
     expect(getReleaseGroups).toHaveBeenCalledWith(ARTIST_MBID)
@@ -140,6 +143,14 @@ describe('POST /api/v1/requests/:id/approve - whole-discography album-type restr
     )
   })
 
+  it('refuses a whole-discography approval that was not confirmed', async () => {
+    vi.mocked(getRequestById).mockResolvedValue(requestRow({ kind: 'artist' }) as never)
+    const app = makeApp(makeDeps())
+    const res = await app.request('/api/v1/requests/1/approve', { method: 'POST' })
+    expect(res.status).toBe(400)
+    expect(resolvePendingRequest).not.toHaveBeenCalled()
+  })
+
   it('falls back to an empty selection when MusicBrainz lookup fails, without throwing', async () => {
     const getReleaseGroups = vi.fn().mockRejectedValue(new Error('musicbrainz unreachable'))
     vi.mocked(createMusicBrainzClient).mockReturnValue({ getReleaseGroups } as never)
@@ -151,7 +162,10 @@ describe('POST /api/v1/requests/:id/approve - whole-discography album-type restr
     const deps = makeDeps()
     const app = makeApp(deps)
 
-    const res = await app.request('/api/v1/requests/1/approve', { method: 'POST' })
+    const res = await app.request('/api/v1/requests/1/approve', {
+      method: 'POST',
+      body: JSON.stringify({ confirmed: true }),
+    })
 
     expect(res.status).toBe(200)
     expect(buildAddOptions).toHaveBeenCalledWith(

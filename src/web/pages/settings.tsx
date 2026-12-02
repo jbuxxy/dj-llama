@@ -39,6 +39,7 @@ import { Input } from '../components/ui/input'
 import { Segmented } from '../components/ui/segmented'
 import { Select } from '../components/ui/select'
 import { Skeleton } from '../components/ui/skeleton'
+import { useMe } from '../hooks/use-me'
 import {
   ApiError,
   getCurrentUser,
@@ -123,8 +124,8 @@ function useSettingsNav(isAdmin: boolean): NavGroup[] {
       items: [
         {
           id: 'connections',
-          label: 'Connections',
-          description: 'Plex, Lidarr, AI and your accounts',
+          label: isAdmin ? 'Connections' : 'Account',
+          description: isAdmin ? 'Plex, AI, notifications and artwork' : 'Your Plex account',
           icon: Plug,
         },
         {
@@ -1218,36 +1219,15 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
           context before diving into individual connections, so it leads even
           before Plex. Remembered collapsed/expanded per user (see
           integration-capabilities.tsx), not a one-time dismissable hint. */}
-      <IntegrationCapabilities />
+      {isAdmin && <IntegrationCapabilities />}
 
       {/* Plex -- the account everyone actually signed in with, so it leads
           the tab rather than sitting buried under per-user connections. */}
       <PlexConnectionCard settings={settings} isAdmin={isAdmin} />
 
-      {/* Non-admins see the shared server connections read-only. */}
-      {!isAdmin ? (
-        <>
-          <ServiceCard
-            name="Lidarr"
-            status={settings.lidarrUrl ? 'connected' : 'not_configured'}
-            icon={<LidarrIcon />}
-          >
-            <p className="text-sm text-muted">Only admins can modify global settings.</p>
-          </ServiceCard>
-          <ServiceCard
-            name={aiProviderLabel}
-            status={settings.aiModel ? 'connected' : 'not_configured'}
-            icon={<AiProviderIcon provider={settings.aiProvider ?? 'anthropic'} />}
-          >
-            {settings.aiModel && (
-              <p className="text-sm text-text">
-                {settings.aiProvider} / {settings.aiModel}
-              </p>
-            )}
-            <p className="text-sm text-muted">Only admins can modify global settings.</p>
-          </ServiceCard>
-        </>
-      ) : (
+      {/* Server connections are the admin's business; members only see
+          their own Plex account here. */}
+      {isAdmin && (
         <>
           {/* Lidarr -- required, no toggle: the app has nothing to dispatch
               requests/recommendations to without it. */}
@@ -1608,10 +1588,9 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
 
           {/* Notification channels */}
           <NotificationChannelsCard settings={settings} isAdmin={isAdmin} onSaved={onSaved} />
+          <ArtworkCard settings={settings} isAdmin={isAdmin} />
         </>
       )}
-
-      <ArtworkCard settings={settings} isAdmin={isAdmin} />
     </div>
   )
 }
@@ -1801,6 +1780,7 @@ function DiscoveryTabInner({
   isAdmin: boolean
 }) {
   const queryClient = useQueryClient()
+  const { trusted } = useMe()
   const storedSeedRatio =
     (prefs.librarySeedRatio as number | undefined) ?? DEFAULT_PREFERENCES.librarySeedRatio
   const storedCooldown =
@@ -1828,12 +1808,7 @@ function DiscoveryTabInner({
         0.8,
     ),
   )
-  const [autoApproveMonitorOption, setAutoApproveMonitorOption] = useState<string>(
-    // Legacy 'none' (artist added unmonitored) is no longer offered.
-    prefs.autoApproveMonitorOption === 'all' || prefs.autoApproveMonitorOption === 'new'
-      ? prefs.autoApproveMonitorOption
-      : 'recommended',
-  )
+
   const [autoTuneWeights, setAutoTuneWeights] = useState(
     (prefs.autoTuneWeights as boolean | undefined) ?? false,
   )
@@ -1866,7 +1841,7 @@ function DiscoveryTabInner({
           : 0,
         autoApproveEnabled,
         autoApproveThreshold,
-        autoApproveMonitorOption: autoApproveMonitorOption as 'recommended' | 'all' | 'new',
+        autoApproveMonitorOption: 'recommended',
         historySourcesEnabled: { plex: plexHistoryEnabled },
         autoTuneWeights,
       })
@@ -1952,41 +1927,37 @@ function DiscoveryTabInner({
 
       <SimilaritySourcesCard settings={settings} isAdmin={isAdmin} />
 
-      <CollapsibleCard
-        title="Auto-Request"
-        subtitle="Send the strongest recommendations straight to Lidarr after each scan, no swiping needed."
-        headerExtra={
-          <Toggle
-            checked={autoApproveEnabled}
-            onChange={setAutoApproveEnabled}
-            label="Enable auto-request"
-          />
-        }
-      >
-        <div className={`divide-y divide-border ${autoApproveEnabled ? '' : 'opacity-50'}`}>
-          <SettingRow label="Only When DJ Llama Is">
-            <Segmented
-              label="Only When DJ Llama Is"
-              options={AUTO_APPROVE_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
-              value={autoApproveThreshold}
-              onChange={setAutoApproveThreshold}
-              stretch
+      {/* Only for people whose albums skip approval anyway: it downloads
+          without anyone looking. Always just the one recommended album. */}
+      {trusted && (
+        <CollapsibleCard
+          title="Auto-Request"
+          subtitle="After each scan, download the recommended album of your strongest picks, no swiping needed."
+          headerExtra={
+            <Toggle
+              checked={autoApproveEnabled}
+              onChange={setAutoApproveEnabled}
+              label="Enable auto-request"
             />
-          </SettingRow>
-          <SettingRow label="Monitor Mode" htmlFor="auto-approve-monitor">
-            <Select
-              id="auto-approve-monitor"
-              value={autoApproveMonitorOption}
-              onChange={(e) => setAutoApproveMonitorOption(e.target.value)}
-              className="sm:w-auto"
-            >
-              <option value="recommended">Just the Recommended Album</option>
-              <option value="all">Whole Artist: All Albums</option>
-              <option value="new">Whole Artist: Future Releases Only</option>
-            </Select>
-          </SettingRow>
-        </div>
-      </CollapsibleCard>
+          }
+        >
+          <div className={`divide-y divide-border ${autoApproveEnabled ? '' : 'opacity-50'}`}>
+            <SettingRow label="Only When DJ Llama Is">
+              <Segmented
+                label="Only When DJ Llama Is"
+                options={AUTO_APPROVE_PRESETS.map((p) => ({ value: p.value, label: p.label }))}
+                value={autoApproveThreshold}
+                onChange={setAutoApproveThreshold}
+                stretch
+              />
+            </SettingRow>
+          </div>
+          <p className="text-xs text-muted pt-2">
+            Whole discographies and new-release follows are never automatic; ask for those from an
+            artist's page.
+          </p>
+        </CollapsibleCard>
+      )}
 
       <div className="flex justify-end">
         <Button onClick={handleSave} disabled={saving}>
@@ -2073,12 +2044,14 @@ function ScheduleTab({ settings }: { settings: Settings }) {
   )
 }
 
-function SettingsHeader() {
+function SettingsHeader({ isAdmin }: { isAdmin: boolean }) {
   return (
     <div>
       <h1 className="text-2xl font-display tracking-wide text-text">Settings</h1>
       <p className="text-xs text-muted mt-0.5">
-        Your connections and discovery preferences, plus server administration.
+        {isAdmin
+          ? 'Your connections and discovery preferences, plus server administration.'
+          : 'Your account and what DJ Llama recommends to you.'}
       </p>
     </div>
   )
@@ -2134,7 +2107,7 @@ export function SettingsPage() {
   if (loading) {
     return (
       <div className="p-6 space-y-6 max-w-6xl mx-auto">
-        <SettingsHeader />
+        <SettingsHeader isAdmin={isAdmin} />
         <SettingsSkeleton />
       </div>
     )
@@ -2153,7 +2126,7 @@ export function SettingsPage() {
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto pb-24 md:pb-6">
-      <SettingsHeader />
+      <SettingsHeader isAdmin={isAdmin} />
       <div className={settingsLayoutClass}>
         <SettingsNav groups={navGroups} active={tab} onChange={handleTabChange} />
         <div className={`min-w-0 ${NARROW_TABS.has(tab) ? 'max-w-3xl' : ''}`}>

@@ -7,6 +7,10 @@ import type { ApprovalResponse } from './api'
  * success path); returns false after showing a partial/total-failure toast.
  */
 export function reportApprovalOutcome(res: ApprovalResponse): boolean {
+  if (res.awaitingApproval) {
+    toast.message('Sent to an admin to approve the download')
+    return true
+  }
   const summary = res.targetSummary
   if (summary && summary.total > 0 && summary.failed > 0) {
     const names = summary.failures.map((f) => f.name).join(', ')

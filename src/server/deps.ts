@@ -189,6 +189,11 @@ export interface DashboardDeps {
 
 export interface OptionalRouteDeps {
   playlistDeps?: PlaylistDeps
+  /**
+   * An admin approved a member playlist's missing-songs request: remember it
+   * and start fetching. False when the playlist no longer exists.
+   */
+  approvePlaylistDownloads?: (playlistId: number) => Promise<boolean>
   /** Built-in downloader (core/acquire/service.ts); absent in tests that don't need it. */
   downloaderService?: DownloaderService
 }

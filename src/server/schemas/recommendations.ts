@@ -24,6 +24,8 @@ export const updateRecommendationSchema = z.object({
   // the explicit "approve whole discography" action, distinct from the
   // primary per-album Approve button.
   expandToDiscography: z.boolean().optional(),
+  // An admin's whole-discography / follow approval is only fetched once confirmed.
+  confirmed: z.boolean().optional(),
   qualityProfileId: z.number().int().optional(),
   metadataProfileId: z.number().int().optional(),
   rootFolderId: z.number().int().optional(),

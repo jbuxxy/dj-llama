@@ -198,6 +198,7 @@ import {
 import {
   createRequest,
   findRequestForAlbum,
+  hasPlaylistRequest,
   listDispatchedUnconfirmedAlbumRequests,
   listRequestsForUser,
   resolveRequest,
@@ -232,6 +233,7 @@ import {
   libraryTracks,
   mergePreferences,
   type PlaylistConfig,
+  playlists as playlistsTable,
   recommendationBatches,
   recommendations,
   type TasteProfileCache,
@@ -240,6 +242,7 @@ import { waitForDatabase } from './db/wait'
 import { type AppDependencies, createApp } from './server'
 import { buildPipelineRun } from './server/helpers/pipeline-run'
 import { resolveUserPreferences } from './server/helpers/preferences'
+import { skipsApproval } from './server/routes/requests'
 
 // Job recording - initialized after DB setup, before createApp()
 let jobRecorder: import('./core/jobs/types').JobRecorder
@@ -1129,7 +1132,7 @@ async function autoRequestMissingPlaylistTracks(
   ownerId: number,
   playlistId: number,
   onProgress?: (message: string, current?: number, total?: number) => void,
-): Promise<{ missing: number; requested: number }> {
+): Promise<{ missing: number; requested: number; awaitingApproval?: boolean; songs?: boolean }> {
   const settings = await getSettings(db)
   const useDownloader = await downloaderService.isEnabled()
   if (!useDownloader && (!settings?.lidarrUrl || !settings?.lidarrApiKey)) {
@@ -1138,6 +1141,36 @@ async function autoRequestMissingPlaylistTracks(
 
   const missing = await listPlaylistMissingTracks(db, playlistId)
   if (missing.length === 0) return { missing: 0, requested: 0 }
+
+  // A member's playlist asks an admin once (one request for the playlist);
+  // once approved, every later sync fetches on its own. Admins, the owner
+  // and Auto-Approve users never ask.
+  const [playlistRow] = await db
+    .select({
+      name: playlistsTable.name,
+      coverUrl: playlistsTable.coverUrl,
+      approved: playlistsTable.missingDownloadsApproved,
+    })
+    .from(playlistsTable)
+    .where(eq(playlistsTable.id, playlistId))
+    .limit(1)
+  if (!playlistRow) return { missing: missing.length, requested: 0 }
+  const playlistOwner = await getUserById(db, ownerId)
+  if (!playlistOwner) return { missing: missing.length, requested: 0 }
+  if (!skipsApproval(playlistOwner) && !playlistRow.approved) {
+    if (!(await hasPlaylistRequest(db, playlistId))) {
+      await createRequest(db, {
+        requestedByUserId: ownerId,
+        kind: 'playlist',
+        artistMbid: '',
+        artistName: playlistRow.name,
+        albumTitle: `${missing.length} missing song${missing.length === 1 ? '' : 's'}`,
+        coverUrl: playlistRow.coverUrl ?? undefined,
+        sourcePlaylistId: playlistId,
+      })
+    }
+    return { missing: missing.length, requested: 0, awaitingApproval: true }
+  }
 
   // Built-in downloader: queue each missing song itself (original album
   // first, then the single) instead of resolving albums for Lidarr.
@@ -1167,7 +1200,7 @@ async function autoRequestMissingPlaylistTracks(
     console.log(
       `[downloader] playlist ${playlistId}: ${missing.length} missing, ${queued} newly queued`,
     )
-    return { missing: missing.length, requested: queued }
+    return { missing: missing.length, requested: queued, songs: true }
   }
 
   if (!settings?.lidarrUrl || !settings.lidarrApiKey)
@@ -1856,9 +1889,10 @@ function scheduleMissingTrackRequests(ownerId: number, playlistId: number, name:
         result.missing === 0
           ? { resultSummary: 'Nothing missing', current: undefined, total: undefined }
           : {
-              resultSummary:
-                result.requested > 0
-                  ? `Requested ${result.requested} album${result.requested === 1 ? '' : 's'} for ${result.missing} missing song${result.missing === 1 ? '' : 's'}`
+              resultSummary: result.awaitingApproval
+                ? `${result.missing} missing song${result.missing === 1 ? '' : 's'}, waiting for an admin to OK downloading them`
+                : result.requested > 0
+                  ? `${result.songs ? 'Queued' : 'Requested'} ${result.requested} ${result.songs ? 'download' : 'album'}${result.requested === 1 ? '' : 's'} for ${result.missing} missing song${result.missing === 1 ? '' : 's'}`
                   : `${result.missing} missing song${result.missing === 1 ? '' : 's'}, nothing new to request`,
               resultHref: `/playlists/${playlistId}`,
               current: undefined,
@@ -3060,6 +3094,16 @@ const appDeps: AppDependencies = {
     getJobHealth: (nextRun) => jobQueries.getJobHealth(db, nextRun),
   },
   getEnabledTargetsForUser: () => getEnabledTargets(),
+  approvePlaylistDownloads: async (playlistId) => {
+    const [row] = await db
+      .update(playlistsTable)
+      .set({ missingDownloadsApproved: true })
+      .where(eq(playlistsTable.id, playlistId))
+      .returning({ userId: playlistsTable.userId, name: playlistsTable.name })
+    if (!row?.userId) return false
+    scheduleMissingTrackRequests(row.userId, playlistId, row.name)
+    return true
+  },
   playlistDeps: {
     db,
     playlistScheduler,

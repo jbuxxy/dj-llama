@@ -11,6 +11,7 @@ vi.mock('@/web/lib/api', async (importOriginal) => {
   return {
     ...actual,
     getAlbums: vi.fn().mockResolvedValue([]),
+    getCurrentUser: vi.fn().mockResolvedValue({ id: 1, username: 'admin', isAdmin: true }),
     getUserPreferences: vi.fn().mockResolvedValue({ dismissedHints: [] }),
     updateUserPreferences: vi.fn().mockResolvedValue({}),
   }
@@ -75,7 +76,7 @@ describe('TodaysPick', () => {
     expect(screen.queryByText('Add to Spotify playlist')).not.toBeInTheDocument()
   })
 
-  it('shows popular albums in the approve menu when monitoring options are available', () => {
+  it('shows popular albums in the approve menu when monitoring options are available', async () => {
     renderWithQuery(
       <TodaysPick
         rec={rec}
@@ -89,8 +90,9 @@ describe('TodaysPick', () => {
       />,
     )
 
-    fireEvent.click(screen.getByLabelText('Monitoring options'))
+    fireEvent.click(screen.getByLabelText('Download options'))
 
-    expect(screen.getByText('Popular Albums')).toBeInTheDocument()
+    // Album picks are for people whose albums skip approval (here: an admin).
+    expect(await screen.findByText('Top 3 Albums')).toBeInTheDocument()
   })
 })

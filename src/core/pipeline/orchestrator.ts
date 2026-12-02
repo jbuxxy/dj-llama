@@ -696,10 +696,9 @@ export class PipelineOrchestrator extends EventEmitter {
       if (prefs.autoApproveEnabled && deps.autoApproveDeps) {
         const autoConfig = {
           threshold: prefs.autoApproveThreshold ?? 0.8,
-          monitorOption:
-            prefs.autoApproveMonitorOption === 'all' || prefs.autoApproveMonitorOption === 'new'
-              ? prefs.autoApproveMonitorOption
-              : ('recommended' as const),
+          // Only ever the one recommended album: whole discographies and
+          // follows are a deliberate, confirmed choice, never automatic.
+          monitorOption: 'recommended' as const,
           qualityProfileId: prefs.qualityProfileId,
           metadataProfileId: prefs.metadataProfileId,
           rootFolderId: prefs.rootFolderId,

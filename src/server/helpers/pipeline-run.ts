@@ -4,6 +4,7 @@ import { buildSimilarityProviders } from '@/core/similarity/providers'
 import { getUserConnections } from '@/db/queries/users'
 import type { AppDependencies } from '@/server'
 import { resolveUserPreferences, withGlobalLidarrDefaults } from '@/server/helpers/preferences'
+import { skipsApproval } from '@/server/routes/requests'
 
 /**
  * Everything one discovery run needs for one user. Shared by the "Run scan"
@@ -46,13 +47,17 @@ export async function buildPipelineRun(
       deps.updateRecommendationStatus(id, status, extra),
   }
 
+  // Auto-Request downloads without anyone reviewing it, so it's only for
+  // users who skip approval anyway (admins, owner, Auto-Approve).
+  const mayAutoRequest = skipsApproval(user)
+
   return {
     db: deps.storeDb,
     settings: { ...settings, preferences: userPreferences },
     userId,
     providerRegistry: deps.providerRegistry,
     userConnections,
-    autoApproveDeps,
+    autoApproveDeps: mayAutoRequest ? autoApproveDeps : null,
     librarySync: deps.librarySync,
     jobRecorder: deps.jobRecorder,
     getUserById: deps.getUserById,

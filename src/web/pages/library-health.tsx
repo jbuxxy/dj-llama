@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { HealthCheckCard } from '../components/health-check-card'
 import { LibraryFirstSyncBanner } from '../components/library-first-sync-banner'
@@ -148,7 +149,15 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
   )
 
   const scanning = healthQuery.data?.scanning ?? false
-  const checks: HealthCheckResult[] = healthQuery.data?.checks ?? []
+  // While the built-in downloader runs things, Lidarr's monitoring no longer
+  // decides what gets fetched, so its "not searching" / "monitored but no
+  // files" checks don't apply. Download problems show on the Requests page.
+  const downloaderOn =
+    (settingsQuery.data as { downloaderEnabled?: boolean } | undefined)?.downloaderEnabled === true
+  const LIDARR_ONLY = new Set(['missing-albums', 'unsearched-requests'])
+  const checks: HealthCheckResult[] = (healthQuery.data?.checks ?? []).filter(
+    (c) => !downloaderOn || !LIDARR_ONLY.has(c.id),
+  )
   const lastCompletedAt = healthQuery.data?.lastCompletedAt ?? null
   const syncIntervalHours = healthQuery.data?.syncIntervalHours ?? 6
   const stats: LibraryStats | undefined = statsQuery.data
@@ -193,6 +202,17 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
           {scanning || syncMutation.isPending ? 'Syncing...' : 'Sync Now'}
         </button>
       </div>
+
+      {downloaderOn && (
+        <p className="text-xs text-muted">
+          The built-in downloader is on, so Lidarr's monitoring checks are hidden. Downloads that
+          need attention are on the{' '}
+          <Link to="/requests" className="text-accent hover:underline">
+            Requests
+          </Link>{' '}
+          page.
+        </p>
+      )}
 
       {/* Health checks */}
       <div className="space-y-3">

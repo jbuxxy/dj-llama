@@ -24,6 +24,10 @@ export const createRequestSchema = z
     releaseGroupMbid: mbidSchema.optional(),
     albumTitle: z.string().min(1).max(500).optional(),
     coverUrl: z.string().url().max(2000).optional(),
+    // kind = 'artist': the whole discography ('all') or new releases only ('new').
+    monitorOption: z.enum(['all', 'new']).optional(),
+    // An admin's own discography/follow is fetched right away only once confirmed.
+    confirmed: z.boolean().optional(),
   })
   .refine((v) => v.kind !== 'album' || (v.releaseGroupMbid && v.albumTitle), {
     message: 'releaseGroupMbid and albumTitle are required when kind is "album"',
