@@ -6,6 +6,7 @@ import { isCatalogId } from '@/core/catalog/ids'
 import { decryptChannelSecrets, safeCompare } from '@/core/crypto'
 import { activityTracker } from '@/core/jobs/activity'
 import { dispatch, logDispatchFailures } from '@/core/notifications'
+import { refillDiscover } from '@/core/recommendations/discover-queue'
 import {
   deriveDispatchStatus,
   dispatchToTargets,
@@ -22,6 +23,7 @@ import {
   type MonitorOption,
   PopularAlbumsError,
 } from '@/server/helpers/add-options'
+import { resolveUserPreferences } from '@/server/helpers/preferences'
 import { apiError, problem } from '@/server/helpers/problem'
 import {
   bulkRecommendationSchema,
@@ -71,6 +73,21 @@ function isOwned(rec: { userId?: number | null }, callerId?: number): boolean {
 
 export function recommendationRoutes(deps: AppDependencies) {
   const router = new Hono<HonoEnv>()
+
+  // A decision frees a Discover slot: refill it from expired picks that have
+  // been away long enough (core/recommendations/discover-queue.ts).
+  router.use('/api/v1/recommendations/*', async (c, next) => {
+    await next()
+    const userId = c.get('userId')
+    if (!userId || c.req.method === 'GET' || !c.res.ok) return
+    void (async () => {
+      const settings = await deps.getSettings()
+      const prefs = mergePreferences(
+        await resolveUserPreferences(deps.db, settings?.preferences ?? null, userId),
+      )
+      await refillDiscover(deps.db, userId, prefs)
+    })().catch((err: unknown) => console.warn('[discover] refill failed:', errMsg(err)))
+  })
 
   // Missing and non-owned both 404 (don't leak ownership); on failure returns the Response to return as-is.
   const loadOwnedRecommendation = async (

@@ -50,6 +50,15 @@ export interface StoreDb {
   }) => Promise<void>
 
   getRejectedMbids: (cooldownDays: number) => Promise<Set<string>>
+  /** Discover's cap (core/recommendations/discover-queue.ts); absent = no cap. */
+  freeDiscoverSlots?: (
+    userId: number,
+    prefs: import('@/core/recommendations/discover-queue').DiscoverQueuePrefs,
+  ) => Promise<number>
+  refillDiscover?: (
+    userId: number,
+    prefs: import('@/core/recommendations/discover-queue').DiscoverQueuePrefs,
+  ) => Promise<number>
 
   getBlockedMbids: (userId: number) => Promise<Set<string>>
 

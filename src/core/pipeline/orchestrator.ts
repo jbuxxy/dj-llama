@@ -699,11 +699,22 @@ export class PipelineOrchestrator extends EventEmitter {
           .join(', ')}`,
       )
 
+      // Discover holds a limited number of undecided picks: only the best
+      // that fit are kept (the rest can turn up again in a later scan).
+      const freeSlots =
+        (await db.freeDiscoverSlots?.(deps.userId, prefs)) ?? Number.POSITIVE_INFINITY
+      const kept = [...filtered].sort((a, b) => b.score - a.score).slice(0, freeSlots)
+      if (kept.length < filtered.length) {
+        console.log(
+          `[pipeline] Discover has room for ${kept.length} of ${filtered.length} new picks`,
+        )
+      }
+
       this.emit('progress', {
         stage: 'store',
-        message: `Saving ${filtered.length} recommendations...`,
+        message: `Saving ${kept.length} recommendations...`,
       })
-      const batchId = await store(filtered, db, {
+      const batchId = await store(kept, db, {
         userId: deps.userId,
       })
 
@@ -728,12 +739,16 @@ export class PipelineOrchestrator extends EventEmitter {
         }
       }
 
+      // Room left (a quiet scan, or auto-approved picks): bring back
+      // expired picks that have been away long enough.
+      await db.refillDiscover?.(deps.userId, prefs)
+
       // Fire-and-forget notification dispatch
       dispatch(decryptChannelSecrets(prefs.channels ?? []), 'batch_complete', {
         event: 'batch_complete',
         batchId,
-        stats: { discovered: scored.length, added: filtered.length, failed: 0 },
-        message: `Scan complete: ${filtered.length} new recommendations found.`,
+        stats: { discovered: scored.length, added: kept.length, failed: 0 },
+        message: `Scan complete: ${kept.length} new recommendations found.`,
         timestamp: new Date().toISOString(),
       })
         .then(logDispatchFailures)
@@ -743,7 +758,7 @@ export class PipelineOrchestrator extends EventEmitter {
       // which always goes to the global admin channels. This goes to the run's own
       // user's own channels (see auth.ts's /api/v1/auth/me/preferences), since a
       // recommendation batch is inherently addressed to one person, not a broadcast.
-      if (filtered.length > 0 && deps.getUserById) {
+      if (kept.length > 0 && deps.getUserById) {
         deps
           .getUserById(deps.userId)
           .then((user) => {
@@ -753,8 +768,8 @@ export class PipelineOrchestrator extends EventEmitter {
             return dispatch(userChannels, 'recommendations_available', {
               event: 'recommendations_available',
               batchId,
-              count: filtered.length,
-              message: `Scan complete: ${filtered.length} new recommendations found.`,
+              count: kept.length,
+              message: `Scan complete: ${kept.length} new recommendations found.`,
               timestamp: new Date().toISOString(),
             })
           })
@@ -764,7 +779,7 @@ export class PipelineOrchestrator extends EventEmitter {
 
       this.emit('progress', {
         stage: 'complete',
-        message: `Done! ${filtered.length} new recommendations found.`,
+        message: `Done! ${kept.length} new recommendations found.`,
       })
 
       if (jobId != null && deps.jobRecorder) {
@@ -772,8 +787,8 @@ export class PipelineOrchestrator extends EventEmitter {
           metadata: {
             trigger: deps.trigger ?? 'manual',
             artistsDiscovered: scored.length,
-            artistsStored: filtered.length,
-            artistsFiltered: scored.length - filtered.length,
+            artistsStored: kept.length,
+            artistsFiltered: scored.length - kept.length,
             ...(tasteProfile.genreCoverage ? { genreCoverage: tasteProfile.genreCoverage } : {}),
             ...(() => {
               const usage = sumUsage(aiProvider?.lastUsage, trackAi?.lastUsage)

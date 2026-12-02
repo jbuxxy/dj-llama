@@ -81,6 +81,8 @@ export const preferencesSchema = z.object({
   scoreThreshold: z.number().min(0).max(1).optional(),
   scoringWeights: scoringWeightsSchema.optional(),
   rejectionCooldownDays: z.number().int().min(0).optional(),
+  maxPendingRecommendations: z.number().int().min(5).max(100).optional(),
+  pendingExpiryDays: z.number().int().min(7).max(365).optional(),
   topArtistsLimit: z.number().int().min(1).optional(),
   librarySeedRatio: z.number().min(0).max(1).optional(),
   webhookUrl: z.string().optional(),

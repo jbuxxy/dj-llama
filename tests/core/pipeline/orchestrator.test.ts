@@ -109,6 +109,8 @@ const defaultSettings = {
       popularity: 0.0,
     },
     rejectionCooldownDays: 90,
+    maxPendingRecommendations: 20,
+    pendingExpiryDays: 30,
     topArtistsLimit: 30,
     librarySeedRatio: 0.3,
   },
@@ -434,6 +436,37 @@ describe('PipelineOrchestrator', () => {
       userId: 1,
     })
     expect(result).toEqual({ batchId: 42 })
+  })
+
+  it('stores only the best picks that fit on Discover, then refills', async () => {
+    // biome-ignore lint/style/noNonNullAssertion: fixture
+    const base = scored[0]!
+    const many = [
+      { ...base, mbid: 'low', score: 0.6 },
+      { ...base, mbid: 'high', score: 0.9 },
+      { ...base, mbid: 'mid', score: 0.75 },
+    ]
+    mockFilter.mockReturnValue(many)
+    const db = {
+      ...makeDb(),
+      freeDiscoverSlots: vi.fn(async () => 2),
+      refillDiscover: vi.fn(async () => 0),
+    }
+
+    await orchestrator.run({
+      db,
+      settings: defaultSettings,
+      providerRegistry,
+      catalogResolver,
+      librarySync: { syncForUser },
+      userId: 1,
+    })
+
+    expect(mockStore.mock.calls.at(-1)?.[0].map((c: { mbid: string }) => c.mbid)).toEqual([
+      'high',
+      'mid',
+    ])
+    expect(db.refillDiscover).toHaveBeenCalledWith(1, expect.anything())
   })
 
   it('emits error event and rethrows on stage failure', async () => {

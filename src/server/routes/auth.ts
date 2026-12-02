@@ -34,6 +34,8 @@ const ALLOWED_PREF_KEYS = new Set([
   'scoreThreshold',
   'scoringWeights',
   'rejectionCooldownDays',
+  'maxPendingRecommendations',
+  'pendingExpiryDays',
   'topArtistsLimit',
   'librarySeedRatio',
   'scheduleCron',

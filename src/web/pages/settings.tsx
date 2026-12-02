@@ -1842,6 +1842,13 @@ function DiscoveryTabInner({
     (prefs.historySourcesEnabled as Preferences['historySourcesEnabled']) ?? {}
   const [plexHistoryEnabled, setPlexHistoryEnabled] = useState(historySourcesEnabled.plex !== false)
   const [rejectionCooldown, setRejectionCooldown] = useState(String(storedCooldown))
+  const storedMaxPending =
+    (prefs.maxPendingRecommendations as number | undefined) ??
+    DEFAULT_PREFERENCES.maxPendingRecommendations
+  const storedExpiry =
+    (prefs.pendingExpiryDays as number | undefined) ?? DEFAULT_PREFERENCES.pendingExpiryDays
+  const [maxPending, setMaxPending] = useState(String(storedMaxPending))
+  const [pendingExpiry, setPendingExpiry] = useState(String(storedExpiry))
   const [autoApproveEnabled, setAutoApproveEnabled] = useState(
     (prefs.autoApproveEnabled as boolean | undefined) ?? false,
   )
@@ -1870,6 +1877,11 @@ function DiscoveryTabInner({
   async function handleSave() {
     setSaving(true)
     const cooldownDays = Number.parseInt(rejectionCooldown, 10)
+    // Clamped to what the server accepts (schemas/settings.ts).
+    const clampInt = (raw: string, fallback: number, min: number, max: number) => {
+      const n = Number.parseInt(raw, 10)
+      return Number.isNaN(n) ? fallback : Math.min(max, Math.max(min, n))
+    }
     try {
       await updateUserPreferences({
         scoreThreshold,
@@ -1879,6 +1891,8 @@ function DiscoveryTabInner({
         rejectionCooldownDays: Number.isNaN(cooldownDays)
           ? storedCooldown
           : Math.max(0, cooldownDays),
+        maxPendingRecommendations: clampInt(maxPending, storedMaxPending, 5, 100),
+        pendingExpiryDays: clampInt(pendingExpiry, storedExpiry, 7, 365),
         librarySeedRatio: libraryMix
           ? storedSeedRatio > 0
             ? storedSeedRatio
@@ -1962,6 +1976,39 @@ function DiscoveryTabInner({
                 min={0}
                 value={rejectionCooldown}
                 onChange={(e) => setRejectionCooldown(e.target.value)}
+                className="w-20 text-right"
+              />
+              <span className="text-sm text-muted">days</span>
+            </div>
+          </SettingRow>
+          <SettingRow
+            label="Max Picks Waiting"
+            help="Discover holds at most this many picks you haven't decided on. Scans only fill the open spots."
+            htmlFor="max-pending-picks"
+          >
+            <Input
+              id="max-pending-picks"
+              type="number"
+              min={5}
+              max={100}
+              value={maxPending}
+              onChange={(e) => setMaxPending(e.target.value)}
+              className="w-20 text-right"
+            />
+          </SettingRow>
+          <SettingRow
+            label="Picks Expire After"
+            help="Picks left undecided this long leave Discover. It isn't a rejection: they can come back a couple of weeks later when there's room."
+            htmlFor="pick-expiry"
+          >
+            <div className="flex items-center gap-2">
+              <Input
+                id="pick-expiry"
+                type="number"
+                min={7}
+                max={365}
+                value={pendingExpiry}
+                onChange={(e) => setPendingExpiry(e.target.value)}
                 className="w-20 text-right"
               />
               <span className="text-sm text-muted">days</span>

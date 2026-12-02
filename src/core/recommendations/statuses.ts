@@ -6,6 +6,8 @@ export const VALID_STATUSES = [
   'add_failed',
   'duplicate',
   'queued',
+  // Left Discover undecided (see expireStalePicks); may come back later.
+  'expired',
 ] as const
 
 export type ValidStatus = (typeof VALID_STATUSES)[number]

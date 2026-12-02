@@ -96,6 +96,7 @@ import { AiBudgetExceededError, createBudgetGuard } from './core/providers/budge
 import { buildAlbumResolutionPrompt, buildTasteProfilePrompt } from './core/providers/prompt'
 import { createDefaultRegistry } from './core/providers/registry'
 import { realtimeBroker } from './core/realtime/broker'
+import { freeDiscoverSlots, refillDiscover } from './core/recommendations/discover-queue'
 import { searchTrackAlbums } from './core/search/track-albums'
 import { setSessionStore } from './core/sessions'
 import { dispatchToTargets, isTargetSuccess } from './core/targets/dispatch'
@@ -385,6 +386,8 @@ const storeDb: StoreDb = {
     })
   },
   getRejectedMbids: (cooldownDays) => getRejectedArtistMbids(db, cooldownDays),
+  freeDiscoverSlots: (userId, prefs) => freeDiscoverSlots(db, userId, prefs),
+  refillDiscover: (userId, prefs) => refillDiscover(db, userId, prefs),
   getBlockedMbids: (userId) => getBlockedArtistMbids(db, userId),
   getFeedbackHistory: (userId) => getGenreFeedbackHistory(db, userId),
   lookupArtistMetadata: (name) => lookupByName(db, name),
@@ -2875,6 +2878,22 @@ async function crawlAudioFeatures(): Promise<void> {
   }
 }
 
+// Nightly: expire each user's stale Discover picks and refill from expired
+// ones that have been away long enough, even on days nothing else runs.
+async function tidyAllDiscoverQueues(): Promise<void> {
+  const settings = await getSettings(db)
+  for (const user of await listUsers(db)) {
+    try {
+      const prefs = mergePreferences(
+        await resolveUserPreferences(db, settings?.preferences ?? null, user.id),
+      )
+      await refillDiscover(db, user.id, prefs)
+    } catch (err) {
+      console.warn(`[discover] tidy for user ${user.id} failed:`, errMsg(err))
+    }
+  }
+}
+
 // Nightly, after the history backfill: label recommendations that stuck (or
 // didn't) and refit each user's learned scoring weights.
 async function updateAllOutcomes(): Promise<void> {
@@ -3397,12 +3416,16 @@ const server = serve({ fetch: app.fetch, port })
       if (isMaintenance()) return
       await backfillListeningHistory()
       await updateAllOutcomes()
+      await tidyAllDiscoverQueues()
       await crawlAudioFeatures()
     })
     // First run soon after boot, so a fresh install has history before the night.
     setTimeout(() => {
       if (!isMaintenance()) void backfillListeningHistory()
     }, 120_000)
+    setTimeout(() => {
+      if (!isMaintenance()) void tidyAllDiscoverQueues()
+    }, 150_000)
 
     // Start scheduled notification digest (no-op until digestCron is configured)
     digestNotifierCron = await startDigestNotifier(buildDigestDeps())

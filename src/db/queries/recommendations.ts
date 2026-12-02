@@ -7,6 +7,8 @@ import {
   gte,
   inArray,
   isNull,
+  lt,
+  ne,
   or,
   type SQL,
   sql,
@@ -22,8 +24,10 @@ import {
   recommendationBatches,
   recommendations,
 } from '@/db/schema'
-import { createAlbumBlock } from './album-blocks'
+import { createAlbumBlock, getBlockedAlbumKeys } from './album-blocks'
+import { getBlockedMbids } from './artist-blocks'
 import { notifyUsers } from './change-events'
+import { findOwnedAlbumsByName } from './library-ownership'
 
 type RecommendationRow = typeof recommendations.$inferSelect
 type ArtistRow = typeof artists.$inferSelect
@@ -558,4 +562,117 @@ export async function getExistingAlbumReleaseGroupMbids(
     .from(recommendations)
     .where(and(...conditions))
   return new Set(rows.map((r) => r.rg).filter((rg): rg is string => Boolean(rg)))
+}
+
+// --- Discover queue: a cap on undecided picks, and expiry ------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000
+/** How long an expired pick stays away before it can come back. */
+export const EXPIRED_PICK_COOLDOWN_DAYS = 14
+
+/**
+ * Undecided picks older than `days` leave Discover as 'expired'. Not a
+ * rejection: no cooldown on the artist, nothing learned from it.
+ */
+export async function expireStalePicks(
+  db: Database,
+  days: number,
+  userId?: number,
+): Promise<number> {
+  const conditions: SQL[] = [
+    eq(recommendations.status, 'pending'),
+    lt(recommendations.createdAt, new Date(Date.now() - days * DAY_MS)),
+  ]
+  if (userId !== undefined) conditions.push(eq(recommendations.userId, userId))
+  const rows = await db
+    .update(recommendations)
+    .set({ status: 'expired' })
+    .where(and(...conditions))
+    .returning({ id: recommendations.id })
+  return rows.length
+}
+
+export async function countPendingPicks(db: Database, userId: number): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(recommendations)
+    .where(and(eq(recommendations.userId, userId), eq(recommendations.status, 'pending')))
+  return row?.n ?? 0
+}
+
+/**
+ * Bring back up to `slots` expired picks, best score first, once they've
+ * been away long enough -- skipping any whose album is now owned, blocked,
+ * or back on Discover another way. Returns how many came back.
+ */
+export async function reviveExpiredPicks(
+  db: Database,
+  userId: number,
+  slots: number,
+  expiryDays: number,
+): Promise<number> {
+  if (slots <= 0) return 0
+  const awaySince = new Date(Date.now() - (expiryDays + EXPIRED_PICK_COOLDOWN_DAYS) * DAY_MS)
+  const candidates = await db
+    .select({
+      id: recommendations.id,
+      rg: recommendations.recommendedReleaseGroupId,
+      title: recommendations.recommendedReleaseGroupTitle,
+      artistName: artists.name,
+      artistMbid: artists.mbid,
+    })
+    .from(recommendations)
+    .innerJoin(artists, eq(recommendations.artistId, artists.id))
+    .where(
+      and(
+        eq(recommendations.userId, userId),
+        eq(recommendations.status, 'expired'),
+        eq(recommendations.kind, 'album'),
+        lt(recommendations.createdAt, awaySince),
+      ),
+    )
+    .orderBy(desc(recommendations.score))
+    .limit(slots * 3)
+  if (candidates.length === 0) return 0
+
+  const rgs = candidates.map((c) => c.rg).filter((rg): rg is string => !!rg)
+  const [live, blockedAlbums, blockedArtists, owned] = await Promise.all([
+    rgs.length > 0
+      ? db
+          .select({ rg: recommendations.recommendedReleaseGroupId })
+          .from(recommendations)
+          .where(
+            and(
+              eq(recommendations.userId, userId),
+              ne(recommendations.status, 'expired'),
+              inArray(recommendations.recommendedReleaseGroupId, rgs),
+            ),
+          )
+      : [],
+    getBlockedAlbumKeys(db, userId),
+    getBlockedMbids(db, userId),
+    findOwnedAlbumsByName(
+      db,
+      candidates.map((c) => ({ id: String(c.id), artistName: c.artistName, title: c.title ?? '' })),
+    ),
+  ])
+  const liveRgs = new Set(live.map((r) => r.rg))
+  const ids = candidates
+    .filter(
+      (c) =>
+        c.rg &&
+        !liveRgs.has(c.rg) &&
+        !blockedAlbums.has(c.rg) &&
+        !(c.artistMbid && blockedArtists.has(c.artistMbid)) &&
+        !owned.has(String(c.id)),
+    )
+    .slice(0, slots)
+    .map((c) => c.id)
+  if (ids.length === 0) return 0
+  // A fresh createdAt restarts its expiry clock.
+  await db
+    .update(recommendations)
+    .set({ status: 'pending', createdAt: new Date() })
+    .where(inArray(recommendations.id, ids))
+  return ids.length
 }

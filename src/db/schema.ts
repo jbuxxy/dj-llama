@@ -914,6 +914,10 @@ export type Preferences = {
     semantic?: number
   }
   rejectionCooldownDays: number
+  /** Most undecided Discover picks at once; scans only refill up to it. */
+  maxPendingRecommendations: number
+  /** Undecided picks leave Discover after this many days (they can come back later). */
+  pendingExpiryDays: number
   topArtistsLimit: number
   librarySeedRatio: number // 0-1: fraction of seed artists from Lidarr library
   webhookUrl?: string
@@ -978,6 +982,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
     popularity: 0.0,
   },
   rejectionCooldownDays: 90,
+  maxPendingRecommendations: 20,
+  pendingExpiryDays: 30,
   topArtistsLimit: 30,
   librarySeedRatio: 0.3,
   autoApproveEnabled: false,

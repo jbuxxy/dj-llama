@@ -14,7 +14,7 @@ import { matchKeyFor } from '@/core/catalog/match'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { getMetadataLookupClient } from '@/core/clients/skyhook'
 import { decryptChannelSecrets } from '@/core/crypto'
-import { normalizeAlbumTitle, normalizeArtistName } from '@/core/library/normalize'
+import { normalizeAlbumTitle } from '@/core/library/normalize'
 import { dispatch, logDispatchFailures } from '@/core/notifications/registry'
 import type { WebhookPayload } from '@/core/notifications/types'
 import { realtimeBroker } from '@/core/realtime/broker'
@@ -23,6 +23,7 @@ import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
 import { findOwnedTrack } from '@/db/queries/downloads'
+import { findOwnedAlbumsByName } from '@/db/queries/library-ownership'
 import {
   createRequest,
   dismissAllRequests,
@@ -221,38 +222,7 @@ async function artistNameForMbid(db: Database, mbid: string): Promise<string | n
   return meta?.artistName ?? null
 }
 
-/**
- * Which of these catalog albums are already in the library, matched by
- * artist name and album title against every synced source (Plex, the music
- * folder, Lidarr). Returns their ids.
- */
-export async function findOwnedAlbumsByName(
-  db: Database,
-  albums: Array<{ id: string; artistName: string; title: string }>,
-): Promise<Set<string>> {
-  if (albums.length === 0) return new Set()
-  const names = [...new Set(albums.map((a) => normalizeArtistName(a.artistName)))]
-  const rows = await db
-    .select({ artist: libraryArtists.nameNormalized, title: libraryAlbums.titleNormalized })
-    .from(libraryAlbums)
-    .innerJoin(
-      libraryArtists,
-      and(
-        eq(libraryArtists.source, libraryAlbums.source),
-        eq(libraryArtists.sourceArtistId, libraryAlbums.sourceArtistId),
-        sql`${libraryArtists.userId} IS NOT DISTINCT FROM ${libraryAlbums.userId}`,
-      ),
-    )
-    .where(inArray(libraryArtists.nameNormalized, names))
-  const have = new Set(rows.map((r) => `${r.artist}::${r.title}`))
-  return new Set(
-    albums
-      .filter((a) =>
-        have.has(`${normalizeArtistName(a.artistName)}::${normalizeAlbumTitle(a.title)}`),
-      )
-      .map((a) => a.id),
-  )
-}
+export { findOwnedAlbumsByName }
 
 /** Dispatch a request to every enabled target that supports its kind, mirroring recommendation approval. */
 async function dispatchRequest(
