@@ -41,12 +41,6 @@ export type LocalTrack = {
   skipRate?: number
 }
 
-export type MBRecording = {
-  id: string
-  title: string
-  isrcs?: string[]
-}
-
 export type TrackResolverDeps = {
   spotifySearch?: (query: string, limit?: number) => Promise<SpotifySearchResult[]>
   deezerSearch?: (query: string, limit?: number) => Promise<DeezerTrackSearchResult[]>
@@ -54,7 +48,6 @@ export type TrackResolverDeps = {
   // Library-wide title search (seasonal playlists): substring match on the
   // track title across every artist, not just one artist's catalog.
   plexTitleSearch?: (query: string) => Promise<LocalTrack[]>
-  musicbrainzRecordings?: (artistMbid: string) => Promise<MBRecording[]>
   // DJ ordering (core/audio + sequence.ts): reorders a finished track list
   // by key/tempo/energy, analyzing what it can within a time budget. Absent
   // when Plex isn't connected.

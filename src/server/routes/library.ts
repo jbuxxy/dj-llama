@@ -1,13 +1,12 @@
 import { Hono } from 'hono'
 import { activityTracker } from '@/core/jobs/activity'
-import type { AlbumCoverage } from '@/core/library/album-coverage'
 import type { LibraryHealthService } from '@/core/library/health'
 import { reconcileFulfillment } from '@/core/library/reconcile-fulfillment'
 import type { SkyHookWarmer } from '@/core/library/skyhook-warmer'
 import type { LibrarySyncStore } from '@/core/library/store'
 import { SOURCE_NOT_CONFIGURED_ERROR, type SyncOrchestrator } from '@/core/library/sync'
 import type { HealthCheckId } from '@/core/library/types'
-import { errMsg, isValidMbid, logAndSanitize } from '@/core/validation'
+import { errMsg, logAndSanitize } from '@/core/validation'
 import type { Database } from '@/db'
 import { apiError } from '@/server/helpers/problem'
 import { requireAdmin, requireSessionUser } from '@/server/helpers/require-user'
@@ -40,9 +39,6 @@ type LibraryRouteDeps = {
     lidarrUrl?: string | null
     lidarrApiKey?: string | null
   } | null>
-  albumCoverage: {
-    getCoverageForArtist: (userId: number, artistMbid: string) => Promise<AlbumCoverage>
-  }
   getUserById: (id: number) => Promise<{ isAdmin: boolean } | null>
 }
 
@@ -201,17 +197,6 @@ export function libraryRoutes(deps: LibraryRouteDeps) {
     if (!auth.ok) return auth.response
     const items = await deps.librarySyncStore.listUnreconciledForUser(auth.userId)
     return c.json({ items })
-  })
-
-  app.get('/api/v1/library/album-coverage/:artistMbid', async (c) => {
-    const auth = requireSessionUser(c)
-    if (!auth.ok) return auth.response
-    const artistMbid = c.req.param('artistMbid')
-    if (!isValidMbid(artistMbid)) {
-      return apiError(c, 400, 'artistMbid must be a valid UUID')
-    }
-    const coverage = await deps.albumCoverage.getCoverageForArtist(auth.userId, artistMbid)
-    return c.json(coverage)
   })
 
   app.get('/api/v1/library/unreconciled-albums', async (c) => {

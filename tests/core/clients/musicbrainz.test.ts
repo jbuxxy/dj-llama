@@ -1,12 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  createMusicBrainzClient,
-  type MBArtist,
-  type MBRelation,
-  type MBSearchResult,
-  parseYear,
-} from '@/core/clients/musicbrainz'
+import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { VERSION } from '@/version'
 
 // ---------------------------------------------------------------------------
@@ -45,72 +39,12 @@ const USER_AGENT = `DJLlama/${VERSION} (https://github.com/jbuxxy/dj-llama)`
 
 const MOCK_ARTIST_MBID = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
 
-const MOCK_ARTIST_RESPONSE: MBArtist = {
-  id: MOCK_ARTIST_MBID,
-  name: 'Radiohead',
-  disambiguation: 'UK rock band',
-  tags: [
-    { name: 'alternative rock', count: 10 },
-    { name: 'art rock', count: 7 },
-  ],
-  relations: [
-    {
-      type: 'streaming music',
-      url: { resource: 'https://open.spotify.com/artist/4Z8W4fKeB5YxbusRsdQVPb' },
-    },
-    {
-      type: 'free streaming',
-      url: { resource: 'https://www.youtube.com/channel/UCq19-LqvG35A-30oyAiPiqA' },
-    },
-    {
-      type: 'streaming music',
-      url: { resource: 'https://music.apple.com/gb/artist/radiohead/657515' },
-    },
-    { type: 'streaming music', url: { resource: 'https://www.deezer.com/en/artist/394' } },
-    { type: 'blog', url: { resource: 'https://radiohead.com' } },
-  ],
-}
-
-const MOCK_SEARCH_RESPONSE: MBSearchResult = {
-  artists: [
-    {
-      id: MOCK_ARTIST_MBID,
-      name: 'Radiohead',
-      disambiguation: 'UK rock band',
-      score: 100,
-      tags: [{ name: 'rock', count: 5 }],
-    },
-    { id: 'other-mbid', name: 'Radio Head', disambiguation: 'other artist', score: 72, tags: [] },
-  ],
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 beforeEach(() => {
   vi.clearAllMocks()
-})
-
-describe('parseYear', () => {
-  it('parses full date string', () => {
-    expect(parseYear('1985-03-15')).toBe(1985)
-  })
-  it('parses year-month string', () => {
-    expect(parseYear('1985-03')).toBe(1985)
-  })
-  it('parses year-only string', () => {
-    expect(parseYear('1985')).toBe(1985)
-  })
-  it('returns undefined for empty string', () => {
-    expect(parseYear('')).toBeUndefined()
-  })
-  it('returns undefined for undefined', () => {
-    expect(parseYear(undefined)).toBeUndefined()
-  })
-  it('returns undefined for garbage input', () => {
-    expect(parseYear('not-a-date')).toBeUndefined()
-  })
 })
 
 describe('createMusicBrainzClient', () => {
@@ -141,230 +75,19 @@ describe('createMusicBrainzClient', () => {
       expect(USER_AGENT).toContain(VERSION)
     })
 
-    it('sends the correct User-Agent on lookupArtist', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_ARTIST_RESPONSE))
+    it('sends the correct User-Agent', async () => {
+      mockFetch.mockResolvedValueOnce(makeJsonResponse({ 'release-groups': [] }))
       const client = createMusicBrainzClient()
-      await client.lookupArtist(MOCK_ARTIST_MBID)
+      await client.getReleaseGroups(MOCK_ARTIST_MBID)
 
       expect(mockFetch).toHaveBeenCalledOnce()
       const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
       expect((options.headers as Record<string, string>)['User-Agent']).toBe(USER_AGENT)
-    })
-
-    it('sends the correct User-Agent on searchArtist', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_SEARCH_RESPONSE))
-      const client = createMusicBrainzClient()
-      await client.searchArtist('Radiohead')
-
-      expect(mockFetch).toHaveBeenCalledOnce()
-      const [, options] = mockFetch.mock.calls[0] as [string, RequestInit]
-      expect((options.headers as Record<string, string>)['User-Agent']).toBe(USER_AGENT)
-    })
-  })
-
-  describe('lookupArtist(mbid)', () => {
-    it('GETs /artist/{mbid}?inc=tags+url-rels&fmt=json', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_ARTIST_RESPONSE))
-      const client = createMusicBrainzClient()
-      await client.lookupArtist(MOCK_ARTIST_MBID)
-
-      const [url] = mockFetch.mock.calls[0] as [string]
-      expect(url).toBe(`${MB_BASE}/artist/${MOCK_ARTIST_MBID}?inc=tags%2Burl-rels&fmt=json`)
-    })
-
-    it('returns artist with name, disambiguation, tags, and relations', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_ARTIST_RESPONSE))
-      const client = createMusicBrainzClient()
-      const result = await client.lookupArtist(MOCK_ARTIST_MBID)
-
-      expect(result.id).toBe(MOCK_ARTIST_MBID)
-      expect(result.name).toBe('Radiohead')
-      expect(result.disambiguation).toBe('UK rock band')
-      expect(result.tags).toHaveLength(2)
-      expect(result.tags?.[0]).toEqual({ name: 'alternative rock', count: 10 })
-      expect(Array.isArray(result.relations)).toBe(true)
-    })
-
-    it('returns MBArtist shape with relations array', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_ARTIST_RESPONSE))
-      const client = createMusicBrainzClient()
-      const result = await client.lookupArtist(MOCK_ARTIST_MBID)
-
-      expect(result.relations).toHaveLength(5)
-      expect(result.relations?.[0]).toMatchObject({
-        type: 'streaming music',
-        url: { resource: expect.stringContaining('spotify.com') },
-      })
-    })
-
-    it('handles artist with no tags or relations', async () => {
-      const minimal: MBArtist = { id: 'some-id', name: 'Minimal Band' }
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(minimal))
-      const client = createMusicBrainzClient()
-      const result = await client.lookupArtist('some-id')
-
-      expect(result.name).toBe('Minimal Band')
-      expect(result.tags).toBeUndefined()
-      expect(result.relations).toBeUndefined()
-    })
-  })
-
-  describe('searchArtist(query)', () => {
-    it('GETs /artist/?query={encoded}&fmt=json', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_SEARCH_RESPONSE))
-      const client = createMusicBrainzClient()
-      await client.searchArtist('Radiohead')
-
-      const [url] = mockFetch.mock.calls[0] as [string]
-      expect(url).toContain(`${MB_BASE}/artist/`)
-      expect(url).toContain('query=Radiohead')
-      expect(url).toContain('fmt=json')
-    })
-
-    it('returns candidates with MBIDs, names, scores', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_SEARCH_RESPONSE))
-      const client = createMusicBrainzClient()
-      const result = await client.searchArtist('Radiohead')
-
-      expect(result.artists).toHaveLength(2)
-      expect(result.artists[0]).toMatchObject({
-        id: MOCK_ARTIST_MBID,
-        name: 'Radiohead',
-        score: 100,
-      })
-      expect(result.artists[1]).toMatchObject({
-        id: 'other-mbid',
-        name: 'Radio Head',
-        score: 72,
-      })
-    })
-
-    it('URL-encodes special characters in query', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse({ artists: [] }))
-      const client = createMusicBrainzClient()
-      await client.searchArtist('AC/DC')
-
-      const [url] = mockFetch.mock.calls[0] as [string]
-      // The slash should be encoded
-      expect(url).not.toContain('query=AC/DC')
-      expect(url).toContain('query=AC')
-    })
-
-    it('returns empty artists array when no results', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse({ artists: [] }))
-      const client = createMusicBrainzClient()
-      const result = await client.searchArtist('xyzzy-no-match')
-
-      expect(result.artists).toEqual([])
-    })
-  })
-
-  describe('extractStreamingUrls(relations)', () => {
-    it('extracts spotify URL from url-rels', () => {
-      const client = createMusicBrainzClient()
-      const relations: MBRelation[] = [
-        {
-          type: 'streaming music',
-          url: { resource: 'https://open.spotify.com/artist/4Z8W4fKeB5YxbusRsdQVPb' },
-        },
-      ]
-      const urls = client.extractStreamingUrls(relations)
-      expect(urls.spotify).toBe('https://open.spotify.com/artist/4Z8W4fKeB5YxbusRsdQVPb')
-    })
-
-    it('extracts youtube URL from url-rels', () => {
-      const client = createMusicBrainzClient()
-      const relations: MBRelation[] = [
-        {
-          type: 'free streaming',
-          url: { resource: 'https://www.youtube.com/channel/UCq19-LqvG35A-30oyAiPiqA' },
-        },
-      ]
-      const urls = client.extractStreamingUrls(relations)
-      expect(urls.youtube).toBe('https://www.youtube.com/channel/UCq19-LqvG35A-30oyAiPiqA')
-    })
-
-    it('extracts apple music URL', () => {
-      const client = createMusicBrainzClient()
-      const relations: MBRelation[] = [
-        {
-          type: 'streaming music',
-          url: { resource: 'https://music.apple.com/gb/artist/radiohead/657515' },
-        },
-      ]
-      const urls = client.extractStreamingUrls(relations)
-      expect(urls.appleMusic).toBe('https://music.apple.com/gb/artist/radiohead/657515')
-    })
-
-    it('extracts deezer URL', () => {
-      const client = createMusicBrainzClient()
-      const relations: MBRelation[] = [
-        { type: 'streaming music', url: { resource: 'https://www.deezer.com/en/artist/394' } },
-      ]
-      const urls = client.extractStreamingUrls(relations)
-      expect(urls.deezer).toBe('https://www.deezer.com/en/artist/394')
-    })
-
-    it('extracts soundcloud URL', () => {
-      const client = createMusicBrainzClient()
-      const relations: MBRelation[] = [
-        { type: 'free streaming', url: { resource: 'https://soundcloud.com/radiohead' } },
-      ]
-      const urls = client.extractStreamingUrls(relations)
-      expect(urls.soundcloud).toBe('https://soundcloud.com/radiohead')
-    })
-
-    it('extracts music.youtube.com URL into youtube key', () => {
-      const client = createMusicBrainzClient()
-      const relations: MBRelation[] = [
-        { type: 'streaming music', url: { resource: 'https://music.youtube.com/channel/UC123' } },
-      ]
-      const urls = client.extractStreamingUrls(relations)
-      expect(urls.youtube).toBe('https://music.youtube.com/channel/UC123')
-    })
-
-    it('ignores non-streaming relations', () => {
-      const client = createMusicBrainzClient()
-      const relations: MBRelation[] = [
-        { type: 'blog', url: { resource: 'https://radiohead.com' } },
-        { type: 'official homepage', url: { resource: 'https://radiohead.com' } },
-      ]
-      const urls = client.extractStreamingUrls(relations)
-      expect(Object.keys(urls)).toHaveLength(0)
-    })
-
-    it('returns empty object for empty relations array', () => {
-      const client = createMusicBrainzClient()
-      const urls = client.extractStreamingUrls([])
-      expect(urls).toEqual({})
-    })
-
-    it('extracts multiple streaming platforms from full relations list', () => {
-      const client = createMusicBrainzClient()
-      const urls = client.extractStreamingUrls(MOCK_ARTIST_RESPONSE.relations ?? [])
-      expect(urls.spotify).toContain('spotify.com')
-      expect(urls.youtube).toContain('youtube.com')
-      expect(urls.appleMusic).toContain('apple.com')
-      expect(urls.deezer).toContain('deezer.com')
     })
   })
 
   describe('rate limiter - queue integration', () => {
     const sharedAdd = (PQueue as unknown as { mockAdd: ReturnType<typeof vi.fn> }).mockAdd
-
-    it('routes lookupArtist through the shared queue', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_ARTIST_RESPONSE))
-      const client = createMusicBrainzClient()
-      await client.lookupArtist(MOCK_ARTIST_MBID)
-      expect(sharedAdd).toHaveBeenCalledOnce()
-    })
-
-    it('routes searchArtist through the shared queue', async () => {
-      mockFetch.mockResolvedValueOnce(makeJsonResponse(MOCK_SEARCH_RESPONSE))
-      const client = createMusicBrainzClient()
-      await client.searchArtist('Radiohead')
-      expect(sharedAdd).toHaveBeenCalledOnce()
-    })
 
     it('routes getReleaseGroups through the shared queue', async () => {
       mockFetch.mockResolvedValueOnce(makeJsonResponse({ 'release-groups': [] }))
@@ -558,15 +281,15 @@ describe('createMusicBrainzClient', () => {
     it('retries on 503 and succeeds when upstream recovers', async () => {
       mockFetch.mockResolvedValueOnce(new Response('', { status: 503 }))
       mockFetch.mockResolvedValueOnce(new Response('', { status: 503 }))
-      mockFetch.mockResolvedValueOnce(makeJsonResponse({ artists: [] }))
+      mockFetch.mockResolvedValueOnce(makeJsonResponse({ recordings: [] }))
 
       const client = createMusicBrainzClient()
-      const promise = client.searchArtist('flaky-artist')
+      const promise = client.searchRecordingsFreeText('flaky-artist')
       await vi.runAllTimersAsync()
       const result = await promise
 
       expect(mockFetch).toHaveBeenCalledTimes(3)
-      expect(result).toEqual({ artists: [] })
+      expect(result).toEqual([])
     })
 
     it('gives up after max retries and throws the final error', async () => {
@@ -575,7 +298,7 @@ describe('createMusicBrainzClient', () => {
       const client = createMusicBrainzClient()
       // Attach the rejection expectation before advancing timers so the
       // rejection is never unhandled.
-      const assertion = expect(client.searchArtist('always-down')).rejects.toThrow(
+      const assertion = expect(client.searchRecordingsFreeText('always-down')).rejects.toThrow(
         /MusicBrainz HTTP 503/,
       )
       await vi.runAllTimersAsync()
@@ -588,7 +311,9 @@ describe('createMusicBrainzClient', () => {
       mockFetch.mockResolvedValueOnce(new Response('', { status: 400 }))
 
       const client = createMusicBrainzClient()
-      await expect(client.searchArtist('bad-query')).rejects.toThrow(/MusicBrainz HTTP 400/)
+      await expect(client.searchRecordingsFreeText('bad-query')).rejects.toThrow(
+        /MusicBrainz HTTP 400/,
+      )
       expect(mockFetch).toHaveBeenCalledTimes(1)
     })
 
@@ -596,15 +321,15 @@ describe('createMusicBrainzClient', () => {
       mockFetch.mockResolvedValueOnce(
         new Response('', { status: 429, headers: { 'retry-after': '0' } }),
       )
-      mockFetch.mockResolvedValueOnce(makeJsonResponse({ artists: [] }))
+      mockFetch.mockResolvedValueOnce(makeJsonResponse({ recordings: [] }))
 
       const client = createMusicBrainzClient()
-      const promise = client.searchArtist('rate-limited')
+      const promise = client.searchRecordingsFreeText('rate-limited')
       await vi.runAllTimersAsync()
       const result = await promise
 
       expect(mockFetch).toHaveBeenCalledTimes(2)
-      expect(result).toEqual({ artists: [] })
+      expect(result).toEqual([])
     })
   })
 })

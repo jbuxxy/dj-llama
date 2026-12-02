@@ -43,7 +43,6 @@ import { recordFailureSafely } from './core/jobs/record-failure-safely'
 import { createJobRecorder } from './core/jobs/recorder'
 import { startJobRetention } from './core/jobs/retention'
 import { startStuckDetector } from './core/jobs/stuck-detector'
-import { createAlbumCoverageService } from './core/library/album-coverage'
 import { type FolderHealthDeps, LibraryHealthService } from './core/library/health'
 import { startLibraryHealthScheduler } from './core/library/health-scheduler'
 import {
@@ -777,11 +776,6 @@ const librarySyncOrchestrator: SyncOrchestrator = createSyncOrchestrator({
   staleHours: librarySyncIntervalHours,
 })
 
-const albumCoverage = createAlbumCoverageService({
-  store: librarySyncStore,
-  mbClient: createMusicBrainzClient(),
-})
-
 // Coalesces Plex library.new events into as few forced resyncs as possible:
 // one album import fires the webhook once per track, and Lidarr imports a
 // batch of albums minutes apart. Events wait for a quiet minute, and any that
@@ -1000,10 +994,8 @@ async function getEnabledTargets(): Promise<import('./core/targets/types').Desti
 const SKIP_WINDOW_MS = 180 * 24 * 60 * 60 * 1000
 
 async function buildPlaylistResolverDeps(userId: number | null) {
-  const mbClient = createMusicBrainzClient()
   const deezerClient = createDeezerClient()
   const resolverDeps: import('./core/playlists/types').TrackResolverDeps = {
-    musicbrainzRecordings: (artistMbid) => mbClient.getRecordings(artistMbid),
     deezerSearch: (query, limit = 10) => deezerClient.searchTracks(query, limit),
     // Catalog search needs no per-user connection at all (see
     // core/clients/spotify.ts) -- always available, unlike the old
@@ -3231,7 +3223,6 @@ const appDeps: AppDependencies = {
   skyhookWarmer,
   librarySync: librarySyncOrchestrator,
   librarySyncStore,
-  albumCoverage,
   handleLibraryWebhookEvent,
   getFeedbackHistory: (userId) => getGenreFeedbackHistory(db, userId),
   dashboardQueries: {

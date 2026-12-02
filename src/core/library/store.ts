@@ -113,8 +113,6 @@ export interface LibrarySyncStore {
     userId: number,
   ): Promise<Array<{ source: string; sourceAlbumId: string; correctAlbumMbid: string | null }>>
 
-  getKnownMbidsForUser(userId: number): Promise<Set<string>>
-
   userHasAnySyncState(userId: number): Promise<boolean>
 
   userHasOwnSyncState(userId: number): Promise<boolean>
@@ -583,23 +581,6 @@ export function createLibrarySyncStore(database: Db): LibrarySyncStore {
         })
         .from(libraryAlbumMatchOverrides)
         .where(eq(libraryAlbumMatchOverrides.userId, userId))
-    },
-
-    async getKnownMbidsForUser(userId) {
-      const rows = await database
-        .select({ mbid: libraryArtists.mbid })
-        .from(libraryArtists)
-        .where(
-          and(
-            isNotNull(libraryArtists.mbid),
-            or(eq(libraryArtists.userId, userId), isNull(libraryArtists.userId)),
-          ),
-        )
-      const set = new Set<string>()
-      for (const r of rows) {
-        if (r.mbid) set.add(r.mbid)
-      }
-      return set
     },
 
     async userHasAnySyncState(userId) {

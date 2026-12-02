@@ -9,11 +9,6 @@ function makeCtx(overrides: Partial<ReconcilerContext> = {}): ReconcilerContext 
   return {
     userId: null,
     overrides: new Map(),
-    knownMbids: new Set(),
-    mbClient: {
-      searchArtist: vi.fn().mockResolvedValue({ artists: [] }),
-      getReleaseGroups: vi.fn().mockResolvedValue([]),
-    },
     cacheLookup: vi.fn().mockResolvedValue([]),
     counts: {
       total: 0,

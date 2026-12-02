@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import type { AlbumCoverage } from '@/core/library/album-coverage'
+import type { AlbumCoverage } from '@/core/pipeline/gap-fill'
 import { coverageToReleaseCandidates, findGapFillCandidates } from '@/core/pipeline/gap-fill'
 
 const coverage: AlbumCoverage = {

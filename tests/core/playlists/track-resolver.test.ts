@@ -4,7 +4,6 @@ import { resolvePlaylistTracks, resolveTracksForArtist } from '@/core/playlists/
 import type {
   DeezerTrackSearchResult,
   LocalTrack,
-  MBRecording,
   SpotifySearchResult,
   TrackResolverConfig,
   TrackResolverDeps,
@@ -35,12 +34,6 @@ const DEEZER_RESULTS: DeezerTrackSearchResult[] = [
   { id: 'dz-4', name: 'Exit Music', artists: ['Radiohead'], rank: 810000 },
 ]
 
-const MB_RECORDINGS: MBRecording[] = [
-  { id: 'mb-rec-1', title: 'Creep' },
-  { id: 'mb-rec-2', title: 'Karma Police' },
-  { id: 'mb-rec-3', title: 'Paranoid Android' },
-]
-
 const DEFAULT_CONFIG: TrackResolverConfig = {
   tracksPerArtist: 3,
   sourcePriority: ['local', 'spotify'],
@@ -58,7 +51,7 @@ describe('resolveTracksForArtist()', () => {
       const deps: TrackResolverDeps = {
         plexSearch: vi.fn().mockResolvedValue(LOCAL_TRACKS),
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, DEFAULT_CONFIG)
 
       expect(tracks).toHaveLength(3)
       expect(tracks.every((t) => t.artistName === 'Radiohead' && t.source === 'local')).toBe(true)
@@ -79,7 +72,7 @@ describe('resolveTracksForArtist()', () => {
       let lovedPicked = 0
       const trials = 200
       for (let i = 0; i < trials; i++) {
-        const result = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+        const result = await resolveTracksForArtist('Radiohead', deps, config)
         if (result[0]?.trackName === 'Loved Track') lovedPicked++
       }
 
@@ -94,7 +87,7 @@ describe('resolveTracksForArtist()', () => {
       const deps: TrackResolverDeps = {
         spotifySearch: vi.fn().mockResolvedValue(SPOTIFY_RESULTS),
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, DEFAULT_CONFIG)
 
       expect(tracks).toHaveLength(3)
       expect(tracks.every((t) => t.source === 'spotify')).toBe(true)
@@ -110,7 +103,7 @@ describe('resolveTracksForArtist()', () => {
         plexSearch: vi.fn().mockResolvedValue([]),
         spotifySearch: vi.fn().mockResolvedValue(SPOTIFY_RESULTS),
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, DEFAULT_CONFIG)
 
       expect(tracks.every((t) => t.source === 'spotify')).toBe(true)
     })
@@ -120,7 +113,7 @@ describe('resolveTracksForArtist()', () => {
         spotifySearch: vi.fn().mockResolvedValue(SPOTIFY_RESULTS),
       }
       const config: TrackResolverConfig = { tracksPerArtist: 4, sourcePriority: ['spotify'] }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       const popularities = tracks.map((t) => {
         const match = SPOTIFY_RESULTS.find((r) => r.uri === t.spotifyUri)
@@ -132,7 +125,7 @@ describe('resolveTracksForArtist()', () => {
     it('passes artist: prefix query to spotifySearch', async () => {
       const spotifySearch = vi.fn().mockResolvedValue(SPOTIFY_RESULTS)
       const deps: TrackResolverDeps = { spotifySearch }
-      await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, {
+      await resolveTracksForArtist('Radiohead', deps, {
         ...DEFAULT_CONFIG,
         sourcePriority: ['spotify'],
       })
@@ -165,7 +158,7 @@ describe('resolveTracksForArtist()', () => {
         sourcePriority: ['spotify'],
         includeTitleKeywords: ['christmas', 'xmas'],
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       expect(tracks).toHaveLength(2)
       expect(tracks.some((t) => t.spotifyUri === 'spotify:track:xmas')).toBe(true)
@@ -180,7 +173,7 @@ describe('resolveTracksForArtist()', () => {
         sourcePriority: ['spotify'],
         includeTitleKeywords: ['christmas', 'xmas'],
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       const popularities = tracks.map((t) => {
         const match = SPOTIFY_RESULTS.find((r) => r.uri === t.spotifyUri)
@@ -203,7 +196,7 @@ describe('resolveTracksForArtist()', () => {
         includeTitleKeywords: ['christmas'],
       }
 
-      const result = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const result = await resolveTracksForArtist('Radiohead', deps, config)
       expect(result[0]?.trackName).toBe('Christmas Karma Police')
     })
   })
@@ -215,7 +208,7 @@ describe('resolveTracksForArtist()', () => {
       }
       const config: TrackResolverConfig = { tracksPerArtist: 3, sourcePriority: ['deezer'] }
 
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       expect(tracks).toHaveLength(3)
       expect(tracks.every((t) => t.source === 'deezer')).toBe(true)
@@ -231,7 +224,7 @@ describe('resolveTracksForArtist()', () => {
       const deezerSearch = vi.fn().mockResolvedValue(DEEZER_RESULTS)
       const deps: TrackResolverDeps = { deezerSearch }
 
-      await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, {
+      await resolveTracksForArtist('Radiohead', deps, {
         ...DEFAULT_CONFIG,
         sourcePriority: ['deezer'],
       })
@@ -247,55 +240,16 @@ describe('resolveTracksForArtist()', () => {
       }
       const config: TrackResolverConfig = { tracksPerArtist: 4, sourcePriority: ['deezer'] }
 
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       expect(tracks.map((track) => track.deezerId)).toEqual(['dz-1', 'dz-2', 'dz-3', 'dz-4'])
-    })
-  })
-
-  describe('MusicBrainz fallback', () => {
-    it('falls back to MusicBrainz when no spotify or local results', async () => {
-      const deps: TrackResolverDeps = {
-        musicbrainzRecordings: vi.fn().mockResolvedValue(MB_RECORDINGS),
-      }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
-
-      expect(tracks).toHaveLength(3)
-      expect(tracks.every((t) => t.source === 'musicbrainz')).toBe(true)
-      expect(tracks[0]).toMatchObject({
-        artistName: 'Radiohead',
-        trackName: 'Creep',
-        mbid: 'mb-rec-1',
-        source: 'musicbrainz',
-      })
-    })
-
-    it('does not call musicbrainzRecordings when local resolves', async () => {
-      const musicbrainzRecordings = vi.fn()
-      const deps: TrackResolverDeps = {
-        plexSearch: vi.fn().mockResolvedValue(LOCAL_TRACKS),
-        musicbrainzRecordings,
-      }
-      await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
-
-      expect(musicbrainzRecordings).not.toHaveBeenCalled()
-    })
-
-    it('skips MusicBrainz when no artistMbid is provided', async () => {
-      const musicbrainzRecordings = vi.fn()
-      const deps: TrackResolverDeps = { musicbrainzRecordings }
-      const tracks = await resolveTracksForArtist('Radiohead', undefined, deps, DEFAULT_CONFIG)
-
-      expect(musicbrainzRecordings).not.toHaveBeenCalled()
-      // No sources available - empty result
-      expect(tracks).toHaveLength(0)
     })
   })
 
   describe('empty result when nothing resolves', () => {
     it('returns [] when no sources are configured', async () => {
       const deps: TrackResolverDeps = {}
-      const tracks = await resolveTracksForArtist('Unknown Artist', undefined, deps, DEFAULT_CONFIG)
+      const tracks = await resolveTracksForArtist('Unknown Artist', deps, DEFAULT_CONFIG)
 
       expect(tracks).toHaveLength(0)
     })
@@ -304,9 +258,8 @@ describe('resolveTracksForArtist()', () => {
       const deps: TrackResolverDeps = {
         plexSearch: vi.fn().mockResolvedValue([]),
         spotifySearch: vi.fn().mockResolvedValue([]),
-        musicbrainzRecordings: vi.fn().mockResolvedValue([]),
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, DEFAULT_CONFIG)
 
       expect(tracks).toHaveLength(0)
     })
@@ -318,7 +271,7 @@ describe('resolveTracksForArtist()', () => {
         plexSearch: vi.fn().mockResolvedValue(LOCAL_TRACKS),
       }
       const config: TrackResolverConfig = { tracksPerArtist: 1, sourcePriority: ['local'] }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       expect(tracks).toHaveLength(1)
     })
@@ -328,7 +281,7 @@ describe('resolveTracksForArtist()', () => {
         spotifySearch: vi.fn().mockResolvedValue(SPOTIFY_RESULTS), // 4 results
       }
       const config: TrackResolverConfig = { tracksPerArtist: 5, sourcePriority: ['spotify'] }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       expect(tracks).toHaveLength(4) // capped by available results, not limit
     })
@@ -344,7 +297,7 @@ describe('resolveTracksForArtist()', () => {
         sourcePriority: ['spotify', 'local'],
       }
 
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, config)
 
       expect(tracks.every((t) => t.source === 'spotify')).toBe(true)
       expect(plexSearch).not.toHaveBeenCalled()
@@ -356,7 +309,7 @@ describe('resolveTracksForArtist()', () => {
       const deps: TrackResolverDeps = { plexSearch, spotifySearch }
       const config: TrackResolverConfig = { tracksPerArtist: 3, sourcePriority: ['spotify'] }
 
-      await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, config)
+      await resolveTracksForArtist('Radiohead', deps, config)
 
       expect(plexSearch).not.toHaveBeenCalled()
       expect(spotifySearch).toHaveBeenCalledOnce()
@@ -369,35 +322,21 @@ describe('resolveTracksForArtist()', () => {
         plexSearch: vi.fn().mockRejectedValue(new Error('connection refused')),
         spotifySearch: vi.fn().mockResolvedValue(SPOTIFY_RESULTS),
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, DEFAULT_CONFIG)
 
       expect(tracks.every((t) => t.source === 'spotify')).toBe(true)
     })
 
-    it('falls through to MusicBrainz when Spotify throws', async () => {
+    it('returns [] when the only source throws', async () => {
       const deps: TrackResolverDeps = {
         spotifySearch: vi.fn().mockRejectedValue(new Error('rate limited')),
-        musicbrainzRecordings: vi.fn().mockResolvedValue(MB_RECORDINGS),
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, {
+      const tracks = await resolveTracksForArtist('Radiohead', deps, {
         ...DEFAULT_CONFIG,
         sourcePriority: ['spotify'],
       })
 
-      expect(tracks.every((t) => t.source === 'musicbrainz')).toBe(true)
-    })
-
-    it('falls through to MusicBrainz when Deezer throws', async () => {
-      const deps: TrackResolverDeps = {
-        deezerSearch: vi.fn().mockRejectedValue(new Error('rate limited')),
-        musicbrainzRecordings: vi.fn().mockResolvedValue(MB_RECORDINGS),
-      }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, {
-        ...DEFAULT_CONFIG,
-        sourcePriority: ['deezer'],
-      })
-
-      expect(tracks.every((t) => t.source === 'musicbrainz')).toBe(true)
+      expect(tracks).toEqual([])
     })
 
     it('returns [] when all sources throw', async () => {
@@ -405,9 +344,8 @@ describe('resolveTracksForArtist()', () => {
         plexSearch: vi.fn().mockRejectedValue(new Error('timeout')),
         spotifySearch: vi.fn().mockRejectedValue(new Error('rate limited')),
         deezerSearch: vi.fn().mockRejectedValue(new Error('rate limited')),
-        musicbrainzRecordings: vi.fn().mockRejectedValue(new Error('service unavailable')),
       }
-      const tracks = await resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG)
+      const tracks = await resolveTracksForArtist('Radiohead', deps, DEFAULT_CONFIG)
 
       expect(tracks).toHaveLength(0)
     })
@@ -416,9 +354,7 @@ describe('resolveTracksForArtist()', () => {
       const deps: TrackResolverDeps = {
         plexSearch: vi.fn().mockRejectedValue(new Error('kaboom')),
       }
-      await expect(
-        resolveTracksForArtist('Radiohead', ARTIST_MBID, deps, DEFAULT_CONFIG),
-      ).resolves.toEqual([])
+      await expect(resolveTracksForArtist('Radiohead', deps, DEFAULT_CONFIG)).resolves.toEqual([])
     })
   })
 })

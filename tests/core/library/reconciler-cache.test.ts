@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type ReconcilerContext, reconcileArtist } from '@/core/library/reconciler'
 import { createLibrarySyncStore } from '@/core/library/store'
 
@@ -54,15 +54,9 @@ describe.skipIf(!SHOULD_RUN)('reconciler cache short-circuit performance', () =>
 
     await store.replaceLibraryArtists(userId, 'lidarr', seed)
 
-    const mbSearch = vi.fn(async () => ({ artists: [] }))
     const ctx: ReconcilerContext = {
       userId,
       overrides: new Map(),
-      knownMbids: await store.getKnownMbidsForUser(userId),
-      mbClient: {
-        searchArtist: mbSearch,
-        getReleaseGroups: vi.fn(async () => []),
-      },
       cacheLookup: (nameNormalized) => store.findReconciledByNormalizedName(userId, nameNormalized),
       counts: {
         total: 0,
@@ -83,6 +77,5 @@ describe.skipIf(!SHOULD_RUN)('reconciler cache short-circuit performance', () =>
 
     expect(ctx.counts.cacheHits).toBe(100)
     expect(ctx.counts.mbApiCalls).toBe(0)
-    expect(mbSearch).not.toHaveBeenCalled()
   })
 })

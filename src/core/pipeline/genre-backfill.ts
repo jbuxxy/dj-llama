@@ -1,5 +1,4 @@
 import PQueue from 'p-queue'
-import type { MBArtist, MBSearchResult } from '@/core/clients/musicbrainz'
 import { isMaintenance } from '@/core/ops/maintenance'
 import type { TopArtistEntry } from '@/core/plugins/types'
 import { redactSecrets } from '@/core/providers/retry'
@@ -39,11 +38,6 @@ export type LibraryGenreEntry = {
   name: string
   source: string
   genres: string[] | null
-}
-
-type MusicBrainzGenreClient = {
-  lookupArtist(mbid: string): Promise<MBArtist>
-  searchArtist(query: string): Promise<MBSearchResult>
 }
 
 function artistKey(name: string): string {
@@ -169,12 +163,8 @@ export async function warmArtistGenres(
   artists: TopArtistEntry[],
   options: {
     db: GenreBackfillDb
-    musicbrainz?: MusicBrainzGenreClient
-    /**
-     * Genres without MusicBrainz (Discover's artist identity: Last.fm tags,
-     * then Apple Music). Takes precedence over `musicbrainz` when given.
-     */
-    identify?: (
+    /** Discover's artist identity (ListenBrainz/Last.fm genres, then Apple Music). */
+    identify: (
       name: string,
       mbid?: string,
     ) => Promise<{ mbid: string; name: string; genres: string[] } | null>
@@ -222,70 +212,19 @@ export async function warmArtistGenres(
       result.attempted++
 
       try {
-        if (options.identify) {
-          const known = isValidMbid(artist.mbid) ? artist.mbid : undefined
-          const who = await options.identify(artist.name, known)
-          if (!who) {
-            result.skippedAmbiguous++
-            continue
-          }
-          if (isMaintenance()) break
-          await options.db.upsertArtistGenres({
-            mbid: who.mbid,
-            name: who.name,
-            genres: who.genres,
-          })
-          if (!known) {
-            await options.db.upsertArtistGenreAlias({
-              source: artist.source,
-              nameNormalized: artistKey(artist.name),
-              mbid: who.mbid,
-            })
-          }
-          result.updated++
-          continue
-        }
-        if (!options.musicbrainz) {
+        const known = isValidMbid(artist.mbid) ? artist.mbid : undefined
+        const who = await options.identify(artist.name, known)
+        if (!who) {
           result.skippedAmbiguous++
           continue
         }
-        let mbid = isValidMbid(artist.mbid) ? artist.mbid : undefined
-        const resolvedFromName = mbid === undefined
-        if (!mbid) {
-          const search = await options.musicbrainz.searchArtist(artist.name)
-          const exact = search.artists.filter(
-            (candidate) => artistKey(candidate.name) === artistKey(artist.name),
-          )
-          if (exact.length !== 1) {
-            result.skippedAmbiguous++
-            continue
-          }
-          mbid = exact[0]?.id
-          if (!isValidMbid(mbid)) {
-            result.skippedAmbiguous++
-            continue
-          }
-        }
-
-        const resolved = await options.musicbrainz.lookupArtist(mbid)
-        const canonicalName = resolved.name.trim()
-        if (!canonicalName) throw new Error('MusicBrainz returned an empty artist name')
-        const genres = (resolved.tags ?? [])
-          .filter((tag) => tag.count > 0)
-          .map((tag) => tag.name.trim())
-          .filter(Boolean)
-
         if (isMaintenance()) break
-        await options.db.upsertArtistGenres({
-          mbid,
-          name: canonicalName,
-          genres,
-        })
-        if (resolvedFromName) {
+        await options.db.upsertArtistGenres({ mbid: who.mbid, name: who.name, genres: who.genres })
+        if (!known) {
           await options.db.upsertArtistGenreAlias({
             source: artist.source,
             nameNormalized: artistKey(artist.name),
-            mbid,
+            mbid: who.mbid,
           })
         }
         result.updated++

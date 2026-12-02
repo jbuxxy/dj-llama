@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { TtlCache } from '@/core/cache/ttl-cache'
+import { artistTopSongs } from '@/core/catalog/browse'
 import { createDeezerClient } from '@/core/clients/deezer'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { getAlbumTracksRankedByPopularity } from '@/core/clients/spotify'
@@ -81,7 +82,7 @@ export function artistRoutes(deps: AppDependencies) {
     } else {
       // Search multiple results and require an unambiguous exact name match.
       // If Deezer has 2+ artists with the same name, skip and fall through
-      // to MusicBrainz recordings (MBID-based, always correct).
+      // to the catalog's top songs.
       if (deezerIdByArtist.has(id)) {
         deezerId = deezerIdByArtist.get(id) ?? null
       } else {
@@ -109,14 +110,10 @@ export function artistRoutes(deps: AppDependencies) {
       }
     }
 
-    // Fallback: MusicBrainz recordings (titles only, no preview)
+    // Fallback: the catalog's top songs (Apple Music first; titles only)
     if (tracks.length === 0) {
-      try {
-        const recordings = await mb.getRecordings(artist.mbid, 5)
-        tracks = recordings.map((r) => ({ name: r.title }))
-      } catch {
-        // MB fallback failed, return empty
-      }
+      const top = await artistTopSongs(artist.name, 5).catch(() => [])
+      tracks = top.map((t) => ({ name: t.title, durationMs: t.durationMs }))
     }
 
     // Cache track names/durations (preview URLs are not cached - fetched fresh each time)

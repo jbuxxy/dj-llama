@@ -1,10 +1,8 @@
 import PQueue from 'p-queue'
-import { type createMusicBrainzClient, getMusicBrainzQueueDepth } from '@/core/clients/musicbrainz'
 import { recordFailureSafely } from '@/core/jobs/record-failure-safely'
 import type { JobRecorder, JobType } from '@/core/jobs/types'
 import { conciseErrMsg } from '@/core/validation'
-import { albumsAsListed, type ReconciledAlbum, reconcileAlbumsForArtist } from './album-reconciler'
-import { normalizeAlbumTitle } from './normalize'
+import { albumsAsListed, type ReconciledAlbum } from './album-reconciler'
 import { type ReconciledArtist, type ReconcilerContext, reconcileArtist } from './reconciler'
 import type { LibrarySource } from './sources/types'
 import { emptyLibrarySyncCounts, type LibrarySyncStore } from './store'
@@ -14,11 +12,6 @@ const LIBRARY_SYNC_JOB_TYPE: JobType = 'library_sync'
 /** Sentinel substring used by callers to detect "source not configured" failures
  *  and trigger fallback retry logic. Keep in sync with syncSpecificSource error msg. */
 export const SOURCE_NOT_CONFIGURED_ERROR = 'not configured'
-
-type MBClient = Pick<
-  ReturnType<typeof createMusicBrainzClient>,
-  'searchArtist' | 'getReleaseGroups' | 'searchReleaseGroupByTitle'
->
 
 export type SourceSyncResult =
   | {
@@ -50,8 +43,6 @@ export type SyncOptions = {
 export type SyncOrchestratorDeps = {
   store: LibrarySyncStore
   recorder: JobRecorder
-  /** Omitted in the app: no MusicBrainz lookups (see reconciler.ts). */
-  mbClient?: MBClient
   buildPerUserSources: (userId: number) => Promise<LibrarySource[]>
   buildGlobalSources: () => Promise<LibrarySource[]>
   /** Stale threshold in hours; matches settings.librarySyncIntervalHours */
@@ -144,14 +135,10 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
       const rawArtists = await source.listArtists()
 
       const overrides = userId != null ? await deps.store.getAllOverrides(userId) : new Map()
-      const knownMbids =
-        userId != null ? await deps.store.getKnownMbidsForUser(userId) : new Set<string>()
       const counts = emptyLibrarySyncCounts()
       const ctx: ReconcilerContext = {
         userId,
         overrides,
-        knownMbids,
-        mbClient: deps.mbClient,
         cacheLookup: (nameNormalized) =>
           userId != null
             ? deps.store.findReconciledByNormalizedName(userId, nameNormalized)
@@ -165,33 +152,16 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
       // library of 50 artists and one of 5000 both get a smoothly moving bar
       // instead of either silence or an SSE flood.
       const progressStep = Math.max(1, Math.floor(totalArtists / 50))
-      // MusicBrainz's shared rate gate (concurrency 1, ~1 req/s) is shared by
-      // every subsystem -- a concurrent library sync or discovery-mode run
-      // can queue this one behind it for minutes with nothing to report in
-      // between. Surface queue depth whenever it's non-trivial so the bar
-      // reads as "busy" instead of "stuck", starting before the first item
-      // even completes.
-      const BACKLOG_THRESHOLD = 5
-      const initialQueueDepth = getMusicBrainzQueueDepth()
-      if (totalArtists > 0 && initialQueueDepth >= BACKLOG_THRESHOLD) {
-        options?.onProgress?.(`Waiting on MusicBrainz (~${initialQueueDepth} requests ahead)...`, {
-          current: 0,
-          total: totalArtists,
-        })
-      }
       for (let i = 0; i < rawArtists.length; i++) {
         const artist = rawArtists[i]
         if (!artist) continue
         reconciled.push(await reconcileArtist(artist, source.id, ctx))
         const current = i + 1
         if (current === totalArtists || current % progressStep === 0) {
-          const base = `Syncing ${source.name}... (${current}/${totalArtists})`
-          const queueDepth = getMusicBrainzQueueDepth()
-          const message =
-            queueDepth >= BACKLOG_THRESHOLD
-              ? `${base} (MusicBrainz busy: ~${queueDepth} ahead)`
-              : base
-          options?.onProgress?.(message, { current, total: totalArtists })
+          options?.onProgress?.(`Syncing ${source.name}... (${current}/${totalArtists})`, {
+            current,
+            total: totalArtists,
+          })
         }
       }
 
@@ -199,69 +169,23 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
       const listAlbums = source.listAlbums
       if (source.capabilities.includes('listAlbums') && listAlbums) {
         const albumQueue = new PQueue({ concurrency: 3 })
-        const matchedArtists = reconciled.filter(
-          (artist): artist is (typeof reconciled)[number] & { mbid: string } =>
-            artist.mbid !== null,
-        )
-        // Without lookups every artist's albums are listed (owning an album
-        // doesn't depend on a MusicBrainz id); with them, only matched ones.
-        const albumArtists = deps.mbClient ? matchedArtists : reconciled
         const albumRows: ReconciledAlbum[] = []
         const albumTasks: Promise<void>[] = []
 
-        // Re-resolving every album against MusicBrainz on every run (one
-        // rate-limited getReleaseGroups per artist, ~1 req/s) made a sync of
-        // a ~1,700-album library take ~50 minutes, so "in library" status
-        // lagged new media by up to an hour. An album whose title and artist
-        // are unchanged since the last snapshot and that already matched
-        // reuses that match; only new, changed, or still-unmatched albums
-        // go to MusicBrainz.
-        const previousAlbums = new Map(
-          (await deps.store.listReconciledAlbums(userId, source.id)).map(
-            (a) => [a.sourceAlbumId, a] as const,
-          ),
-        )
-
-        for (const artist of albumArtists) {
+        // Every artist's albums are listed: owning an album doesn't depend on
+        // a MusicBrainz id.
+        for (const artist of reconciled) {
           albumTasks.push(
             albumQueue.add(async () => {
-              const rawAlbums = await listAlbums(artist.sourceArtistId)
-              if (!deps.mbClient) {
-                albumRows.push(...albumsAsListed(artist.mbid, rawAlbums))
-                return
-              }
-              const mbClient = deps.mbClient
-              const artistMbid = artist.mbid as string
-              const toResolve: typeof rawAlbums = []
-              for (const raw of rawAlbums) {
-                const prev = previousAlbums.get(raw.sourceAlbumId)
-                if (
-                  prev?.albumMbid &&
-                  prev.artistMbid === artistMbid &&
-                  prev.titleNormalized === normalizeAlbumTitle(raw.title)
-                ) {
-                  albumRows.push({ ...prev, sourceArtistId: raw.sourceArtistId, title: raw.title })
-                } else {
-                  toResolve.push(raw)
-                }
-              }
-              if (toResolve.length === 0) return
-              const reconciledAlbums = await reconcileAlbumsForArtist(artistMbid, toResolve, {
-                mbClient,
-                onMbError: () => {
-                  counts.mbApiCallsFailed = (counts.mbApiCallsFailed ?? 0) + 1
-                },
-              })
-              albumRows.push(...reconciledAlbums)
+              albumRows.push(
+                ...albumsAsListed(artist.mbid, await listAlbums(artist.sourceArtistId)),
+              )
             }),
           )
         }
 
-        // Per-artist album tasks fail soft: any rejected task is logged and
-        // counted, but the sync still completes. MB-domain errors (5xx,
-        // timeouts) are already caught inside reconcileAlbumsForArtist; this
-        // outer catch protects against unexpected failures from the source's
-        // listAlbums() implementation.
+        // Per-artist album tasks fail soft: a source's listAlbums() failing
+        // for one artist is logged and counted, but the sync still completes.
         const albumResults = await Promise.allSettled(albumTasks)
         await albumQueue.onIdle()
         for (const result of albumResults) {
@@ -275,7 +199,7 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
           }
         }
 
-        const uniqueAlbumRows = deduplicateAlbums(albumRows, albumArtists)
+        const uniqueAlbumRows = deduplicateAlbums(albumRows, reconciled)
 
         writtenCounts = await deps.store.replaceLibrarySnapshot(
           userId,

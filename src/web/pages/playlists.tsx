@@ -64,9 +64,10 @@ function formatSchedulerSubtitle(info: {
     return `Scheduled: ${formatSchedule(info.cron)}`
   }
   if (!info.enabled && info.cron) {
-    return 'Schedule paused'
+    return 'Automatic refreshes paused'
   }
-  return 'No schedule configured'
+  // No playlist refreshes on its own (imports, one-off mixes): nothing to say.
+  return 'Your mixes, synced to Plex'
 }
 
 const MONTH_ABBR = [

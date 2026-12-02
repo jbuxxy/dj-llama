@@ -1,12 +1,6 @@
 import PQueue from 'p-queue'
 import { weightedSample } from './random'
-import type {
-  LocalTrack,
-  MBRecording,
-  ResolvedTrack,
-  TrackResolverConfig,
-  TrackResolverDeps,
-} from './types'
+import type { LocalTrack, ResolvedTrack, TrackResolverConfig, TrackResolverDeps } from './types'
 
 const DEFAULT_CONFIG: TrackResolverConfig = {
   tracksPerArtist: 3,
@@ -169,41 +163,8 @@ async function resolveFromDeezer(
   }
 }
 
-async function resolveFromMusicBrainz(
-  artistName: string,
-  artistMbid: string,
-  deps: TrackResolverDeps,
-  limit: number,
-  excludeTitleKeywords?: string[],
-  includeTitleKeywords?: string[],
-): Promise<ResolvedTrack[]> {
-  if (!deps.musicbrainzRecordings) return []
-
-  try {
-    const recordings = await deps.musicbrainzRecordings(artistMbid)
-    const eligible = recordings.filter((r) => !titleExcluded(r.title, excludeTitleKeywords))
-    const candidates = prioritizeByTitle(
-      eligible,
-      limit,
-      (r) => r.title,
-      includeTitleKeywords,
-      (items, n) => items.slice(0, n),
-    )
-    return candidates.map((r: MBRecording) => ({
-      artistName,
-      trackName: r.title,
-      mbid: r.id,
-      source: 'musicbrainz' as const,
-    }))
-  } catch (error: unknown) {
-    console.warn('[track-resolver]', error)
-    return []
-  }
-}
-
 export async function resolveTracksForArtist(
   artistName: string,
-  artistMbid: string | undefined,
   deps: TrackResolverDeps,
   config: TrackResolverConfig,
 ): Promise<ResolvedTrack[]> {
@@ -244,19 +205,6 @@ export async function resolveTracksForArtist(
     if (tracks.length > 0) return tracks
   }
 
-  // MusicBrainz fallback - only if we have an MBID
-  if (artistMbid) {
-    const mbTracks = await resolveFromMusicBrainz(
-      artistName,
-      artistMbid,
-      deps,
-      limit,
-      excludeTitleKeywords,
-      includeTitleKeywords,
-    )
-    if (mbTracks.length > 0) return mbTracks
-  }
-
   // Nothing resolved - let the caller handle the empty case
   return []
 }
@@ -269,9 +217,7 @@ export async function resolvePlaylistTracks(
   const queue = new PQueue({ concurrency: 2, interval: 500, intervalCap: 1 })
 
   const results = await Promise.all(
-    artists.map((artist) =>
-      queue.add(() => resolveTracksForArtist(artist.name, artist.mbid, deps, config)),
-    ),
+    artists.map((artist) => queue.add(() => resolveTracksForArtist(artist.name, deps, config))),
   )
 
   return (results as ResolvedTrack[][]).flat()

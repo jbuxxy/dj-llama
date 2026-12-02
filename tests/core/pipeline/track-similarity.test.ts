@@ -6,7 +6,6 @@ import {
   type DiscoveredTrack,
   discoverSimilarTracks,
 } from '@/core/pipeline/discover-tracks'
-import { resolveTrackToAlbum } from '@/core/pipeline/resolve'
 import {
   createLastFmProvider,
   createListenBrainzProvider,
@@ -196,36 +195,6 @@ describe('similar-track providers', () => {
     expect(
       await yt.getSimilarTracks({ artistName: 'The Killers', trackName: 'Mr. Brightside' }),
     ).toEqual([])
-  })
-})
-
-function trackMb(overrides: Record<string, unknown> = {}) {
-  return {
-    lookupRecordingWithReleaseGroups: vi.fn().mockResolvedValue(null),
-    searchRecording: vi.fn().mockResolvedValue(null),
-    lookupArtist: vi
-      .fn()
-      .mockResolvedValue({ id: 'art-rh', name: 'Radiohead', tags: [], relations: [] }),
-    extractStreamingUrls: vi.fn().mockReturnValue({}),
-    ...overrides,
-  }
-}
-
-describe('resolveTrackToAlbum', () => {
-  it('does not title-search a recording-MBID-only candidate whose lookup failed', async () => {
-    const mb = trackMb()
-    const out = await resolveTrackToAlbum(
-      {
-        artistName: 'Radiohead',
-        trackName: '',
-        recordingMbid: 'rec-x',
-        similarityScore: 0.7,
-        source: 'listenbrainz',
-      },
-      mb,
-    )
-    expect(out).toBeNull()
-    expect(mb.searchRecording).not.toHaveBeenCalled()
   })
 })
 

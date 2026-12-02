@@ -416,11 +416,6 @@ export function createApp(deps: AppDependencies) {
       librarySync: deps.librarySync,
       librarySyncStore: deps.librarySyncStore,
       getSettings: deps.getSettings,
-      albumCoverage: deps.albumCoverage ?? {
-        getCoverageForArtist: async () => {
-          throw new Error('Album coverage service not configured')
-        },
-      },
       getUserById: deps.getUserById,
     }),
   )

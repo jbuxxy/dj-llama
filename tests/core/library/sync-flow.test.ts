@@ -7,7 +7,6 @@ import { createLibrarySyncStore } from '@/core/library/store'
 import { createSyncOrchestrator } from '@/core/library/sync'
 
 const RADIOHEAD_MBID = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
-const PORTISHEAD_MBID = '8f6bd1e4-fbe1-4f50-aa9b-94c450ec0a11'
 const LIDARR_SOURCE_ID = 'lidarr-sync-flow'
 const PLEX_SOURCE_ID = 'plex-sync-flow'
 const GLOBAL_ANCHOR_NAME = 'DJ Llama Sync Flow Anchor'
@@ -26,22 +25,6 @@ let users: typeof import('@/db/schema').users
 if (SHOULD_RUN) {
   ;({ db } = await import('@/db'))
   ;({ libraryAlbums, libraryArtists, librarySyncState, users } = await import('@/db/schema'))
-}
-
-const mbClient = {
-  searchArtist: vi.fn(async (query: string) => {
-    // normalizeArtistName lowercases but does not strip inter-word spaces,
-    // so "DJ Llama" normalizes to "dj llama", not "djllama".
-    if (query === 'dj llama sync flow anchor') {
-      return { artists: [{ id: RADIOHEAD_MBID, name: GLOBAL_ANCHOR_NAME, score: 100 }] }
-    }
-    if (query === 'dj llama sync flow exact') {
-      return { artists: [{ id: PORTISHEAD_MBID, name: EXACT_MATCH_NAME, score: 100 }] }
-    }
-    return { artists: [] }
-  }),
-  getReleaseGroups: vi.fn(async () => []),
-  searchReleaseGroupByTitle: vi.fn().mockResolvedValue([]),
 }
 
 const recorder = {
@@ -131,7 +114,6 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     const orchestrator = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [plex],
       buildGlobalSources: async () => [lidarr],
       staleHours: 6,
@@ -147,8 +129,9 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     expect(lidarrRow?.userId).toBeNull()
     expect(lidarrRow?.mbid).toBe(RADIOHEAD_MBID)
     expect(plexRow?.userId).toBe(userId)
-    expect(plexRow?.mbid).toBe(PORTISHEAD_MBID)
-    expect(plexRow?.matchMethod).toBe('name_exact')
+    // No MusicBrainz lookups: an artist with no id anywhere stays without one.
+    expect(plexRow?.mbid).toBeNull()
+    expect(plexRow?.matchMethod).toBeNull()
   })
 
   it('uses the cache short-circuit for Plex after Lidarr seeded the same artist', async () => {
@@ -163,14 +146,12 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     const orchestrator = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [plex],
       buildGlobalSources: async () => [lidarr],
       staleHours: 6,
     })
 
     await orchestrator.syncGlobal({ force: true })
-    mbClient.searchArtist.mockClear()
     const summary = await orchestrator.syncForUser(userId, { force: true })
 
     const plexRows = await db
@@ -185,7 +166,6 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     }
     expect(summary.results[0].counts.cacheHits).toBe(1)
     expect(summary.results[0].counts.mbApiCalls).toBe(0)
-    expect(mbClient.searchArtist).not.toHaveBeenCalled()
   })
 
   it('writes library_albums rows for matched artists during sync', async () => {
@@ -200,7 +180,13 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
         { sourceArtistId: '1', name: 'Radiohead', mbid: RADIOHEAD_MBID },
       ]),
       listAlbums: vi.fn(async () => [
-        { sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' },
+        {
+          sourceAlbumId: 'alb-1',
+          sourceArtistId: '1',
+          title: 'OK Computer',
+          // The album's own tag (no MusicBrainz lookup).
+          mbid: '11111111-1111-1111-1111-111111111111',
+        },
       ]),
       testConnection: async () => ({ success: true, message: 'ok' }),
     } satisfies LibrarySource
@@ -208,18 +194,6 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     const orchestrator = createSyncOrchestrator({
       store,
       recorder,
-      mbClient: {
-        ...mbClient,
-        getReleaseGroups: vi.fn(async () => [
-          {
-            id: '11111111-1111-1111-1111-111111111111',
-            title: 'OK Computer',
-            type: 'Album',
-            firstReleaseDate: '1997-06-16',
-          },
-        ]),
-        searchReleaseGroupByTitle: vi.fn().mockResolvedValue([]),
-      },
       buildPerUserSources: async () => [],
       buildGlobalSources: async () => [lidarr],
       staleHours: 6,
@@ -259,7 +233,6 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     const orchestrator = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [],
       buildGlobalSources: async () => [lidarr],
       staleHours: 6,

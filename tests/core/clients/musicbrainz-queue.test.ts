@@ -41,12 +41,12 @@ describe('MusicBrainz shared queue timing (real p-queue)', () => {
       if (query === 'AAA' && seenForQuery === 0) {
         return new Response('', { status: 503 })
       }
-      return jsonOk({ artists: [] })
+      return jsonOk({ recordings: [] })
     })
 
     const client = createMusicBrainzClient()
-    const pA = client.searchArtist('AAA') // 503 then retry
-    const pB = client.searchArtist('BBB') // succeeds
+    const pA = client.searchRecordingsFreeText('AAA') // 503 then retry
+    const pB = client.searchRecordingsFreeText('BBB') // succeeds
 
     await vi.advanceTimersByTimeAsync(5000)
     await Promise.all([pA, pB])

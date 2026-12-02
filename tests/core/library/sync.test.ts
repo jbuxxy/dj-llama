@@ -47,7 +47,6 @@ function makeStore(): LibrarySyncStore {
     upsertAlbumOverride: vi.fn(async () => {}),
     deleteAlbumOverride: vi.fn(async () => {}),
     listAlbumOverrides: vi.fn(async () => []),
-    getKnownMbidsForUser: vi.fn(async () => new Set<string>()),
     userHasAnySyncState: vi.fn(async () => false),
     userHasOwnSyncState: vi.fn(async () => false),
     listSyncStateForUser: vi.fn(async () => []),
@@ -65,12 +64,6 @@ function makeJobRecorder() {
     markStuck: vi.fn(async () => 0),
     markInterrupted: vi.fn(async () => 0),
   }
-}
-
-const mbClient = {
-  searchArtist: vi.fn(async () => ({ artists: [] })),
-  getReleaseGroups: vi.fn(async () => []),
-  searchReleaseGroupByTitle: vi.fn().mockResolvedValue([]),
 }
 
 function source(id: string, mbidQuality: 'high' | 'low' = 'high'): LibrarySource {
@@ -134,7 +127,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [plex],
       buildGlobalSources: async () => [lidarr],
       staleHours: 6,
@@ -156,7 +148,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a, b],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -181,7 +172,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -206,7 +196,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -222,7 +211,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -242,7 +230,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -275,18 +262,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient: {
-        ...mbClient,
-        getReleaseGroups: vi.fn(async () => [
-          {
-            id: '11111111-1111-1111-1111-111111111111',
-            title: 'OK Computer',
-            type: 'Album',
-            firstReleaseDate: '1997-06-16',
-          },
-        ]),
-        searchReleaseGroupByTitle: vi.fn().mockResolvedValue([]),
-      },
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -299,79 +274,6 @@ describe('createSyncOrchestrator', () => {
       status: 'completed',
       counts: expect.objectContaining({ albumsSynced: 1 }),
     })
-  })
-
-  it('reuses the previous match for an unchanged album and only asks MusicBrainz about new ones', async () => {
-    const artistMbid = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
-    store.listReconciledAlbums = vi.fn(async () => [
-      {
-        sourceAlbumId: 'alb-1',
-        sourceArtistId: '1',
-        title: 'OK Computer',
-        titleNormalized: 'ok computer',
-        albumMbid: '11111111-1111-1111-1111-111111111111',
-        artistMbid,
-        releaseYear: 1997,
-        primaryType: 'Album' as const,
-        matchMethod: 'title_exact' as const,
-        matchConfidence: 1,
-      },
-    ])
-    const source = (albums: LibraryAlbum[]) =>
-      sourceWithAlbums('plex', [{ sourceArtistId: '1', name: 'Radiohead', mbid: artistMbid }], {
-        '1': albums,
-      })
-    const getReleaseGroups = vi.fn(async () => [
-      {
-        id: '22222222-2222-2222-2222-222222222222',
-        title: 'Kid A',
-        type: 'Album',
-        firstReleaseDate: '2000-10-02',
-      },
-    ])
-    let current = source([{ sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' }])
-    const sync = createSyncOrchestrator({
-      store,
-      recorder,
-      mbClient: {
-        ...mbClient,
-        getReleaseGroups,
-        searchReleaseGroupByTitle: vi.fn().mockResolvedValue([]),
-      },
-      buildPerUserSources: async () => [current],
-      buildGlobalSources: async () => [],
-      staleHours: 6,
-    })
-
-    await sync.syncForUser(1, { force: true })
-    expect(getReleaseGroups).not.toHaveBeenCalled()
-    const firstAlbums = vi.mocked(store.replaceLibrarySnapshot).mock.calls[0]?.[3]
-    expect(firstAlbums).toEqual([
-      expect.objectContaining({
-        sourceAlbumId: 'alb-1',
-        albumMbid: '11111111-1111-1111-1111-111111111111',
-      }),
-    ])
-
-    current = source([
-      { sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' },
-      { sourceAlbumId: 'alb-2', sourceArtistId: '1', title: 'Kid A' },
-    ])
-    await sync.syncForUser(1, { force: true })
-    expect(getReleaseGroups).toHaveBeenCalledTimes(1)
-    const secondAlbums = vi.mocked(store.replaceLibrarySnapshot).mock.calls[1]?.[3]
-    expect(secondAlbums).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          sourceAlbumId: 'alb-1',
-          albumMbid: '11111111-1111-1111-1111-111111111111',
-        }),
-        expect.objectContaining({
-          sourceAlbumId: 'alb-2',
-          albumMbid: '22222222-2222-2222-2222-222222222222',
-        }),
-      ]),
-    )
   })
 
   it('deduplicates shared albums and keeps the row matching the source album artist', async () => {
@@ -403,7 +305,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -444,7 +345,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -473,7 +373,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -483,7 +382,7 @@ describe('createSyncOrchestrator', () => {
     expect(store.replaceLibrarySnapshot).not.toHaveBeenCalled()
   })
 
-  it('does not call listAlbums for matched artists with null mbid', async () => {
+  it('lists albums for artists without an MBID too (ownership is by name)', async () => {
     const a = sourceWithAlbums('lidarr', [{ sourceArtistId: '1', name: 'Radiohead', mbid: null }], {
       '1': [{ sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' }],
     })
@@ -491,7 +390,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -500,11 +398,13 @@ describe('createSyncOrchestrator', () => {
     const summary = await sync.syncForUser(1, { force: true })
 
     expect(summary.results[0]?.status).toBe('completed')
-    expect(a.listAlbums).not.toHaveBeenCalled()
-    expect(store.replaceLibrarySnapshot).toHaveBeenCalledWith(1, 'lidarr', expect.any(Array), [])
+    expect(a.listAlbums).toHaveBeenCalledWith('1')
+    expect(store.replaceLibrarySnapshot).toHaveBeenCalledWith(1, 'lidarr', expect.any(Array), [
+      expect.objectContaining({ sourceAlbumId: 'alb-1', artistMbid: null, albumMbid: null }),
+    ])
   })
 
-  it('completes the sync and logs an MB error when album reconciliation throws', async () => {
+  it('completes the sync and counts a failure when listing albums throws', async () => {
     const a = sourceWithAlbums(
       'lidarr',
       [{ sourceArtistId: '1', name: 'Radiohead', mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711' }],
@@ -519,18 +419,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient: {
-        ...mbClient,
-        getReleaseGroups: vi.fn(async () => [
-          {
-            id: '11111111-1111-1111-1111-111111111111',
-            title: 'OK Computer',
-            type: 'Album',
-            firstReleaseDate: '1997-06-16',
-          },
-        ]),
-        searchReleaseGroupByTitle: vi.fn().mockResolvedValue([]),
-      },
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,
@@ -584,7 +472,6 @@ describe('createSyncOrchestrator', () => {
     const sync = createSyncOrchestrator({
       store,
       recorder,
-      mbClient,
       buildPerUserSources: async () => [a],
       buildGlobalSources: async () => [],
       staleHours: 6,

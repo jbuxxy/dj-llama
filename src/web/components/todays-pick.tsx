@@ -4,7 +4,7 @@ import { Fragment, useRef, useState } from 'react'
 import { albumCoverUrl as albumCoverUrl_ } from '@/core/catalog/cover'
 import { useClickOutside } from '../hooks/use-click-outside'
 import { usePopularAlbumsAvailability } from '../hooks/use-popular-albums-availability'
-import { getAlbumPreview, getAlbums } from '../lib/api'
+import { getAlbumPreview } from '../lib/api'
 import { hueFromName } from '../lib/utils'
 import { AlbumApprove } from './album-approve'
 import { Hint } from './hint'
@@ -74,17 +74,6 @@ export function TodaysPick({
   useClickOutside(dropdownRef, () => setDropdownOpen(false), dropdownOpen)
   const popularAvailable = usePopularAlbumsAvailability()
 
-  // Only needed as a cover-art fallback for artist-kind recs -- album-kind
-  // recs already know their exact release group and skip this query entirely.
-  const needsAlbumFallback = rec?.kind !== 'album'
-  const { data: albumData } = useQuery({
-    queryKey: ['todays-pick-albums', rec?.artist.mbid],
-    // biome-ignore lint/style/noNonNullAssertion: guarded by enabled
-    queryFn: () => getAlbums(rec!.artist.mbid!),
-    enabled: needsAlbumFallback && !!rec?.artist.mbid,
-    staleTime: 60_000,
-  })
-
   const { data: albumPreview } = useQuery({
     queryKey: ['album-preview', rec?.artist.id, rec?.recommendedReleaseGroupTitle],
     queryFn: () =>
@@ -126,18 +115,12 @@ export function TodaysPick({
   const { artist } = rec
   const hue = hueFromName(artist.name)
 
-  // Album-kind recs show the actual recommended album's cover art first
-  // (this is a specific-album recommendation, not just "an artist"); artist
-  // image and the most-recent-album lookup are the fallback chain for both.
+  // The recommended album's cover first, then the artist's photo.
   const albumCoverUrl = albumCoverUrl_(rec.recommendedReleaseGroupId, rec.recommendedCoverUrl)
-  const firstAlbumId = albumData?.find((a) => a.type === 'Album')?.id
-  const coverFallback = firstAlbumId
-    ? `https://coverartarchive.org/release-group/${firstAlbumId}/front-500`
-    : null
   const bannerUrl =
     rec.kind === 'album'
       ? (!coverError && albumCoverUrl) || (!imgError && artist.imageUrl) || null
-      : (!imgError && artist.imageUrl) || coverFallback
+      : (!imgError && artist.imageUrl) || null
   const hasImage = rec.kind === 'album' ? !!bannerUrl : !!bannerUrl && !coverError
 
   const bannerStyle = hasImage

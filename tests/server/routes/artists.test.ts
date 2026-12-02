@@ -16,14 +16,17 @@ vi.mock('@/core/clients/deezer', () => ({
 
 vi.mock('@/core/clients/musicbrainz', () => ({
   runInteractive: <T>(fn: () => T) => fn(),
-  runInBackgroundLane: <T>(fn: () => T) => fn(),
   createMusicBrainzClient: vi.fn(() => ({
-    lookupArtist: vi.fn(async () => ({})),
-    searchArtist: vi.fn(async () => ({ artists: [] })),
     getReleaseGroups: vi.fn(async () => []),
-    getRecordings: vi.fn(async () => []),
-    extractStreamingUrls: vi.fn(() => ({})),
   })),
+}))
+
+const { artistTopSongs } = vi.hoisted(() => ({
+  artistTopSongs: vi.fn(async (): Promise<Array<{ id: string; title: string }>> => []),
+}))
+vi.mock('@/core/catalog/browse', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/core/catalog/browse')>()),
+  artistTopSongs,
 }))
 
 const wikidataGetEnrichment = vi.fn()
@@ -341,11 +344,10 @@ describe('GET /api/v1/artists/:id/top-tracks', () => {
       getArtistTopTracks: mockGetTopTracks,
     })
 
-    const { createMusicBrainzClient } = await import('@/core/clients/musicbrainz')
-    const mbMock = createMusicBrainzClient as ReturnType<typeof vi.fn>
-    mbMock.mockReturnValue({
-      getRecordings: vi.fn(async () => [{ title: 'Sour Times' }, { title: 'Glory Box' }]),
-    })
+    artistTopSongs.mockResolvedValueOnce([
+      { id: 'apple:1', title: 'Sour Times' },
+      { id: 'apple:2', title: 'Glory Box' },
+    ])
 
     const app = createApp(
       makeDeps({
@@ -358,7 +360,7 @@ describe('GET /api/v1/artists/:id/top-tracks', () => {
     const body = await res.json()
     // Should NOT have called Deezer top tracks (ambiguous name)
     expect(mockGetTopTracks).not.toHaveBeenCalled()
-    // Should fall through to MusicBrainz recordings
+    // Falls through to the catalog's top songs
     expect(body.tracks[0].name).toBe('Sour Times')
   })
 
@@ -370,13 +372,7 @@ describe('GET /api/v1/artists/:id/top-tracks', () => {
       getArtistTopTracks: vi.fn(async () => []),
     })
 
-    const { createMusicBrainzClient } = await import('@/core/clients/musicbrainz')
-    const mbMock = createMusicBrainzClient as ReturnType<typeof vi.fn>
-    mbMock.mockReturnValue({
-      getRecordings: vi.fn(async () => {
-        throw new Error('MB timeout')
-      }),
-    })
+    artistTopSongs.mockRejectedValueOnce(new Error('catalog timeout'))
 
     const app = createApp(
       makeDeps({
@@ -391,7 +387,7 @@ describe('GET /api/v1/artists/:id/top-tracks', () => {
     expect(body.tracks).toHaveLength(0)
   })
 
-  it('falls back to MusicBrainz recordings when Deezer finds no artist', async () => {
+  it("falls back to the catalog's top songs when Deezer finds no artist", async () => {
     const { createDeezerClient } = await import('@/core/clients/deezer')
     const deezerMock = createDeezerClient as ReturnType<typeof vi.fn>
     deezerMock.mockReturnValue({
@@ -399,14 +395,10 @@ describe('GET /api/v1/artists/:id/top-tracks', () => {
       getArtistTopTracks: vi.fn(async () => []),
     })
 
-    const { createMusicBrainzClient } = await import('@/core/clients/musicbrainz')
-    const mbMock = createMusicBrainzClient as ReturnType<typeof vi.fn>
-    mbMock.mockReturnValue({
-      getRecordings: vi.fn(async () => [
-        { id: 'rec-1', title: 'Sour Times' },
-        { id: 'rec-2', title: 'Glory Box' },
-      ]),
-    })
+    artistTopSongs.mockResolvedValueOnce([
+      { id: 'apple:1', title: 'Sour Times' },
+      { id: 'apple:2', title: 'Glory Box' },
+    ])
 
     const app = createApp(
       makeDeps({

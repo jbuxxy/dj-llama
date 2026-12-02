@@ -14,10 +14,14 @@ vi.mock('@/core/pipeline/discover', () => ({
 }))
 
 vi.mock('@/core/pipeline/resolve', () => ({
-  resolve: vi.fn(),
-  resolveTrackToAlbum: vi.fn(),
   mergeTrackResolutions: vi.fn((arr) => arr),
-  albumsFromCatalog: vi.fn(async (arr) => arr),
+  fetchArtistImageCached: vi.fn(async () => ({ failed: false })),
+}))
+
+vi.mock('@/core/pipeline/resolve-catalog', () => ({
+  resolveViaCatalog: vi.fn(),
+  resolveTrackViaCatalog: vi.fn(async () => null),
+  namesForRecordings: vi.fn(async () => new Map()),
 }))
 
 vi.mock('@/core/pipeline/discover-tracks', () => ({
@@ -55,16 +59,6 @@ vi.mock('@/core/clients/lidarr', () => ({
   createLidarrClient: vi.fn(() => ({ getArtists: vi.fn() })),
 }))
 
-vi.mock('@/core/clients/musicbrainz', () => ({
-  runInteractive: <T>(fn: () => T) => fn(),
-  runInBackgroundLane: <T>(fn: () => T) => fn(),
-  createMusicBrainzClient: vi.fn(() => ({
-    lookupArtist: vi.fn(),
-    searchArtist: vi.fn(),
-    extractStreamingUrls: vi.fn(),
-  })),
-}))
-
 vi.mock('@/core/providers/registry', () => ({
   AiProviderRegistry: vi.fn(),
   createDefaultRegistry: vi.fn(),
@@ -80,7 +74,7 @@ type SyncForUser = NonNullable<
 >['syncForUser']
 const { analyze } = await import('@/core/pipeline/analyze')
 const { discover } = await import('@/core/pipeline/discover')
-const { resolve } = await import('@/core/pipeline/resolve')
+const { resolveViaCatalog: resolve } = await import('@/core/pipeline/resolve-catalog')
 const { score } = await import('@/core/pipeline/score')
 const { filter } = await import('@/core/pipeline/filter')
 const { store } = await import('@/core/pipeline/store')
@@ -89,6 +83,9 @@ const { hydrateArtistGenres, warmArtistGenres } = await import('@/core/pipeline/
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// The resolve functions are mocked above; this only has to exist.
+const catalogResolver = {} as import('@/core/pipeline/resolve-catalog').CatalogResolverDeps
 
 const defaultSettings = {
   lidarrUrl: 'http://lidarr:8686',
@@ -231,16 +228,10 @@ describe('PipelineOrchestrator', () => {
 
   async function setupClientMocks() {
     const { createLidarrClient } = await import('@/core/clients/lidarr')
-    const { createMusicBrainzClient } = await import('@/core/clients/musicbrainz')
 
     vi.mocked(createLidarrClient).mockReturnValue({ getArtists: vi.fn() } as unknown as ReturnType<
       typeof createLidarrClient
     >)
-    vi.mocked(createMusicBrainzClient).mockReturnValue({
-      lookupArtist: vi.fn(),
-      searchArtist: vi.fn(),
-      extractStreamingUrls: vi.fn(),
-    } as unknown as ReturnType<typeof createMusicBrainzClient>)
   }
 
   beforeEach(async () => {
@@ -285,6 +276,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -304,6 +296,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -350,6 +343,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
       jobRecorder,
@@ -403,6 +397,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
       jobRecorder,
@@ -434,6 +429,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -453,6 +449,7 @@ describe('PipelineOrchestrator', () => {
         db,
         settings: defaultSettings,
         providerRegistry,
+        catalogResolver,
         librarySync: { syncForUser },
         userId: 1,
       }),
@@ -471,6 +468,7 @@ describe('PipelineOrchestrator', () => {
         db,
         settings: defaultSettings,
         providerRegistry,
+        catalogResolver,
         librarySync: { syncForUser },
         userId: 1,
       })
@@ -493,6 +491,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -502,6 +501,7 @@ describe('PipelineOrchestrator', () => {
         db,
         settings: defaultSettings,
         providerRegistry,
+        catalogResolver,
         librarySync: { syncForUser },
         userId: 1,
       }),
@@ -522,6 +522,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -534,6 +535,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -556,6 +558,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -566,6 +569,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 2,
     })
@@ -578,6 +582,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 2,
     })
@@ -608,6 +613,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -617,6 +623,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 2,
     })
@@ -662,6 +669,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -685,6 +693,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -709,6 +718,7 @@ describe('PipelineOrchestrator', () => {
         db,
         settings,
         providerRegistry,
+        catalogResolver,
         librarySync: { syncForUser },
         userId: 1,
       }),
@@ -723,6 +733,7 @@ describe('PipelineOrchestrator', () => {
         db,
         settings: defaultSettings,
         providerRegistry,
+        catalogResolver,
       } as unknown as import('@/core/pipeline/orchestrator').PipelineDeps),
     ).rejects.toThrow(
       'Pipeline orchestrator requires librarySync, userId, and library StoreDb methods',
@@ -752,6 +763,7 @@ describe('PipelineOrchestrator', () => {
       db: dbWithLibrary,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -812,6 +824,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -855,6 +868,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -878,6 +892,7 @@ describe('PipelineOrchestrator', () => {
       db: dbWithLibrary,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -891,10 +906,10 @@ describe('PipelineOrchestrator', () => {
 
   it('chooses albums for AI artist picks through a track, never by artist alone', async () => {
     const { artistPicksToTracks } = await import('@/core/pipeline/discover-tracks')
-    const { resolveTrackToAlbum } = await import('@/core/pipeline/resolve')
+    const { resolveTrackViaCatalog } = await import('@/core/pipeline/resolve-catalog')
     const track = { artistName: 'New Artist', trackName: 'Hit', similarityScore: 0.8, source: 'ai' }
     vi.mocked(artistPicksToTracks).mockResolvedValueOnce([track])
-    vi.mocked(resolveTrackToAlbum).mockResolvedValueOnce({
+    vi.mocked(resolveTrackViaCatalog).mockResolvedValueOnce({
       // biome-ignore lint/style/noNonNullAssertion: fixture
       ...resolved[0]!,
       kind: 'album',
@@ -905,29 +920,15 @@ describe('PipelineOrchestrator', () => {
       db: makeDb(),
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
 
     expect(artistPicksToTracks).toHaveBeenCalledWith(discovered)
-    expect(vi.mocked(resolveTrackToAlbum).mock.calls[0]?.[0]).toEqual(track)
+    expect(vi.mocked(resolveTrackViaCatalog).mock.calls[0]?.[0]).toEqual(track)
     // resolve() only sees gap-fill albums now -- artist picks never reach it.
     expect(mockResolve.mock.calls.at(-1)?.[0]).toEqual([])
-  })
-
-  it('always promotes suggested albums in resolve() (recommendations are album-focused, not opt-in)', async () => {
-    const db = makeDb()
-
-    await orchestrator.run({
-      db,
-      settings: defaultSettings,
-      providerRegistry,
-      librarySync: { syncForUser },
-      userId: 1,
-    })
-
-    const call = mockResolve.mock.calls.at(-1)
-    expect(call?.[7]).toBe(true)
   })
 
   it('uses libraryGenres as the reference set when library artists are present (library-install parity)', async () => {
@@ -958,6 +959,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -987,6 +989,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })
@@ -1012,6 +1015,7 @@ describe('PipelineOrchestrator', () => {
       db,
       settings: defaultSettings,
       providerRegistry,
+      catalogResolver,
       librarySync: { syncForUser },
       userId: 1,
     })

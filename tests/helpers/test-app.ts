@@ -129,7 +129,6 @@ export function makeDeps(overrides: Partial<AppDependencies> = {}): AppDependenc
       getAllOverrides: vi.fn(async () => new Map()),
       upsertOverride: vi.fn(async () => {}),
       deleteOverride: vi.fn(async () => {}),
-      getKnownMbidsForUser: vi.fn(async () => new Set<string>()),
       userHasAnySyncState: vi.fn(async () => false),
       userHasOwnSyncState: vi.fn(async () => false),
       listSyncStateForUser: vi.fn(async () => []),

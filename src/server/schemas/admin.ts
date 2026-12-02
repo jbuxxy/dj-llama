@@ -28,6 +28,9 @@ export const backupDataSchema = z.strictObject({
   artistMetadata: tableArray.optional(),
   // Present in every backup since artistBlocks was added; optional for compat with older files
   artistBlocks: tableArray.optional(),
+  // Requests and followed artists (the built-in downloader's history)
+  requests: tableArray.optional(),
+  followedArtists: tableArray.optional(),
   // Full-fidelity tables added in the migration-tool release
   albumBlocks: tableArray.optional(),
   libraryArtists: tableArray.optional(),

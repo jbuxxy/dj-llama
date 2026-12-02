@@ -1,7 +1,21 @@
 import PQueue from 'p-queue'
-import type { AlbumCoverage } from '@/core/library/album-coverage'
 import type { DiscoveredArtist } from '@/core/types'
 import type { GapFillArtist } from '@/db/queries/gap-fill'
+
+type CoverageAlbum = {
+  albumMbid: string
+  title: string
+  releaseYear: number | null
+}
+
+/** An artist's studio albums, split into owned and missing. */
+export type AlbumCoverage = {
+  artistMbid: string
+  ownedCount: number
+  totalCount: number
+  owned: CoverageAlbum[]
+  missing: CoverageAlbum[]
+}
 
 type RawGapFillCandidateBase = {
   name: string

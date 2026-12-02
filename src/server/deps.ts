@@ -6,7 +6,6 @@ import type { DownloaderService } from '@/core/acquire/service'
 // structurally compatible - existing callers do not need to change.
 
 import type { GenreService } from '@/core/genre/service'
-import type { AlbumCoverage } from '@/core/library/album-coverage'
 import type { LibraryHealthService } from '@/core/library/health'
 import type { SkyHookWarmer } from '@/core/library/skyhook-warmer'
 import type { LibrarySyncStore } from '@/core/library/store'
@@ -162,9 +161,6 @@ export interface LibraryDeps {
   skyhookWarmer?: SkyHookWarmer | null
   librarySync: SyncOrchestrator
   librarySyncStore: LibrarySyncStore
-  albumCoverage?: {
-    getCoverageForArtist: (userId: number, artistMbid: string) => Promise<AlbumCoverage>
-  }
   // Fire-and-forget: the Plex webhook (library.new) calls this when new
   // media shows up for a user. Debounced internally (a single album import
   // fires many library.new events in quick succession) -- triggers a forced

@@ -10,12 +10,11 @@ vi.mock('@/web/lib/api', async (importOriginal) => {
   return {
     ...actual,
     getArtistTopTracks: vi.fn().mockResolvedValue([]),
-    getLibraryAlbumCoverage: vi.fn(),
   }
 })
 
 import { type Recommendation, RecommendationCard } from '@/web/components/recommendation-card'
-import { getArtistTopTracks, getLibraryAlbumCoverage } from '@/web/lib/api'
+import { getArtistTopTracks } from '@/web/lib/api'
 import { PreviewContext } from '@/web/lib/preview-context'
 
 // ---------------------------------------------------------------------------
@@ -88,18 +87,10 @@ describe('RecommendationCard', () => {
   const onApprove = vi.fn()
   const onReject = vi.fn()
   const onClick = vi.fn()
-  const mockGetLibraryAlbumCoverage = vi.mocked(getLibraryAlbumCoverage)
   const mockGetArtistTopTracks = vi.mocked(getArtistTopTracks)
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGetLibraryAlbumCoverage.mockResolvedValue({
-      artistMbid: 'mbid-001',
-      ownedCount: 3,
-      totalCount: 8,
-      owned: [{ albumMbid: 'owned-a', title: 'Owned A', releaseYear: 2001 }],
-      missing: [{ albumMbid: 'missing-b', title: 'Missing B', releaseYear: 2004 }],
-    })
     mockGetArtistTopTracks.mockResolvedValue({ tracks: [] })
   })
 
@@ -329,18 +320,6 @@ describe('RecommendationCard', () => {
     expect(screen.queryByRole('button', { name: '' })).not.toBeInTheDocument()
     expect(screen.getByText('Approve')).toBeInTheDocument()
     expect(screen.queryByText('Add to Spotify playlist')).not.toBeInTheDocument()
-  })
-
-  // The ownership/coverage line was deliberately dropped from the Discover
-  // card (8760c406) -- it lives on the artist discography and requests pages.
-  it('does not show or fetch library album coverage', async () => {
-    withPreview(
-      <RecommendationCard recommendation={makeRec()} onApprove={onApprove} onReject={onReject} />,
-    )
-
-    expect(await screen.findByText('Approve')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /You own/ })).not.toBeInTheDocument()
-    expect(mockGetLibraryAlbumCoverage).not.toHaveBeenCalled()
   })
 
   it('plays top tracks through the cookie-authenticated proxy without a token query', async () => {

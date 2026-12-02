@@ -7,49 +7,6 @@ import { VERSION } from '@/version'
 const BASE_URL = 'https://musicbrainz.org/ws/2'
 const USER_AGENT = `DJLlama/${VERSION} (https://github.com/jbuxxy/dj-llama)`
 
-export type MBArtist = {
-  id: string
-  name: string
-  disambiguation?: string
-  'life-span'?: {
-    begin?: string
-    end?: string
-    ended?: boolean
-  }
-  tags?: Array<{ name: string; count: number }>
-  relations?: MBRelation[]
-}
-
-/** Extract year from MB date string ("1985", "1985-03", "1985-03-15") */
-export function parseYear(dateStr?: string): number | undefined {
-  if (!dateStr) return undefined
-  const year = Number.parseInt(dateStr.substring(0, 4), 10)
-  return Number.isNaN(year) ? undefined : year
-}
-
-export type MBRelation = {
-  type: string
-  direction?: 'forward' | 'backward'
-  url?: { resource: string }
-  // Present on artist-artist relations (inc=artist-rels): the related artist.
-  artist?: { id: string; name: string; disambiguation?: string }
-}
-
-export type MBSearchResult = {
-  artists: Array<{
-    id: string
-    name: string
-    disambiguation?: string
-    tags?: Array<{ name: string; count: number }>
-    score: number
-    // Present when the search request includes inc=aliases. MB's canonical
-    // `name` is often a stylized form (e.g. "*NSYNC") that differs from the
-    // common name a source library reports ("NSYNC") -- aliases carry that
-    // common form, so matching needs to check both.
-    aliases?: Array<{ name: string }>
-  }>
-}
-
 export type MBReleaseGroup = {
   id: string
   title: string
@@ -76,70 +33,11 @@ export type MBReleaseGroupDetail = {
   }>
 }
 
-export type MBRecording = {
-  id: string
-  title: string
-  isrcs?: string[]
-}
-
 export type MBTrack = {
   title: string
   position: string
   length?: number
 }
-
-export type RecordingArtistCredit = {
-  recordingMbid: string
-  artistMbid: string
-  artistName: string
-}
-
-type MBRecordingLookup = {
-  id: string
-  title: string
-  'artist-credit'?: Array<{
-    artist: { id: string; name: string }
-  }>
-}
-
-type MBRecordingWithReleasesLookup = MBRecordingLookup & {
-  releases?: Array<{
-    id: string
-    'release-group'?: {
-      id: string
-      title: string
-      'primary-type'?: string
-      'secondary-types'?: string[]
-      'first-release-date'?: string
-      'artist-credit'?: Array<{
-        artist: { id: string; name: string }
-      }>
-    }
-  }>
-}
-
-export type RecordingReleaseGroupLookup = RecordingArtistCredit & {
-  releaseGroups: MBReleaseGroup[]
-}
-
-export type StreamingUrls = {
-  spotify?: string
-  youtube?: string
-  appleMusic?: string
-  deezer?: string
-  soundcloud?: string
-}
-
-const STREAMING_PATTERNS: Array<[RegExp, keyof StreamingUrls]> = [
-  [/spotify\.com/i, 'spotify'],
-  [/music\.youtube\.com/i, 'youtube'],
-  [/youtube\.com/i, 'youtube'],
-  [/music\.apple\.com/i, 'appleMusic'],
-  [/deezer\.com/i, 'deezer'],
-  [/soundcloud\.com/i, 'soundcloud'],
-]
-
-const STREAMING_TYPES = new Set(['streaming music', 'free streaming'])
 
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504])
 const MAX_RETRIES = 3
@@ -164,18 +62,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-// Single shared rate gate. MusicBrainz enforces ~1 req/s per consumer; every
-// subsystem (pipeline, library sync, discovery modes, routes) funnels through
-// this one queue so concurrent runs can't sum past the ceiling and trigger 503s.
-// interval is slightly above 1000ms so this app's own pacing carries a small
-// safety margin below the limit rather than riding exactly on it.
+// MusicBrainz is only used with Lidarr as the download engine (it needs
+// MusicBrainz release-group ids) and for requests made before catalog ids.
+// Single shared rate gate: MusicBrainz enforces ~1 req/s per consumer; every
+// caller funnels through this one queue so concurrent work can't sum past
+// the ceiling and trigger 503s. The interval sits slightly above 1000ms for
+// a small safety margin.
 const sharedQueue = new PQueue({ concurrency: 1, interval: 1150, intervalCap: 1 })
 
-// Priority lanes on that one queue. A person waiting on a click (track
-// search, album details, a request dispatch) must not sit behind the 150-250
-// lookups a background scan or library sync has already queued -- at ~1 req/s
-// that used to mean minutes. Same rate limit overall; interactive requests
-// just go to the front of the line.
+// Priority lanes on that one queue. A person waiting on a click (album
+// details, a request dispatch) must not sit behind the lookups background
+// work (auto-requesting a playlist's missing songs) has already queued -- at
+// ~1 req/s that can mean minutes. Same rate limit overall; interactive
+// requests just go to the front of the line.
 const INTERACTIVE_PRIORITY = 10
 const BACKGROUND_PRIORITY = 0
 const interactiveContext = new AsyncLocalStorage<boolean>()
@@ -185,24 +84,8 @@ export function runInteractive<T>(fn: () => T): T {
   return interactiveContext.run(true, fn)
 }
 
-/** Run `fn` in the background lane even if called from an interactive context. */
-export function runInBackgroundLane<T>(fn: () => T): T {
-  return interactiveContext.run(false, fn)
-}
-
 function currentPriority(): number {
   return interactiveContext.getStore() ? INTERACTIVE_PRIORITY : BACKGROUND_PRIORITY
-}
-
-/**
- * Requests currently queued or in flight on the shared rate gate above. A
- * caller doing bulk MB-bound work (library sync, gap-fill) can surface this
- * so a stalled progress bar reads as "MusicBrainz is busy" instead of
- * looking hung -- two concurrent syncs can genuinely queue behind each other
- * for minutes at concurrency 1, with no errors or retries to log in between.
- */
-export function getMusicBrainzQueueDepth(): number {
-  return sharedQueue.size + sharedQueue.pending
 }
 
 /** Non-OK MusicBrainz response; `status` lets callers treat 404 as "no such entity". */
@@ -214,10 +97,6 @@ export class MusicBrainzHttpError extends Error {
     super(`MusicBrainz HTTP ${status} for ${path}`)
     this.name = 'MusicBrainzHttpError'
   }
-}
-
-function isNotFound(err: unknown): boolean {
-  return err instanceof MusicBrainzHttpError && err.status === 404
 }
 
 export function createMusicBrainzClient() {
@@ -305,24 +184,6 @@ export function createMusicBrainzClient() {
     throw lastErr instanceof Error ? lastErr : new Error(`MusicBrainz request failed for ${path}`)
   }
 
-  // A scan resolves many tracks by the same artist (similar tracks, AI picks,
-  // gap-fill) and used to look each artist up again every time -- a full
-  // ~1.15s rate-limited slot apiece. Memoize per client instance (a scan
-  // creates its own client, so that's a per-run memo); long-lived route
-  // clients get a TTL so artist data doesn't go stale. Failures aren't kept.
-  const artistMemo = new TtlCache<MBArtist>(6 * 60 * 60 * 1000, 2000)
-  function lookupArtist(mbid: string): Promise<MBArtist> {
-    return artistMemo.get(mbid, () => {
-      const params = new URLSearchParams({ inc: 'tags+url-rels', fmt: 'json' })
-      return request<MBArtist>(`/artist/${mbid}?${params}`)
-    })
-  }
-
-  function searchArtist(query: string): Promise<MBSearchResult> {
-    const params = new URLSearchParams({ query, fmt: 'json', inc: 'aliases' })
-    return request<MBSearchResult>(`/artist/?${params}`)
-  }
-
   // Uses the Lucene search endpoint (not the plain /release-group?artist=
   // browse) because the browse endpoint's `type` param only matches primary
   // type -- it does NOT exclude secondary types like "Live"/"Compilation",
@@ -338,15 +199,12 @@ export function createMusicBrainzClient() {
   // past MB's hard 100-result page cap, and MB's arid: browse query has no
   // relevance ranking to put official releases first -- verified live that
   // "Nevermind" and "Incesticide" both fall off the first page entirely once
-  // the secondary-type exclusion is dropped. searchReleaseGroupByTitle below
-  // is the correct way to find a specific Compilation/Live release-group:
-  // scoping the query by title too keeps the result set small regardless of
-  // how bootlegged the artist's catalog is.
-  // Resolution asks for the same artist's catalog more than once within a
-  // run (AI-title match, then the fallback album pick; reconciler passes) --
-  // each a full rate-limited MB slot. Memoized briefly (10 min, so a forced
-  // resync still sees newly released albums soon); callers get a copy so
-  // none can reorder the cached list in place.
+  // the secondary-type exclusion is dropped.
+  //
+  // Memoized briefly (10 min, so new releases show up soon): the same
+  // artist's catalog is often asked for twice in a row, each a full
+  // rate-limited MB slot. Callers get a copy so none can reorder the cached
+  // list in place.
   const releaseGroupMemo = new TtlCache<MBReleaseGroup[]>(10 * 60 * 1000, 2000)
   async function getReleaseGroups(
     artistMbid: string,
@@ -380,54 +238,6 @@ export function createMusicBrainzClient() {
       title: rg.title,
       type: rg['primary-type'] ?? 'Other',
       firstReleaseDate: rg['first-release-date'],
-    }))
-  }
-
-  // Targeted fallback for library reconciliation: finds a release-group by
-  // title (including Compilation/Live entries getReleaseGroups excludes)
-  // without enumerating the artist's whole catalog, so it stays small and
-  // accurate even for artists with hundreds of bootleg entries in MB.
-  async function searchReleaseGroupByTitle(
-    artistMbid: string,
-    title: string,
-  ): Promise<MBReleaseGroup[]> {
-    const escapedTitle = title.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-    const query = `arid:${artistMbid} AND releasegroup:"${escapedTitle}"`
-    const params = new URLSearchParams({ query, fmt: 'json', limit: '10' })
-    const data = await request<{
-      'release-groups': Array<{
-        id: string
-        title: string
-        'primary-type'?: string
-        'first-release-date'?: string
-      }>
-    }>(`/release-group/?${params}`)
-    return (data['release-groups'] ?? []).map((rg) => ({
-      id: rg.id,
-      title: rg.title,
-      type: rg['primary-type'] ?? 'Other',
-      firstReleaseDate: rg['first-release-date'],
-    }))
-  }
-
-  async function getRecordings(artistMbid: string, limit = 25): Promise<MBRecording[]> {
-    const params = new URLSearchParams({
-      artist: artistMbid,
-      fmt: 'json',
-      limit: String(limit),
-    })
-    const data = await request<{
-      recordings?: Array<{
-        id: string
-        title: string
-        isrcs?: string[]
-      }>
-    }>(`/recording?${params}`)
-
-    return (data.recordings ?? []).map((recording) => ({
-      id: recording.id,
-      title: recording.title,
-      isrcs: recording.isrcs,
     }))
   }
 
@@ -505,128 +315,6 @@ export function createMusicBrainzClient() {
         trackCount: (r.media ?? []).reduce((n, m) => n + (m['track-count'] ?? 0), 0),
       })),
     }
-  }
-
-  async function lookupRecording(mbid: string): Promise<RecordingArtistCredit | null> {
-    const params = new URLSearchParams({ inc: 'artist-credits', fmt: 'json' })
-    let data: MBRecordingLookup
-    try {
-      data = await request<MBRecordingLookup>(`/recording/${mbid}?${params}`)
-    } catch (err) {
-      if (isNotFound(err)) return null
-      throw err
-    }
-    const credit = data['artist-credit']?.[0]
-    if (!credit) return null
-    return {
-      recordingMbid: mbid,
-      artistMbid: credit.artist.id,
-      artistName: credit.artist.name,
-    }
-  }
-
-  // Track-based discovery's core lookup: given a recording MBID, resolve the
-  // artist AND every release-group it appears on (so resolveTrackToAlbum can
-  // pick "the" album, not just confirm the artist) in a single request.
-  async function lookupRecordingWithReleaseGroups(
-    mbid: string,
-  ): Promise<RecordingReleaseGroupLookup | null> {
-    const params = new URLSearchParams({
-      inc: 'artist-credits+releases+release-groups',
-      fmt: 'json',
-    })
-    let data: MBRecordingWithReleasesLookup
-    try {
-      data = await request<MBRecordingWithReleasesLookup>(`/recording/${mbid}?${params}`)
-    } catch (err) {
-      if (isNotFound(err)) return null
-      throw err
-    }
-    const credit = data['artist-credit']?.[0]
-    if (!credit) return null
-
-    const byReleaseGroup = new Map<string, MBReleaseGroup>()
-    for (const release of data.releases ?? []) {
-      const rg = release['release-group']
-      if (!rg || byReleaseGroup.has(rg.id)) continue
-      // A recording can appear on releases credited to someone else entirely
-      // (a "Various Artists" compilation that licensed the track, a cover, a
-      // tribute album) -- those release-groups aren't "an album by this
-      // artist" and would fail downstream when a target (e.g. Lidarr) looks
-      // for the release group under the recording's own artist. Skip any
-      // release-group whose own artist-credit doesn't include this artist.
-      const rgArtistIds = rg['artist-credit']?.map((c) => c.artist.id)
-      if (rgArtistIds && !rgArtistIds.includes(credit.artist.id)) continue
-      byReleaseGroup.set(rg.id, {
-        id: rg.id,
-        title: rg.title,
-        type: rg['primary-type'] ?? 'Other',
-        firstReleaseDate: rg['first-release-date'],
-        secondaryTypes: rg['secondary-types'],
-      })
-    }
-
-    return {
-      recordingMbid: mbid,
-      artistMbid: credit.artist.id,
-      artistName: credit.artist.name,
-      releaseGroups: [...byReleaseGroup.values()],
-    }
-  }
-
-  // Fallback path when a track signal carries no recording MBID (e.g. an AI
-  // track suggestion) -- Lucene search by artist+title to find the real
-  // recording before resolving its albums.
-  async function searchRecording(
-    artistName: string,
-    trackName: string,
-  ): Promise<RecordingReleaseGroupLookup | null> {
-    const query = `recording:"${trackName}" AND artist:"${artistName}"`
-    const params = new URLSearchParams({ query, fmt: 'json', limit: '5' })
-    const data = await request<{
-      recordings?: Array<{ id: string; title: string; score: number }>
-    }>(`/recording/?${params}`)
-    const hit = data.recordings?.[0]
-    if (!hit) return null
-    return lookupRecordingWithReleaseGroups(hit.id)
-  }
-
-  // Same query as searchRecording, but every candidate hit instead of just
-  // the top-scored one -- MusicBrainz's relevance ranking can put a
-  // same-titled cover/re-recording (e.g. one licensed only for a "Various
-  // Artists" fitness/karaoke compilation) ahead of the real original
-  // recording. searchRecording's single-hit result silently gives up in that
-  // case; a caller resolving "the real album" needs the option to try the
-  // next candidate instead.
-  async function searchRecordingCandidates(
-    artistName: string,
-    trackName: string,
-    limit = 5,
-  ): Promise<Array<{ id: string; title: string; score: number }>> {
-    const query = `recording:"${trackName}" AND artist:"${artistName}"`
-    const params = new URLSearchParams({ query, fmt: 'json', limit: String(limit) })
-    const data = await request<{
-      recordings?: Array<{ id: string; title: string; score: number }>
-    }>(`/recording/?${params}`)
-    return data.recordings ?? []
-  }
-
-  // Free-text track-name search (no artist constraint), unlike searchRecording
-  // above which requires both. Used for the "search by song title" feature --
-  // callers resolve each hit's albums via lookupRecordingWithReleaseGroups,
-  // which is why this only returns the lightweight id/title/score, not a full
-  // release-group resolution (kept a separate step so the caller can cap how
-  // many hits get the expensive per-recording follow-up request).
-  async function searchRecordingsByTitle(
-    trackName: string,
-    limit = 5,
-  ): Promise<Array<{ id: string; title: string; score: number }>> {
-    const query = `recording:"${trackName}"`
-    const params = new URLSearchParams({ query, fmt: 'json', limit: String(limit) })
-    const data = await request<{
-      recordings?: Array<{ id: string; title: string; score: number }>
-    }>(`/recording/?${params}`)
-    return data.recordings ?? []
   }
 
   // MusicBrainz's "simple" search (dismax): matches the words of a free-text
@@ -770,65 +458,11 @@ export function createMusicBrainzClient() {
     return { total: data.count ?? recordings.length, recordings }
   }
 
-  // Exact-match path for a source that hands us an ISRC (e.g. Shazam's full
-  // response) instead of free text: ISRCs are assigned by rights holders to
-  // official releases, so unlike a title search they essentially never
-  // return unofficial/fan-bootleg recordings -- it's a way to skip the
-  // "which of N search hits is the real one" problem entirely rather than
-  // get better at ranking around it. Usually one recording per ISRC, but
-  // occasionally a few (e.g. distinct masters for different territories).
-  async function lookupRecordingsByIsrc(
-    isrc: string,
-  ): Promise<Array<{ id: string; title: string }>> {
-    const params = new URLSearchParams({ inc: 'artist-credits', fmt: 'json' })
-    let data: { recordings?: Array<{ id: string; title: string }> }
-    try {
-      data = await request<{ recordings?: Array<{ id: string; title: string }> }>(
-        `/isrc/${encodeURIComponent(isrc)}?${params}`,
-      )
-    } catch (err) {
-      if (isNotFound(err)) return []
-      throw err
-    }
-    return data.recordings ?? []
-  }
-
-  function extractStreamingUrls(relations: MBRelation[]): StreamingUrls {
-    const result: StreamingUrls = {}
-
-    for (const rel of relations) {
-      if (!rel.url?.resource) continue
-      if (!STREAMING_TYPES.has(rel.type)) continue
-
-      const resource = rel.url.resource
-
-      for (const [pattern, key] of STREAMING_PATTERNS) {
-        if (pattern.test(resource) && result[key] === undefined) {
-          result[key] = resource
-          break
-        }
-      }
-    }
-
-    return result
-  }
-
   return {
-    lookupArtist,
-    searchArtist,
     getReleaseGroups,
-    searchReleaseGroupByTitle,
-    getRecordings,
     getReleaseTracks,
     getReleaseGroupDetail,
-    lookupRecording,
-    lookupRecordingWithReleaseGroups,
-    searchRecording,
     searchRecordingsFreeText,
     searchArtistRecordingReleaseGroups,
-    searchRecordingCandidates,
-    searchRecordingsByTitle,
-    lookupRecordingsByIsrc,
-    extractStreamingUrls,
   }
 }

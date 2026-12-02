@@ -7,11 +7,6 @@ function makeCtx(overrides: Partial<ReconcilerContext> = {}): ReconcilerContext 
   return {
     userId: 1,
     overrides: new Map(),
-    knownMbids: new Set(),
-    mbClient: {
-      searchArtist: vi.fn().mockResolvedValue({ artists: [] }),
-      getReleaseGroups: vi.fn().mockResolvedValue([]),
-    },
     cacheLookup: vi.fn().mockResolvedValue([]),
     counts: {
       total: 0,
@@ -67,17 +62,11 @@ describe('reconcileArtist - Step 1 (source-provided MBID)', () => {
     expect(result.matchConfidence).toBe(1.0)
   })
 
-  it('ignores invalid MBIDs and falls through to MB lookup', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({ artists: [] }),
-        getReleaseGroups: vi.fn().mockResolvedValue([]),
-      },
-    })
+  it('ignores invalid MBIDs', async () => {
     const artist: LibraryArtist = { sourceArtistId: 'lid-1', name: 'Bogus', mbid: 'not-a-uuid' }
-    const result = await reconcileArtist(artist, 'lidarr', ctx)
-    expect(result.matchMethod).toBeNull() // unreconciled, fell through
-    expect(ctx.mbClient?.searchArtist).toHaveBeenCalled()
+    const result = await reconcileArtist(artist, 'lidarr', makeCtx())
+    expect(result.mbid).toBeNull()
+    expect(result.matchMethod).toBeNull()
   })
 })
 
@@ -94,7 +83,6 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
     expect(result.matchMethod).toBe('name_anchored')
     expect(result.matchConfidence).toBe(0.85)
     expect(ctx.counts.cacheHits).toBe(1)
-    expect(ctx.mbClient?.searchArtist).not.toHaveBeenCalled()
   })
 
   it('uses the cache when several rows agree on one MBID (own snapshot + Lidarr)', async () => {
@@ -108,10 +96,9 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
     const result = await reconcileArtist(artist, 'plex', ctx)
     expect(result.mbid).toBe(VALID_MBID)
     expect(ctx.counts.cacheHits).toBe(1)
-    expect(ctx.mbClient?.searchArtist).not.toHaveBeenCalled()
   })
 
-  it('falls through to MB API when cache rows disagree on the MBID (ambiguous)', async () => {
+  it('takes no id when same-name rows disagree on the MBID (ambiguous)', async () => {
     const ctx = makeCtx({
       cacheLookup: vi.fn().mockResolvedValue([
         { mbid: VALID_MBID, name: 'Bush', source: 'lidarr' },
@@ -119,268 +106,14 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
       ]),
     })
     const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
-    await reconcileArtist(artist, 'plex', ctx)
-    expect(ctx.mbClient?.searchArtist).toHaveBeenCalled()
-  })
-
-  it('returns unreconciled "no_candidate" when MB returns no normalized matches', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({ artists: [] }),
-        getReleaseGroups: vi.fn(),
-      },
-    })
-    const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'NonexistentBand' }
     const result = await reconcileArtist(artist, 'plex', ctx)
     expect(result.mbid).toBeNull()
-    expect(result.unreconciledReason).toBe('no_candidate')
-    expect(ctx.counts.unreconciledNoCandidate).toBe(1)
-  })
-
-  it('drops MB candidates whose normalized name does not equal the query', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        // MB returns "Bush III" which normalizes differently from "Bush"
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [{ id: VALID_MBID, name: 'Bush III', score: 100 }],
-        }),
-        getReleaseGroups: vi.fn(),
-      },
-    })
-    const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.mbid).toBeNull()
-    expect(result.unreconciledReason).toBe('no_candidate')
   })
 })
 
-describe('reconcileArtist - Step 3 (anchoring)', () => {
-  it('anchors when MB returns multiple candidates and one matches knownMbids', async () => {
-    const ctx = makeCtx({
-      knownMbids: new Set([VALID_MBID]),
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi.fn(),
-      },
-    })
-    const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.mbid).toBe(VALID_MBID)
-    expect(result.matchMethod).toBe('name_anchored')
-    expect(result.matchConfidence).toBe(0.85)
-    expect(ctx.counts.matchedNameAnchored).toBe(1)
-  })
-
-  it('does not anchor when zero candidates match knownMbids', async () => {
-    const ctx = makeCtx({
-      knownMbids: new Set(['other-mbid-not-matching']),
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi.fn().mockResolvedValue([]),
-      },
-    })
-    const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    // Will fall through to Step 5 disambiguation in Task 10. For now (Task 9),
-    // since there's no album data, expect "ambiguous" - Task 10 may rewrite this.
-    expect(result.matchMethod).toBeNull()
-    expect(result.unreconciledReason).toBe('ambiguous')
-  })
-
-  it('falls through to ambiguous when 2+ candidates match knownMbids', async () => {
-    const ctx = makeCtx({
-      knownMbids: new Set([VALID_MBID, OTHER_MBID]),
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi.fn().mockResolvedValue([]),
-      },
-    })
-    const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.matchMethod).toBeNull()
-    expect(result.unreconciledReason).toBe('ambiguous')
-  })
-})
-
-describe('reconcileArtist - Step 5 (album-overlap disambiguation)', () => {
-  it('picks winner when album overlap is clear', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi.fn().mockImplementation((mbid: string) => {
-          if (mbid === VALID_MBID) {
-            return Promise.resolve([
-              { id: 'rg1', title: 'Sixteen Stone', type: 'Album' },
-              { id: 'rg2', title: 'Razorblade Suitcase', type: 'Album' },
-              { id: 'rg3', title: 'The Science of Things', type: 'Album' },
-            ])
-          }
-          return Promise.resolve([{ id: 'rg9', title: 'Korean Album', type: 'Album' }])
-        }),
-      },
-    })
-    const artist: LibraryArtist = {
-      sourceArtistId: 'rk-1',
-      name: 'Bush',
-      knownAlbumTitles: ['Sixteen Stone', 'Razorblade Suitcase'],
-    }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.mbid).toBe(VALID_MBID)
-    expect(result.matchMethod).toBe('name_disambiguated')
-    expect(result.matchConfidence).toBe(0.5)
-    expect(ctx.counts.matchedDisambiguated).toBe(1)
-  })
-
-  it('returns ambiguous when no album data is available', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi.fn(),
-      },
-    })
-    const artist: LibraryArtist = {
-      sourceArtistId: 'rk-1',
-      name: 'Bush',
-      knownAlbumTitles: [],
-    }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.matchMethod).toBeNull()
-    expect(result.unreconciledReason).toBe('ambiguous')
-    expect(ctx.mbClient?.getReleaseGroups).not.toHaveBeenCalled()
-  })
-
-  it('returns ambiguous when overlap is not 2x runner-up', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi.fn().mockImplementation((mbid: string) => {
-          if (mbid === VALID_MBID) {
-            return Promise.resolve([
-              { id: 'rg1', title: 'Album One', type: 'Album' },
-              { id: 'rg2', title: 'Album Two', type: 'Album' },
-            ])
-          }
-          return Promise.resolve([
-            { id: 'rg3', title: 'Album One', type: 'Album' },
-            { id: 'rg4', title: 'Album Two', type: 'Album' },
-          ])
-        }),
-      },
-    })
-    const artist: LibraryArtist = {
-      sourceArtistId: 'rk-1',
-      name: 'Bush',
-      knownAlbumTitles: ['Album One', 'Album Two'],
-    }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.matchMethod).toBeNull()
-    expect(result.unreconciledReason).toBe('ambiguous')
-  })
-
-  it('returns ambiguous when winner has fewer than 2 overlaps', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi
-          .fn()
-          .mockResolvedValue([{ id: 'rg1', title: 'Only One', type: 'Album' }]),
-      },
-    })
-    const artist: LibraryArtist = {
-      sourceArtistId: 'rk-1',
-      name: 'Bush',
-      knownAlbumTitles: ['Only One'],
-    }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.unreconciledReason).toBe('ambiguous')
-  })
-})
-
-describe('reconcileArtist - MusicBrainz degradation', () => {
-  it('returns unreconciled "no_candidate" when searchArtist throws 503', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi
-          .fn()
-          .mockRejectedValue(new Error('MusicBrainz HTTP 503 for /artist/?query=bush&fmt=json')),
-        getReleaseGroups: vi.fn(),
-      },
-    })
-    const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    expect(result.mbid).toBeNull()
-    expect(result.unreconciledReason).toBe('no_candidate')
-    expect(ctx.counts.mbApiCallsFailed).toBe(1)
-    expect(ctx.counts.unreconciledNoCandidate).toBe(1)
-    expect(ctx.mbClient?.getReleaseGroups).not.toHaveBeenCalled()
-  })
-
-  it('does not fail the reconciliation when getReleaseGroups throws during disambiguation', async () => {
-    const ctx = makeCtx({
-      mbClient: {
-        searchArtist: vi.fn().mockResolvedValue({
-          artists: [
-            { id: VALID_MBID, name: 'Bush', score: 100 },
-            { id: OTHER_MBID, name: 'Bush', score: 90 },
-          ],
-        }),
-        getReleaseGroups: vi
-          .fn()
-          .mockRejectedValue(new Error('MusicBrainz HTTP 503 for /release-group?artist=...')),
-      },
-    })
-    const artist: LibraryArtist = {
-      sourceArtistId: 'rk-1',
-      name: 'Bush',
-      knownAlbumTitles: ['Album One', 'Album Two'],
-    }
-    const result = await reconcileArtist(artist, 'plex', ctx)
-    // Both candidates score zero overlap, so disambiguation fails to decide
-    // and we fall through to 'ambiguous' without throwing.
-    expect(result.unreconciledReason).toBe('ambiguous')
-    expect(ctx.counts.mbApiCallsFailed).toBe(2)
-  })
-})
-
-describe('without MusicBrainz lookups (how the app runs)', () => {
+describe('without MusicBrainz lookups', () => {
   it('takes the id of a same-name artist that has one (e.g. tagged files)', async () => {
     const ctx = makeCtx({
-      mbClient: undefined,
       cacheLookup: vi.fn().mockResolvedValue([{ mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711' }]),
     })
     const result = await reconcileArtist({ sourceArtistId: 'p1', name: 'Radiohead' }, 'plex', ctx)
@@ -388,7 +121,7 @@ describe('without MusicBrainz lookups (how the app runs)', () => {
   })
 
   it('leaves an artist without any id alone instead of asking MusicBrainz', async () => {
-    const ctx = makeCtx({ mbClient: undefined })
+    const ctx = makeCtx()
     const result = await reconcileArtist({ sourceArtistId: 'p2', name: 'Elias' }, 'plex', ctx)
     expect(result.mbid).toBeNull()
     expect(ctx.counts.mbApiCalls).toBe(0)

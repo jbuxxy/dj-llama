@@ -110,7 +110,6 @@ function makeMockLibrarySyncStore() {
     getAllOverrides: vi.fn(async () => new Map()),
     upsertOverride: vi.fn(async () => {}),
     deleteOverride: vi.fn(async () => {}),
-    getKnownMbidsForUser: vi.fn(async () => new Set<string>()),
     userHasAnySyncState: vi.fn(async () => false),
     userHasOwnSyncState: vi.fn(async () => false),
     listSyncStateForUser: vi.fn(async () => []),
@@ -232,15 +231,6 @@ function makeDeps(overrides: Partial<AppDependencies> = {}): AppDependencies {
     },
     librarySync: makeMockLibrarySync() as unknown as AppDependencies['librarySync'],
     librarySyncStore: makeMockLibrarySyncStore() as unknown as AppDependencies['librarySyncStore'],
-    albumCoverage: {
-      getCoverageForArtist: vi.fn(async () => ({
-        artistMbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711',
-        ownedCount: 0,
-        totalCount: 0,
-        owned: [],
-        missing: [],
-      })),
-    } as unknown as AppDependencies['albumCoverage'],
     ...overrides,
   }
 }
@@ -562,9 +552,6 @@ type SyncAppOptions = {
   userId?: number
   isAdmin?: boolean
   getUserById?: AppDependencies['getUserById']
-  albumCoverageOverride?: {
-    getCoverageForArtist: (userId: number, artistMbid: string) => Promise<unknown>
-  }
 }
 
 function makeSyncApp(
@@ -580,16 +567,6 @@ function makeSyncApp(
     ...makeMockLibrarySyncStore(),
     ...librarySyncStoreOverride,
   } as unknown as AppDependencies['librarySyncStore']
-  const albumCoverage = options.albumCoverageOverride ?? {
-    getCoverageForArtist: vi.fn(async (userId: number, artistMbid: string) => ({
-      artistMbid,
-      ownedCount: 0,
-      totalCount: 0,
-      owned: [],
-      missing: [],
-      userId,
-    })),
-  }
   const getUserById =
     options.getUserById ??
     (vi.fn(async () => ({
@@ -603,10 +580,8 @@ function makeSyncApp(
     librarySync,
     librarySyncStore,
     getSettings: vi.fn(async () => ({ librarySyncIntervalHours: 6 })),
-    albumCoverage,
     getUserById,
   } as Parameters<typeof libraryRoutes>[0] & {
-    albumCoverage: typeof albumCoverage
     getUserById: AppDependencies['getUserById']
   }
   const app = new Hono<HonoEnv>()
@@ -617,7 +592,7 @@ function makeSyncApp(
     return next()
   })
   app.route('/', libraryRoutes(routeDeps))
-  return { app, librarySync, librarySyncStore, albumCoverage, getUserById }
+  return { app, librarySync, librarySyncStore, getUserById }
 }
 
 describe('GET /api/v1/library/sources', () => {
@@ -798,88 +773,6 @@ describe('GET /api/v1/library/unreconciled', () => {
   })
 })
 
-describe('GET /api/v1/library/album-coverage/:artistMbid', () => {
-  it('returns owned and missing studio albums for the current user', async () => {
-    const artistMbid = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
-    const coverage = {
-      artistMbid,
-      ownedCount: 1,
-      totalCount: 2,
-      owned: [
-        {
-          albumMbid: '11111111-1111-1111-1111-111111111111',
-          title: 'Dummy',
-          releaseYear: 1991,
-        },
-      ],
-      missing: [
-        {
-          albumMbid: '22222222-2222-2222-2222-222222222222',
-          title: 'Hex',
-          releaseYear: 1994,
-        },
-      ],
-    }
-    const { app, albumCoverage } = makeSyncApp(undefined, undefined, {
-      albumCoverageOverride: {
-        getCoverageForArtist: vi.fn(async () => coverage),
-      },
-    })
-
-    const res = await authedRequest(app, `/api/v1/library/album-coverage/${artistMbid}`)
-
-    expect(res.status).toBe(200)
-    await expect(res.json()).resolves.toEqual(coverage)
-    expect(albumCoverage.getCoverageForArtist).toHaveBeenCalledWith(42, artistMbid)
-  })
-
-  it('allows non-admin authenticated users through the real app mount', async () => {
-    const token = 'library-session-token'
-    const artistMbid = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
-    const coverage = {
-      artistMbid,
-      ownedCount: 1,
-      totalCount: 2,
-      owned: [
-        {
-          albumMbid: '11111111-1111-1111-1111-111111111111',
-          title: 'Dummy',
-          releaseYear: 1991,
-        },
-      ],
-      missing: [
-        {
-          albumMbid: '22222222-2222-2222-2222-222222222222',
-          title: 'Hex',
-          releaseYear: 1994,
-        },
-      ],
-    }
-    await createSession(7, token)
-    const app = createApp(
-      makeDeps({
-        getUserCount: vi.fn(async () => 1),
-        getUserById: vi.fn(async () => ({
-          id: 7,
-          username: 'listener',
-          isAdmin: false,
-          hasMusicAccess: true,
-        })) as unknown as AppDependencies['getUserById'],
-        albumCoverage: {
-          getCoverageForArtist: vi.fn(async () => coverage),
-        },
-      }),
-    )
-
-    const res = await authedRequest(app, `/api/v1/library/album-coverage/${artistMbid}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-
-    expect(res.status).toBe(200)
-    await expect(res.json()).resolves.toEqual(coverage)
-  })
-})
-
 describe('Mounted library admin gating', () => {
   it('blocks non-admin users from library maintenance endpoints in the real app mount', async () => {
     const token = 'library-maintenance-session-token'
@@ -933,35 +826,6 @@ describe('Mounted library legacy-token gating', () => {
     const app = await createMountedAppWithLegacyToken(token)
 
     const res = await authedRequest(app, '/api/v1/library/sources', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-
-    expect(res.status).toBe(403)
-    expect(res.headers.get('content-type')).toContain('application/problem+json')
-    await expect(res.json()).resolves.toMatchObject({
-      type: '/problems/session-auth-required',
-      title: 'Session authentication required',
-      status: 403,
-      code: 'errors.auth.notAuthenticated',
-    })
-  })
-
-  it('rejects legacy-token auth for album coverage', async () => {
-    const token = 'legacy-library-token'
-    const artistMbid = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
-    const app = await createMountedAppWithLegacyToken(token, {
-      albumCoverage: {
-        getCoverageForArtist: vi.fn(async () => ({
-          artistMbid,
-          ownedCount: 0,
-          totalCount: 0,
-          owned: [],
-          missing: [],
-        })),
-      },
-    })
-
-    const res = await authedRequest(app, `/api/v1/library/album-coverage/${artistMbid}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
 

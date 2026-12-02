@@ -1,4 +1,3 @@
-import { createAlbumCatalog } from '@/core/catalog/recommend'
 import type { AutoApproveDeps } from '@/core/pipeline/auto-approve'
 import { buildCatalogResolver } from '@/core/pipeline/catalog-resolver'
 import type { PipelineDeps } from '@/core/pipeline/orchestrator'
@@ -61,7 +60,6 @@ export async function buildPipelineRun(
     providerRegistry: deps.providerRegistry,
     userConnections,
     autoApproveDeps: mayAutoRequest ? autoApproveDeps : null,
-    albumCatalog: createAlbumCatalog(),
     // Picks resolved through the music catalog, not MusicBrainz.
     catalogResolver: buildCatalogResolver({
       db: deps.db,

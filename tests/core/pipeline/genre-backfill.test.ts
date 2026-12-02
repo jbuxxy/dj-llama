@@ -225,6 +225,14 @@ describe('hydrateArtistGenres()', () => {
   })
 })
 
+type Identify = (
+  name: string,
+  mbid?: string,
+) => Promise<{ mbid: string; name: string; genres: string[] } | null>
+
+const identifyAs = (name: string, genres: string[], mbid?: string) =>
+  vi.fn<Identify>(async (_n, hint) => ({ mbid: mbid ?? hint ?? 'x', name, genres }))
+
 describe('warmArtistGenres()', () => {
   it('enforces the ten-artist external fetch cap', async () => {
     const artists = Array.from({ length: 12 }, (_, index) => ({
@@ -234,70 +242,44 @@ describe('warmArtistGenres()', () => {
       source: 'listenbrainz',
     }))
     const db = makeDb()
-    const musicbrainz = {
-      lookupArtist: vi.fn(async (mbid: string) => ({
-        id: mbid,
-        name: mbid,
-        tags: [{ name: 'rock', count: 1 }],
-      })),
-      searchArtist: vi.fn(),
-    }
+    const identify = identifyAs('A', ['rock'])
 
-    const result = await warmArtistGenres(artists, { db, musicbrainz, now: NOW })
+    const result = await warmArtistGenres(artists, { db, identify, now: NOW })
 
     expect(result.attempted).toBe(10)
-    expect(musicbrainz.lookupArtist).toHaveBeenCalledTimes(10)
+    expect(identify).toHaveBeenCalledTimes(10)
     expect(db.upsertArtistGenres).toHaveBeenCalledTimes(10)
   })
 
-  it('skips ambiguous name-only MusicBrainz results', async () => {
+  it('skips an artist nobody could identify', async () => {
     const db = makeDb()
-    const musicbrainz = {
-      lookupArtist: vi.fn(),
-      searchArtist: vi.fn(async () => ({
-        artists: [
-          { id: '00000000-0000-0000-0000-000000000010', name: 'Echo', score: 100 },
-          { id: '00000000-0000-0000-0000-000000000011', name: 'Echo', score: 95 },
-        ],
-      })),
-    }
+    const identify = vi.fn<Identify>(async () => null)
 
     const result = await warmArtistGenres([{ name: 'Echo', playCount: 1, source: 'subsonic' }], {
       db,
-      musicbrainz,
+      identify,
       now: NOW,
     })
 
     expect(result.skippedAmbiguous).toBe(1)
-    expect(musicbrainz.lookupArtist).not.toHaveBeenCalled()
     expect(db.upsertArtistGenres).not.toHaveBeenCalled()
   })
 
-  it('treats a malformed source MBID as name-only instead of querying UUID storage', async () => {
+  it('treats a malformed source MBID as name-only and remembers the alias', async () => {
     const db = makeDb()
     const resolvedMbid = '00000000-0000-0000-0000-000000000016'
-    const musicbrainz = {
-      searchArtist: vi.fn(async () => ({
-        artists: [{ id: resolvedMbid, name: 'Recovered', score: 100 }],
-      })),
-      lookupArtist: vi.fn(async () => ({
-        id: resolvedMbid,
-        name: 'Recovered',
-        tags: [{ name: 'ambient', count: 1 }],
-      })),
-    }
+    const identify = identifyAs('Recovered', ['ambient'], resolvedMbid)
 
     await warmArtistGenres(
       [{ name: 'Recovered', mbid: 'not-a-uuid', playCount: 1, source: 'lastfm' }],
-      { db, musicbrainz, now: NOW },
+      { db, identify, now: NOW },
     )
 
     expect(db.getArtistGenreCacheByMbids).not.toHaveBeenCalled()
     expect(db.getArtistGenreCacheByAliases).toHaveBeenCalledWith([
       { source: 'lastfm', nameNormalized: 'recovered' },
     ])
-    expect(musicbrainz.searchArtist).toHaveBeenCalledWith('Recovered')
-    expect(musicbrainz.lookupArtist).toHaveBeenCalledWith(resolvedMbid)
+    expect(identify).toHaveBeenCalledWith('Recovered', undefined)
     expect(db.upsertArtistGenreAlias).toHaveBeenCalledWith({
       source: 'lastfm',
       nameNormalized: 'recovered',
@@ -319,32 +301,24 @@ describe('warmArtistGenres()', () => {
         },
       ],
     )
-    const musicbrainz = { lookupArtist: vi.fn(), searchArtist: vi.fn() }
+    const identify = vi.fn<Identify>()
 
     const result = await warmArtistGenres(
       [{ name: 'Already Warm', playCount: 1, source: 'subsonic' }],
-      { db, musicbrainz, now: NOW },
+      { db, identify, now: NOW },
     )
 
     expect(result.attempted).toBe(0)
-    expect(musicbrainz.searchArtist).not.toHaveBeenCalled()
+    expect(identify).not.toHaveBeenCalled()
   })
 
-  it('stores the canonical MusicBrainz name instead of a source-controlled alias', async () => {
+  it('stores the identified name instead of a source-controlled alias', async () => {
     const mbid = '00000000-0000-0000-0000-000000000031'
     const db = makeDb()
-    const musicbrainz = {
-      lookupArtist: vi.fn(async () => ({
-        id: mbid,
-        name: 'Canonical Artist',
-        tags: [{ name: 'ambient', count: 1 }],
-      })),
-      searchArtist: vi.fn(),
-    }
 
     await warmArtistGenres([{ name: 'Source Alias', mbid, playCount: 1, source: 'jellyfin' }], {
       db,
-      musicbrainz,
+      identify: identifyAs('Canonical Artist', ['ambient']),
       now: NOW,
     })
 
@@ -355,17 +329,13 @@ describe('warmArtistGenres()', () => {
     })
   })
 
-  it('writes a fresh empty array only after a successful no-tags lookup', async () => {
+  it('writes a fresh empty array after a successful lookup with no genres', async () => {
     const mbid = '00000000-0000-0000-0000-000000000013'
     const db = makeDb()
-    const musicbrainz = {
-      lookupArtist: vi.fn(async () => ({ id: mbid, name: 'Sparse', tags: [] })),
-      searchArtist: vi.fn(),
-    }
 
     const result = await warmArtistGenres(
       [{ name: 'Sparse', mbid, playCount: 1, source: 'listenbrainz' }],
-      { db, musicbrainz, now: NOW },
+      { db, identify: identifyAs('Sparse', []), now: NOW },
     )
 
     expect(result.updated).toBe(1)
@@ -375,16 +345,13 @@ describe('warmArtistGenres()', () => {
   it('does not poison the negative cache after an upstream failure', async () => {
     const mbid = '00000000-0000-0000-0000-000000000014'
     const db = makeDb()
-    const musicbrainz = {
-      lookupArtist: vi.fn(async () => {
-        throw new Error('temporary outage')
-      }),
-      searchArtist: vi.fn(),
-    }
+    const identify = vi.fn<Identify>(async () => {
+      throw new Error('temporary outage')
+    })
 
     const result = await warmArtistGenres(
       [{ name: 'Retry Later', mbid, playCount: 1, source: 'listenbrainz' }],
-      { db, musicbrainz, now: NOW },
+      { db, identify, now: NOW },
     )
 
     expect(result.failed).toBe(1)
@@ -394,7 +361,7 @@ describe('warmArtistGenres()', () => {
   it('suppresses fetches and writes during maintenance', async () => {
     setMaintenance(true)
     const db = makeDb()
-    const musicbrainz = { lookupArtist: vi.fn(), searchArtist: vi.fn() }
+    const identify = vi.fn<Identify>()
 
     const result = await warmArtistGenres(
       [
@@ -405,11 +372,11 @@ describe('warmArtistGenres()', () => {
           source: 'listenbrainz',
         },
       ],
-      { db, musicbrainz, now: NOW },
+      { db, identify, now: NOW },
     )
 
     expect(result.attempted).toBe(0)
-    expect(musicbrainz.lookupArtist).not.toHaveBeenCalled()
+    expect(identify).not.toHaveBeenCalled()
     expect(db.upsertArtistGenres).not.toHaveBeenCalled()
   })
 
@@ -421,18 +388,10 @@ describe('warmArtistGenres()', () => {
     })
     const db = makeDb()
     vi.mocked(db.upsertArtistGenres).mockReturnValue(writePending)
-    const musicbrainz = {
-      lookupArtist: vi.fn(async () => ({
-        id: mbid,
-        name: 'Slow Write',
-        tags: [{ name: 'ambient', count: 1 }],
-      })),
-      searchArtist: vi.fn(),
-    }
 
     const warming = warmArtistGenres(
       [{ name: 'Slow Write', mbid, playCount: 1, source: 'listenbrainz' }],
-      { db, musicbrainz, now: NOW },
+      { db, identify: identifyAs('Slow Write', ['ambient']), now: NOW },
     )
     await vi.waitFor(() => expect(db.upsertArtistGenres).toHaveBeenCalledOnce())
     let idle = false

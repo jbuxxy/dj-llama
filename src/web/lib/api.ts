@@ -605,21 +605,6 @@ export type LibraryOverrideInput = {
   correctMbid: string | null
   note?: string
 }
-export type LibraryAlbumCoverage = {
-  artistMbid: string
-  ownedCount: number
-  totalCount: number
-  owned: Array<{
-    albumMbid: string
-    title: string
-    releaseYear: number | null
-  }>
-  missing: Array<{
-    albumMbid: string
-    title: string
-    releaseYear: number | null
-  }>
-}
 export type LibraryUnreconciledAlbumRow = {
   id: number
   userId: number | null
@@ -651,8 +636,6 @@ export const triggerLibrarySync = (source?: string) =>
   })
 export const getLibraryUnreconciled = () =>
   fetchApi<{ items: LibraryUnreconciledRow[] }>('/library/unreconciled')
-export const getLibraryAlbumCoverage = (artistMbid: string) =>
-  fetchApi<LibraryAlbumCoverage>(`/library/album-coverage/${encodeURIComponent(artistMbid)}`)
 export const getLibraryUnreconciledAlbums = () =>
   fetchApi<{ items: LibraryUnreconciledAlbumRow[] }>('/library/unreconciled-albums')
 export const saveLibraryOverride = (payload: LibraryOverrideInput) =>
