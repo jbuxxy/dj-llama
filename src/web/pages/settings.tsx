@@ -1675,9 +1675,10 @@ function DiscoveryTab({ settings, isAdmin }: { settings: Settings; isAdmin: bool
   return <DiscoveryTabInner prefs={prefs} settings={settings} isAdmin={isAdmin} />
 }
 
-// Server-wide similar-track sources. ListenBrainz needs nothing; Last.fm turns
-// on once an admin saves a (free) API key. Saved separately from the per-user
-// preferences below because it applies to everyone's discovery runs.
+// Server-wide similar-track sources. ListenBrainz and YouTube Music need
+// nothing; Last.fm turns on once an admin saves a (free) API key. Saved
+// separately from the per-user preferences below because it applies to
+// everyone's discovery runs.
 function SimilaritySourcesCard({ settings, isAdmin }: { settings: Settings; isAdmin: boolean }) {
   const queryClient = useQueryClient()
   const saved = settings.lastfmApiKey === '***'
@@ -1721,6 +1722,16 @@ function SimilaritySourcesCard({ settings, isAdmin }: { settings: Settings; isAd
             <p className="text-sm text-text">ListenBrainz</p>
             <p className="text-xs text-muted mt-0.5">
               Free and always on. Finds well-known tracks by artists similar to the ones you play.
+            </p>
+          </div>
+          <span className="shrink-0 text-xs font-medium text-approve">On</span>
+        </div>
+        <div className="flex items-start justify-between gap-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm text-text">YouTube Music</p>
+            <p className="text-xs text-muted mt-0.5">
+              Free and always on. Plays the song radio for tracks you like and picks up what comes
+              next.
             </p>
           </div>
           <span className="shrink-0 text-xs font-medium text-approve">On</span>

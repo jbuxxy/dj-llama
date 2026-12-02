@@ -909,7 +909,7 @@ describe('PipelineOrchestrator', () => {
       userId: 1,
     })
 
-    expect(artistPicksToTracks).toHaveBeenCalledWith(discovered, null)
+    expect(artistPicksToTracks).toHaveBeenCalledWith(discovered)
     expect(vi.mocked(resolveTrackToAlbum).mock.calls[0]?.[0]).toEqual(track)
     // resolve() only sees gap-fill albums now -- artist picks never reach it.
     expect(mockResolve.mock.calls.at(-1)?.[0]).toEqual([])

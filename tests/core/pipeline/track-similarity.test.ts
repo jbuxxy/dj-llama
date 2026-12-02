@@ -10,6 +10,7 @@ import { resolveTrackToAlbum } from '@/core/pipeline/resolve'
 import {
   createLastFmProvider,
   createListenBrainzProvider,
+  createYoutubeMusicProvider,
   type SimilarTrackProvider,
 } from '@/core/similarity/providers'
 import type { TrackTasteProfile, TrackTasteSignal } from '@/core/types'
@@ -161,6 +162,41 @@ describe('similar-track providers', () => {
       ['r2', '', 0.76],
     ])
   })
+
+  const song = (artist: string, title: string) => ({
+    videoId: `${artist}-${title}`,
+    title,
+    artists: [artist],
+  })
+
+  it('YouTube Music song radio drops the seed artist and ranks by order', async () => {
+    const yt = createYoutubeMusicProvider(async () => ({
+      seed: song('The Killers', 'Mr. Brightside'),
+      songs: [
+        song('The Killers', 'Somebody Told Me'),
+        song('Foo Fighters', 'Everlong'),
+        song('blink-182', 'All The Small Things'),
+      ],
+    }))
+    const out = await yt.getSimilarTracks({
+      artistName: 'The Killers',
+      trackName: 'Mr. Brightside',
+    })
+    expect(out).toEqual([
+      { artistName: 'Foo Fighters', trackName: 'Everlong', similarityScore: 0.8 },
+      { artistName: 'blink-182', trackName: 'All The Small Things', similarityScore: 0.78 },
+    ])
+  })
+
+  it('YouTube Music ignores a radio built from a different song', async () => {
+    const yt = createYoutubeMusicProvider(async () => ({
+      seed: song('Someone Else', 'Mr. Brightside'),
+      songs: [song('Foo Fighters', 'Everlong')],
+    }))
+    expect(
+      await yt.getSimilarTracks({ artistName: 'The Killers', trackName: 'Mr. Brightside' }),
+    ).toEqual([])
+  })
 })
 
 function trackMb(overrides: Record<string, unknown> = {}) {
@@ -215,15 +251,15 @@ describe('artistPicksToTracks', () => {
     expect(topTracks).not.toHaveBeenCalled()
   })
 
-  it("falls back to the artist's top Last.fm track", async () => {
+  it("falls back to the artist's most popular song", async () => {
     const out = await artistPicksToTracks([pick('Grouper')], async () => [
-      { trackName: 'Alien Observer', mbid: 'rec-ao' },
+      { trackName: 'Alien Observer' },
     ])
-    expect(out[0]).toMatchObject({ trackName: 'Alien Observer', recordingMbid: 'rec-ao' })
+    expect(out[0]).toMatchObject({ trackName: 'Alien Observer' })
   })
 
   it('drops a pick with no way to name a track', async () => {
-    expect(await artistPicksToTracks([pick('Grouper')], null)).toEqual([])
+    expect(await artistPicksToTracks([pick('Grouper')], async () => [])).toEqual([])
     expect(
       await artistPicksToTracks([pick('Grouper')], async () => {
         throw new Error('down')

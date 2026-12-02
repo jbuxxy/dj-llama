@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { envConfig } from '@/config/env'
 import { realMbid } from '@/core/catalog/artist-id'
-import { createLastFmClient } from '@/core/clients/lastfm'
 import { createMusicBrainzClient, runInBackgroundLane } from '@/core/clients/musicbrainz'
 import { decryptChannelSecrets } from '@/core/crypto'
 import { recordFailureSafely } from '@/core/jobs/record-failure-safely'
@@ -372,7 +371,6 @@ export class PipelineOrchestrator extends EventEmitter {
       })
       const discoverFailures = new Map<string, string>()
       const similarity = deps.similarityProviders ?? []
-      const lastfmClient = settings.lastfmApiKey ? createLastFmClient(settings.lastfmApiKey) : null
       // Collect per-source results for job recording
       const sourceResults: Record<string, import('@/core/jobs/types').SourceResult> = {}
 
@@ -566,14 +564,11 @@ export class PipelineOrchestrator extends EventEmitter {
       )
 
       // Albums are always chosen through a track: each AI artist pick names
-      // the song to start with (or gets the artist's top Last.fm track), and
+      // the song to start with (or gets the artist's most popular song), and
       // that song's album is what's recommended -- same path as the track
       // branch. Only gap-fill candidates (a specific missing album by an
       // artist you own) go through resolve() below.
-      const artistPickTracks = await artistPicksToTracks(
-        discovered,
-        lastfmClient ? (name, mbid) => lastfmClient.getTopTracks(name, mbid, 3) : null,
-      )
+      const artistPickTracks = await artistPicksToTracks(discovered)
       // One combined counter across the artist-pick lookups and the gap-fill
       // resolve() below, so the progress bar moves steadily through what is
       // usually the longest stretch of a scan (MusicBrainz at ~1 req/s)

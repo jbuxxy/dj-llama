@@ -10,6 +10,7 @@ const SOURCE_LABELS: Record<string, string> = {
   plex: 'Plex Listening History',
   lastfm: 'Last.fm Similar Tracks',
   listenbrainz: 'ListenBrainz Similar Tracks',
+  youtube_music: 'YouTube Music Song Radio',
   deezer: 'Deezer',
   spotify: 'Spotify',
 }

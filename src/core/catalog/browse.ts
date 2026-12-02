@@ -533,3 +533,47 @@ function dedupeEditions(albums: BrowseAlbum[]): BrowseAlbum[] {
   }
   return [...best.values()]
 }
+
+/**
+ * An artist's most popular songs: Apple Music's top songs, Deezer's while
+ * Apple can't answer. How an AI artist pick that named no song gets one.
+ */
+export async function artistTopSongs(name: string, limit = 3): Promise<BrowseTrack[]> {
+  const artist = await findArtistByName(name).catch(() => null)
+  const [provider, id] = (artist && parseCatalogId(artist.id)) ?? []
+  const steps: Step<BrowseTrack[]>[] = []
+  if (provider === 'apple') {
+    steps.push([
+      'Apple Music',
+      async () =>
+        (
+          (await apple<{ data?: AmpSong[] }>(`/artists/${id}/view/top-songs?limit=${limit}`))
+            .data ?? []
+        ).map((s) => appleTrack(s)),
+    ])
+  }
+  steps.push([
+    'Deezer',
+    async () => {
+      const want = normalize(name)
+      const dzId =
+        provider === 'deezer'
+          ? id
+          : (
+              await deezer<{ data?: DzArtist[] }>(
+                `/search/artist?limit=20&q=${encodeURIComponent(name)}`,
+              )
+            ).data?.find((a) => normalize(a.name) === want)?.id
+      if (!dzId) return []
+      const top = await deezer<{ data?: DzTrack[] }>(`/artist/${dzId}/top?limit=${limit}`)
+      return (top.data ?? []).map((t) => ({
+        id: `deezer:${t.id}`,
+        title: t.title,
+        artistName: t.artist?.name ?? name,
+        isrc: t.isrc,
+        durationMs: t.duration ? t.duration * 1000 : undefined,
+      }))
+    },
+  ])
+  return firstNonEmpty(steps, (v) => v.length === 0)
+}

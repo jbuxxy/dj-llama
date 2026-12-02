@@ -1,3 +1,4 @@
+import { artistTopSongs } from '@/core/catalog/browse'
 import { normalizeArtistName } from '@/core/library/normalize'
 import { buildTrackRecommendationPrompt } from '@/core/providers/prompt'
 import { redactSecrets } from '@/core/providers/retry'
@@ -191,18 +192,22 @@ export async function discoverSimilarTracks(
   return results
 }
 
+type TopSongs = (artistName: string) => Promise<Array<{ trackName: string }>>
+
+const catalogTopSongs: TopSongs = async (artistName) =>
+  (await artistTopSongs(artistName, 1)).map((t) => ({ trackName: t.title }))
+
 /**
  * Turn artist-level picks (AI artist suggestions) into track candidates, so
  * their album is chosen through a song like every other recommendation. A
  * pick that named its starting track uses it; one that didn't gets the
- * artist's most-played Last.fm track; with neither, it's dropped -- there's
- * no track to choose an album by.
+ * artist's most popular song from the music catalog (Apple Music, then
+ * Deezer); with neither, it's dropped -- there's no track to choose an
+ * album by.
  */
 export async function artistPicksToTracks(
   picks: DiscoveredArtist[],
-  topTracks?:
-    | ((artistName: string, mbid?: string) => Promise<Array<{ trackName: string; mbid?: string }>>)
-    | null,
+  topSongs: TopSongs = catalogTopSongs,
 ): Promise<DiscoveredTrack[]> {
   const out = await Promise.all(
     picks.map(async (pick): Promise<DiscoveredTrack | null> => {
@@ -214,10 +219,9 @@ export async function artistPicksToTracks(
         source: pick.source,
       }
       if (pick.trackName) return { ...base, trackName: pick.trackName }
-      if (!topTracks) return null
       try {
-        const [top] = await topTracks(pick.name, pick.mbid)
-        return top ? { ...base, trackName: top.trackName, recordingMbid: top.mbid } : null
+        const [top] = await topSongs(pick.name)
+        return top ? { ...base, trackName: top.trackName } : null
       } catch {
         return null
       }

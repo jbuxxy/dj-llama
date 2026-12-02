@@ -53,7 +53,7 @@ export function ttlFor(
   }
   // youtube bridge args joined by spaces: "search ...", "album <id>"
   if (path.startsWith('album ')) return 7 * DAY
-  if (path.startsWith('search ')) return DAY
+  if (path.startsWith('search ') || path.startsWith('radio ')) return DAY
   return null
 }
 

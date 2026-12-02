@@ -156,6 +156,26 @@ def cmd_album(client, args):
     }
 
 
+def cmd_radio(client, args):
+    """Songs like a song: YouTube Music's song radio (the "Up next" mix it
+    builds from one track). The seed is found by song search; a seed that
+    isn't the same song returns nothing rather than a radio for the wrong one."""
+    if args.video_id:
+        seed_id = args.video_id
+    else:
+        hits = client.search(args.query, filter="songs", limit=1)
+        if not hits or not hits[0].get("videoId"):
+            return {"seed": None, "songs": []}
+        seed_id = hits[0]["videoId"]
+    watch = client.get_watch_playlist(videoId=seed_id, radio=True, limit=args.limit)
+    tracks = [_song(t) for t in (watch.get("tracks") or []) if t.get("videoId")]
+    seed = tracks[0] if tracks and tracks[0]["videoId"] == seed_id else None
+    return {
+        "seed": seed,
+        "songs": [t for t in tracks if t["videoId"] != seed_id][: args.limit],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,6 +192,11 @@ def main():
     p_album = sub.add_parser("album")
     p_album.add_argument("value")
 
+    p_radio = sub.add_parser("radio")
+    p_radio.add_argument("query", nargs="?", default="")
+    p_radio.add_argument("--video-id", dest="video_id")
+    p_radio.add_argument("--limit", type=int, default=25)
+
     args = parser.parse_args()
     client = YTMusic()
     try:
@@ -181,6 +206,8 @@ def main():
             result = cmd_search(client, args)
         elif args.command == "album":
             result = cmd_album(client, args)
+        elif args.command == "radio":
+            result = cmd_radio(client, args)
         else:
             raise ValueError(f"unknown command {args.command}")
     except (YTMusicServerError, PlaylistNotFoundError) as exc:

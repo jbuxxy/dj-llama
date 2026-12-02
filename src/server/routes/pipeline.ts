@@ -1,6 +1,5 @@
 import { Hono } from 'hono'
 import { envConfig } from '@/config/env'
-import { createLastFmClient } from '@/core/clients/lastfm'
 import { getSharedLidarrClient } from '@/core/clients/lidarr'
 import { activityTracker } from '@/core/jobs/activity'
 import { recordFailureSafely } from '@/core/jobs/record-failure-safely'
@@ -294,14 +293,9 @@ export function pipelineRoutes(deps: AppDependencies) {
         const prefs = mergePreferences(qdPreferences)
 
         // Same as the main pipeline: each similar artist's album is the one
-        // holding the song the AI named for them (or their top Last.fm track),
-        // never just an album picked by artist.
-        const lastfmKey = settings.lastfmApiKey as string | null | undefined
-        const lastfm = lastfmKey ? createLastFmClient(lastfmKey) : null
-        const tracks = await artistPicksToTracks(
-          discovered,
-          lastfm ? (name, mbid) => lastfm.getTopTracks(name, mbid, 3) : null,
-        )
+        // holding the song the AI named for them (or their most popular
+        // song), never just an album picked by artist.
+        const tracks = await artistPicksToTracks(discovered)
         let looked = 0
         activity?.update({
           message: `Finding albums for ${tracks.length} picks...`,

@@ -1,3 +1,5 @@
+import { type BridgeSong, bridge } from '@/core/acquire/sources/youtube'
+import { artistCreditMatches } from '@/core/catalog/match'
 import { createLastFmClient } from '@/core/clients/lastfm'
 import { createListenBrainzClient } from '@/core/clients/listenbrainz'
 
@@ -14,9 +16,9 @@ export type SimilarTrack = {
 }
 
 export interface SimilarTrackProvider {
-  id: 'listenbrainz' | 'lastfm'
+  id: 'listenbrainz' | 'lastfm' | 'youtube_music'
   name: string
-  /** ListenBrainz works from the seed's artist MBID; Last.fm from the track itself. */
+  /** ListenBrainz works from the seed's artist MBID; the others from the track itself. */
   requiresArtistMbid: boolean
   getSimilarTracks(seed: SeedTrack): Promise<SimilarTrack[]>
 }
@@ -72,9 +74,43 @@ export function createLastFmProvider(
   }
 }
 
-/** ListenBrainz always; Last.fm when an API key is configured. */
+type RadioAnswer = { seed: BridgeSong | null; songs: BridgeSong[] }
+
+/**
+ * YouTube Music's song radio ("Up next" built from one song), through the
+ * ytmusicapi bridge: no login, any song. Measured against real approve/reject
+ * history it found the most approved artists of any single source and the
+ * only ones no other source suggested.
+ */
+export function createYoutubeMusicProvider(
+  radio: (query: string) => Promise<RadioAnswer> = (query) =>
+    bridge<RadioAnswer>(['radio', query, '--limit', '25']),
+): SimilarTrackProvider {
+  return {
+    id: 'youtube_music',
+    name: 'YouTube Music',
+    requiresArtistMbid: false,
+    async getSimilarTracks(seed) {
+      const { seed: found, songs } = await radio(`${seed.artistName} ${seed.trackName}`)
+      // A radio built from some other song is no evidence about this one.
+      if (!found || !artistCreditMatches(found.artists.join(', '), seed.artistName)) return []
+      return songs
+        .filter((t) => t.artists.length > 0 && !sameArtist(t.artists[0] as string, seed.artistName))
+        .map((t, i) => ({
+          artistName: t.artists[0] as string,
+          trackName: t.title,
+          similarityScore: Math.max(0.4, 0.8 - i * 0.02),
+        }))
+    },
+  }
+}
+
+/** ListenBrainz and YouTube Music always; Last.fm when an API key is configured. */
 export function buildSimilarityProviders(lastfmApiKey: string | null | undefined) {
-  const providers: SimilarTrackProvider[] = [createListenBrainzProvider()]
+  const providers: SimilarTrackProvider[] = [
+    createListenBrainzProvider(),
+    createYoutubeMusicProvider(),
+  ]
   if (lastfmApiKey) providers.push(createLastFmProvider(createLastFmClient(lastfmApiKey)))
   return providers
 }
