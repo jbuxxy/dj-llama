@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import PQueue from 'p-queue'
+import { cachedCatalog } from '@/core/catalog/cache'
 import { artistCreditMatches, titleMatches } from '@/core/catalog/match'
 import { stripFeaturing } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
@@ -49,6 +50,10 @@ export type BridgeAlbum = {
 
 /** One call to the ytmusicapi bridge (also the catalog's YouTube Music fallback). */
 export function bridge<T>(args: string[]): Promise<T> {
+  return cachedCatalog('youtube', args.join(' '), () => bridgeNow<T>(args))
+}
+
+function bridgeNow<T>(args: string[]): Promise<T> {
   return queue.add(
     () =>
       new Promise<T>((resolve, reject) => {

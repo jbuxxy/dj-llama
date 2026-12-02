@@ -1,4 +1,5 @@
 import PQueue from 'p-queue'
+import { cachedCatalog } from '../cache'
 import type { CatalogAlbum, CatalogProvider, CatalogTrack } from '../types'
 
 // Deezer's free public API as a catalog: background work (scans,
@@ -11,7 +12,7 @@ const queue = new PQueue({ concurrency: 4, interval: 5000, intervalCap: 40 })
 
 /** One Deezer API call, paced and retried on its quota error. Shared with browse.ts. */
 export function deezerGet<T>(path: string): Promise<T> {
-  return queue.add(() => fetchNow<T>(path)) as Promise<T>
+  return cachedCatalog('deezer', path, () => queue.add(() => fetchNow<T>(path)) as Promise<T>)
 }
 
 async function fetchNow<T>(path: string, attempt = 0): Promise<T> {

@@ -1394,3 +1394,18 @@ export const followedArtists = pgTable(
     artistIdx: uniqueIndex('followed_artists_key_idx').on(table.artistKey),
   }),
 )
+
+// Answers from Apple Music / Deezer / YouTube Music, so the same lookup isn't
+// sent again while still fresh (core/catalog/cache.ts). Keyed by service +
+// request path.
+export const catalogCache = pgTable(
+  'catalog_cache',
+  {
+    key: text('key').primaryKey(),
+    body: jsonb('body').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    expiresIdx: index('catalog_cache_expires_idx').on(table.expiresAt),
+  }),
+)

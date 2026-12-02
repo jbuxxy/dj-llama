@@ -13,6 +13,7 @@ import {
   sonicDistances,
 } from './core/audio/plex-sonic'
 import { syncPlexServerUsers } from './core/auth/plex-user-sync'
+import { setCatalogCacheStore } from './core/catalog/cache'
 import { getPlaylistTracks as getAppleMusicPlaylistTracks } from './core/clients/apple-music'
 import { createDeezerClient } from './core/clients/deezer'
 import { fetchDeezerPlaylistTracks } from './core/clients/deezer-playlist'
@@ -141,6 +142,7 @@ import {
   upsertArtistGenres,
 } from './db/queries/artists'
 import { completeBatch, failBatch, getBatch, listBatches } from './db/queries/batches'
+import { createCatalogCacheStore, pruneCatalogCache } from './db/queries/catalog-cache'
 import {
   getArtistGenresByNames,
   getLatestGenreCoverage,
@@ -447,6 +449,13 @@ const playlistScheduler = new PlaylistScheduler()
 
 // Built-in downloader (core/acquire): off until enabled in Settings; while
 // off, missing playlist songs keep going to Lidarr exactly as before.
+// Catalog answers (Apple Music, Deezer, YouTube Music) are kept in Postgres
+// so the same lookup isn't sent again while fresh; expired ones are dropped
+// every 6 hours.
+setCatalogCacheStore(createCatalogCacheStore(db))
+setInterval(() => void pruneCatalogCache(db).catch(() => {}), 6 * 60 * 60_000).unref?.()
+void pruneCatalogCache(db).catch(() => {})
+
 const downloaderService = createDownloaderService({
   db,
   resyncPlaylist: (playlistId) => generatePlaylistNow(playlistId),

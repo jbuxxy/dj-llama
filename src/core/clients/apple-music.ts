@@ -1,4 +1,5 @@
 import PQueue from 'p-queue'
+import { cachedCatalog } from '@/core/catalog/cache'
 
 // Apple Music has no public unauthenticated playlist endpoint, and MusicKit
 // (the officially supported path) requires a paid Apple Developer Program
@@ -144,8 +145,11 @@ export function appleCooldownUntil(): number | null {
 }
 
 export function fetchCatalog<T>(path: string, token: string): Promise<T> {
-  if (Date.now() < cooldownUntil) return Promise.reject(new AppleRateLimitedError(cooldownUntil))
-  return catalogQueue.add(() => fetchCatalogNow<T>(path, token)) as Promise<T>
+  // Cached answers are served even during a cooldown; only misses ask Apple.
+  return cachedCatalog('apple', path, () => {
+    if (Date.now() < cooldownUntil) return Promise.reject(new AppleRateLimitedError(cooldownUntil))
+    return catalogQueue.add(() => fetchCatalogNow<T>(path, token)) as Promise<T>
+  })
 }
 
 async function fetchCatalogNow<T>(path: string, token: string, attempt = 0): Promise<T> {
