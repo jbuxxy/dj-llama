@@ -17,6 +17,7 @@ import {
   artistGenreAliases,
   artistMetadata,
   artists,
+  followedArtists,
   genres,
   jobRuns,
   libraryAlbumMatchOverrides,
@@ -31,6 +32,7 @@ import {
   recommendationBatches,
   recommendations,
   recordingArtistCache,
+  requests,
   settings,
   subscriptions,
   targets,
@@ -69,6 +71,8 @@ type BackupTable =
   | typeof subscriptions
   | typeof targets
   | typeof users
+  | typeof requests
+  | typeof followedArtists
 
 export type DatabaseCopyMismatch = {
   table: string
@@ -181,6 +185,8 @@ export async function createBackup(
   const playlistRows = await selectAll(db, playlists)
   const trackRows = await selectAll(db, playlistTracks)
   const blockRows = await selectAll(db, artistBlocks)
+  const requestRows = await selectAll(db, requests)
+  const followRows = await selectAll(db, followedArtists)
 
   const backup: BackupFile = {
     version: 1,
@@ -200,6 +206,8 @@ export async function createBackup(
       playlists: playlistRows,
       playlistTracks: trackRows,
       artistBlocks: blockRows,
+      requests: requestRows,
+      followedArtists: followRows,
     },
   }
 
@@ -377,6 +385,9 @@ const RESTORE_ORDER = [
   createRestoreSpec('recommendations', recommendations),
   createRestoreSpec('playlistTracks', playlistTracks),
   createRestoreSpec('artistBlocks', artistBlocks),
+  // After users and playlists (requests reference both).
+  createRestoreSpec('requests', requests),
+  createRestoreSpec('followedArtists', followedArtists),
   createRestoreSpec('albumBlocks', albumBlocks),
   createRestoreSpec('libraryArtists', libraryArtists),
   createRestoreSpec('libraryAlbums', libraryAlbums),

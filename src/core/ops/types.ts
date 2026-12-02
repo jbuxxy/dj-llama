@@ -24,6 +24,11 @@ export interface BackupData {
   playlists: Record<string, unknown>[]
   playlistTracks: Record<string, unknown>[]
   artistBlocks: Record<string, unknown>[]
+  // Optional so backups made before they were included still restore.
+  /** Everyone's requests and their history (lost for good in the 2026-07 incident). */
+  requests?: Record<string, unknown>[]
+  /** Artists followed for new releases (built-in downloader). */
+  followedArtists?: Record<string, unknown>[]
   // Optional caches
   artists?: Record<string, unknown>[]
   artistGenreAliases?: Record<string, unknown>[]
