@@ -71,15 +71,21 @@ export function createHttpClient(config: HttpClientConfig) {
       const timer = setTimeout(() => controller.abort(), effectiveTimeout)
 
       try {
+        // Only declare a JSON body when there is one. Plex answers a
+        // body-less playlist POST (query string only) with a raw HTTP 400
+        // page when Content-Type is application/json and the body is empty.
+        const payload = body ? JSON.stringify(body) : undefined
+        const requestHeaders: Record<string, string> = { ...headers }
+        if (payload !== undefined && !hasHeader(requestHeaders, 'content-type')) {
+          requestHeaders['Content-Type'] = 'application/json'
+        }
+
         const prepared = await prepareRequest(
           url,
           {
             method,
-            headers: {
-              'Content-Type': 'application/json',
-              ...headers,
-            },
-            body: body ? JSON.stringify(body) : undefined,
+            headers: requestHeaders,
+            body: payload,
             signal: controller.signal,
           },
           {
@@ -232,6 +238,11 @@ export class HttpError extends Error {
   }
 
   public url: string
+}
+
+function hasHeader(headers: Record<string, string>, name: string): boolean {
+  const target = name.toLowerCase()
+  return Object.keys(headers).some((key) => key.toLowerCase() === target)
 }
 
 function sleep(ms: number): Promise<void> {
