@@ -81,3 +81,21 @@ describe('completeSourceOrder', () => {
     ])
   })
 })
+
+describe('self-titled albums', () => {
+  const sk = { kind: 'album' as const, artistName: 'Sean Kingston', title: 'Sean Kingston' }
+  it('matches the album, not every release by the artist', () => {
+    expect(releaseMatches('Sean_Kingston-Sean_Kingston-JP_Retail-CD-FLAC-2007-PERFECT', sk)).toBe(
+      true,
+    )
+    expect(
+      releaseMatches('Sean Kingston-Beautiful Girls-(88697162412)-CDS-FLAC-2007-WRE-xpost', sk),
+    ).toBe(false)
+    expect(
+      releaseMatches('The.Cars.-.Heartbeat.City. 1984.-.Rock', {
+        artistName: 'The Cars',
+        title: 'Heartbeat City',
+      }),
+    ).toBe(true)
+  })
+})

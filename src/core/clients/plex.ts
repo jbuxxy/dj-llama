@@ -781,7 +781,11 @@ export function createPlexClient(
 
   async function refreshSectionPath(sectionId: string, path: string): Promise<void> {
     const params = new URLSearchParams({ path })
-    await get(`/library/sections/${encodeURIComponent(sectionId)}/refresh?${params}`)
+    // Plex answers 200 with an empty body; reading it as JSON logged every
+    // scan as a failure even though Plex had started it.
+    await queue.add(() =>
+      http.getVoid(`/library/sections/${encodeURIComponent(sectionId)}/refresh?${params}`),
+    )
   }
 
   async function getServerName(): Promise<string | null> {

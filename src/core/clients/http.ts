@@ -158,6 +158,9 @@ export function createHttpClient(config: HttpClientConfig) {
   return {
     get: <T>(path: string, options?: HttpRequestOptions) =>
       request<T>('GET', path, undefined, options),
+    /** GET for endpoints that answer with an empty body (e.g. Plex's scan trigger). */
+    getVoid: (path: string, options?: HttpRequestOptions) =>
+      requestVoid('GET', path, undefined, options),
     post: <T>(path: string, body?: unknown, options?: HttpRequestOptions) =>
       request<T>('POST', path, body, options),
     put: <T>(path: string, body?: unknown, options?: HttpRequestOptions) =>

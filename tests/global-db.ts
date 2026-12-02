@@ -22,7 +22,11 @@ export default async function setup() {
   const base = sourceUrl()
   if (!base) return () => {}
   const name = `test_run_${randomBytes(6).toString('hex')}`
-  const admin = new pg.Pool({ connectionString: base })
+  // Talk to the server through its maintenance database: the database the
+  // URL names is never connected to at all (and needn't exist).
+  const maintenance = new URL(base)
+  maintenance.pathname = '/postgres'
+  const admin = new pg.Pool({ connectionString: maintenance.toString() })
   await admin.query(`CREATE DATABASE "${name}"`)
   await admin.end()
   const url = new URL(base)
@@ -37,7 +41,7 @@ export default async function setup() {
   console.log(`[tests] using throwaway database ${name}`)
 
   return async () => {
-    const cleanup = new pg.Pool({ connectionString: base })
+    const cleanup = new pg.Pool({ connectionString: maintenance.toString() })
     await cleanup.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`).catch(() => {})
     await cleanup.end()
   }

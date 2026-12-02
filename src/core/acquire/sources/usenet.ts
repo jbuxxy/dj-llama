@@ -54,7 +54,14 @@ export function releaseMatches(title: string, wanted: Pick<Wanted, 'artistName' 
   const album = words(albumTitleKey(wanted.title))
   if (!artist || !album) return false
   if (!(t === artist || t.startsWith(`${artist} `))) return false
-  if (!` ${t} `.includes(` ${album} `)) return false
+  // The album title comes right after the artist (a year may sit between:
+  // "Drake - 2016 - Views"). Merely containing it isn't enough -- for a
+  // self-titled album ("Sean Kingston") every release by the artist would match.
+  const rest = t
+    .slice(artist.length)
+    .trim()
+    .replace(/^(19|20)\d{2}\s+/, '')
+  if (!(rest === album || rest.startsWith(`${album} `))) return false
   const extra = /\b(live|karaoke|instrumental|acapella|remix(es)?|tribute)\b/
   return !extra.test(t) || extra.test(album)
 }
