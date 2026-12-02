@@ -353,6 +353,11 @@ export const recommendations = pgTable(
     lidarrError: text('lidarr_error'),
     recommendedReleaseGroupId: text('recommended_release_group_id'),
     recommendedReleaseGroupTitle: text('recommended_release_group_title'),
+    // The picked album's cover. Albums picked from Apple Music store their
+    // catalog id ("apple:123") in recommended_release_group_id; older picks
+    // hold a MusicBrainz release group (covers then come from the Cover Art
+    // Archive).
+    recommendedCoverUrl: text('recommended_cover_url'),
     targetActions: jsonb('target_actions').$type<Record<string, unknown>>(),
     rejectionReason: text('rejection_reason'),
     rejectionReasonText: text('rejection_reason_text'),

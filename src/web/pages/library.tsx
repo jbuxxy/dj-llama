@@ -240,13 +240,12 @@ function ArtistBrowser() {
             )
             return (
               <li key={a.key} className="min-w-0">
-                {a.mbid ? (
-                  <Link to={`/requests/artist/${a.mbid}`} className="block hover:opacity-90">
-                    {card}
-                  </Link>
-                ) : (
-                  card
-                )}
+                <Link
+                  to={`/requests/artist/${a.mbid ?? `name:${encodeURIComponent(a.name)}`}`}
+                  className="block hover:opacity-90"
+                >
+                  {card}
+                </Link>
               </li>
             )
           })}

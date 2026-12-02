@@ -1,3 +1,5 @@
+import PQueue from 'p-queue'
+
 // Apple Music has no public unauthenticated playlist endpoint, and MusicKit
 // (the officially supported path) requires a paid Apple Developer Program
 // membership plus a signed private key just to read a *public* playlist --
@@ -114,7 +116,18 @@ type AmpPlaylistResponse = {
   errors?: Array<{ detail?: string; title?: string }>
 }
 
-export async function fetchCatalog<T>(path: string, token: string): Promise<T> {
+// Apple's web catalog answers 429 when hit with dozens of requests at once
+// (a Discover scan checking ~200 album picks did exactly that). Every caller
+// -- scans, Search, the downloader, playlist import -- shares this gate:
+// a few requests in flight, a steady pace, and a back-off-and-retry on 429.
+const catalogQueue = new PQueue({ concurrency: 3, interval: 1000, intervalCap: 4 })
+const RETRIES = 4
+
+export function fetchCatalog<T>(path: string, token: string): Promise<T> {
+  return catalogQueue.add(() => fetchCatalogNow<T>(path, token)) as Promise<T>
+}
+
+async function fetchCatalogNow<T>(path: string, token: string, attempt = 0): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 15_000)
   let res: Response
@@ -125,6 +138,13 @@ export async function fetchCatalog<T>(path: string, token: string): Promise<T> {
     })
   } finally {
     clearTimeout(timer)
+  }
+  if ((res.status === 429 || res.status >= 500) && attempt < RETRIES) {
+    const retryAfter = Number(res.headers.get('retry-after'))
+    const waitMs =
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt
+    await new Promise((r) => setTimeout(r, Math.min(waitMs, 15_000)))
+    return fetchCatalogNow<T>(path, token, attempt + 1)
   }
   if (!res.ok) {
     throw new Error(`Apple Music catalog request failed: ${res.status} ${res.statusText}`)

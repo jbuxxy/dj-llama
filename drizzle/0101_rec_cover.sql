@@ -1,0 +1,1 @@
+ALTER TABLE "recommendations" ADD COLUMN "recommended_cover_url" text;

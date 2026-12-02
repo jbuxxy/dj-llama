@@ -93,6 +93,7 @@ const mockRecommendation = {
   lidarrError: null,
   recommendedReleaseGroupId: null,
   recommendedReleaseGroupTitle: null,
+  recommendedCoverUrl: null,
   targetActions: null,
   rejectionReason: null,
   rejectionReasonText: null,

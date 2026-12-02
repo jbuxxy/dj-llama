@@ -14,6 +14,7 @@ const mockDeps = {
         aiReasoning: 'Good match',
         createdAt: '2026-03-20T00:00:00Z',
         recommendedReleaseGroupTitle: null,
+        recommendedCoverUrl: null,
         artist: {
           name: 'Radiohead',
           mbid: 'mbid-rh',

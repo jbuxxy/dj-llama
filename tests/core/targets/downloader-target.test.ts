@@ -9,9 +9,14 @@ function deps() {
         ? { outcome: 'owned' }
         : { outcome: 'queued', downloadId: Number(r.releaseGroupMbid.replace(/\D/g, '')) || 1 },
     ),
+    planCatalogAlbum: vi.fn(async (r: { catalogAlbumId: string }) => ({
+      outcome: 'queued',
+      downloadId: Number(r.catalogAlbumId.replace(/\D/g, '')) || 1,
+    })),
+    // From Apple Music.
     studioAlbums: vi.fn(async () => [
-      { id: 'rg1', title: 'A' },
-      { id: 'rg2', title: 'B' },
+      { catalogAlbumId: 'apple:1', title: 'A' },
+      { catalogAlbumId: 'apple:2', title: 'B' },
     ]),
     follow: vi.fn(async () => {}),
     unfollow: vi.fn(async () => {}),
@@ -20,7 +25,8 @@ function deps() {
     testConnection: vi.fn(),
   }
 }
-const artist = { mbid: 'a1', name: 'Artist' }
+const MBID = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
+const artist = { mbid: MBID, name: 'Artist' }
 
 describe('downloader request target', () => {
   it('queues an album request, linked to the request and requester', async () => {
@@ -35,6 +41,19 @@ describe('downloader request target', () => {
     )
   })
 
+  it('queues an album found in Search by its catalog id', async () => {
+    const d = deps()
+    const res = await createDownloaderTarget(d).addAlbum?.(
+      { artistMbid: '', artistName: 'Artist', releaseGroupMbid: '', catalogAlbumId: 'apple:9' },
+      { requestId: 5 },
+    )
+    expect(res).toMatchObject({ success: true, externalId: 9 })
+    expect(d.planCatalogAlbum).toHaveBeenCalledWith(
+      expect.objectContaining({ catalogAlbumId: 'apple:9', requestId: 5 }),
+    )
+    expect(d.planAlbum).not.toHaveBeenCalled()
+  })
+
   it('maps artist monitor options: none / selected / all / new', async () => {
     const d = deps()
     const t = createDownloaderTarget(d)
@@ -44,8 +63,11 @@ describe('downloader request target', () => {
     await t.addArtist?.(artist, { monitorOption: 'selected', selectedAlbumIds: ['rg3'] })
     expect(d.planAlbum).toHaveBeenCalledTimes(1)
 
+    // The whole discography comes from Apple Music.
     await t.addArtist?.(artist, { monitorOption: 'all' })
-    expect(d.planAlbum).toHaveBeenCalledTimes(3)
+    expect(d.studioAlbums).toHaveBeenCalledWith(artist)
+    expect(d.planCatalogAlbum).toHaveBeenCalledTimes(2)
+    expect(d.planAlbum).toHaveBeenCalledTimes(1)
 
     const followed = await t.addArtist?.(artist, { monitorOption: 'new', userId: 4 })
     expect(d.follow).toHaveBeenCalledWith(artist, 4)
@@ -57,9 +79,13 @@ describe('downloader request target', () => {
     const t = createDownloaderTarget(d)
     await t.unmonitorAlbum?.(12)
     expect(d.cancelDownload).toHaveBeenCalledWith(12)
-    await t.removeArtist?.('artist:a1')
-    expect(d.unfollow).toHaveBeenCalledWith('a1')
-    expect(d.cancelArtistDownloads).toHaveBeenCalledWith('a1')
+    await t.removeArtist?.(`artist:${MBID}|Artist`)
+    expect(d.unfollow).toHaveBeenCalledWith(MBID)
+    expect(d.cancelArtistDownloads).toHaveBeenCalledWith({ mbid: MBID, name: 'Artist' })
+    // An artist from Search (no MusicBrainz id).
+    await t.removeArtist?.('artist:apple:657515|Radiohead')
+    expect(d.unfollow).toHaveBeenCalledWith('apple:657515')
+    expect(d.cancelArtistDownloads).toHaveBeenCalledWith({ mbid: undefined, name: 'Radiohead' })
   })
 })
 
@@ -71,7 +97,7 @@ describe('artists with no albums', () => {
       selectedAlbumIds: [],
     })
     expect(d.studioAlbums).toHaveBeenCalled()
-    expect(d.planAlbum).toHaveBeenCalledTimes(2)
+    expect(d.planCatalogAlbum).toHaveBeenCalledTimes(2)
     expect(res?.success).toBe(true)
   })
 

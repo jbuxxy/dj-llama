@@ -3,7 +3,7 @@ import { type createMusicBrainzClient, getMusicBrainzQueueDepth } from '@/core/c
 import { recordFailureSafely } from '@/core/jobs/record-failure-safely'
 import type { JobRecorder, JobType } from '@/core/jobs/types'
 import { conciseErrMsg } from '@/core/validation'
-import { type ReconciledAlbum, reconcileAlbumsForArtist } from './album-reconciler'
+import { albumsAsListed, type ReconciledAlbum, reconcileAlbumsForArtist } from './album-reconciler'
 import { normalizeAlbumTitle } from './normalize'
 import { type ReconciledArtist, type ReconcilerContext, reconcileArtist } from './reconciler'
 import type { LibrarySource } from './sources/types'
@@ -50,7 +50,8 @@ export type SyncOptions = {
 export type SyncOrchestratorDeps = {
   store: LibrarySyncStore
   recorder: JobRecorder
-  mbClient: MBClient
+  /** Omitted in the app: no MusicBrainz lookups (see reconciler.ts). */
+  mbClient?: MBClient
   buildPerUserSources: (userId: number) => Promise<LibrarySource[]>
   buildGlobalSources: () => Promise<LibrarySource[]>
   /** Stale threshold in hours; matches settings.librarySyncIntervalHours */
@@ -59,7 +60,7 @@ export type SyncOrchestratorDeps = {
 
 function deduplicateAlbums(
   albums: ReconciledAlbum[],
-  artists: Array<{ sourceArtistId: string; mbid: string }>,
+  artists: Array<{ sourceArtistId: string; mbid: string | null }>,
 ): ReconciledAlbum[] {
   const artistMbids = new Map(artists.map((artist) => [artist.sourceArtistId, artist.mbid]))
   const bySourceAlbumId = new Map<string, ReconciledAlbum>()
@@ -77,7 +78,7 @@ function deduplicateAlbums(
     if (
       (albumMatchesSourceArtist && !existingMatchesSourceArtist) ||
       (albumMatchesSourceArtist === existingMatchesSourceArtist &&
-        album.artistMbid.localeCompare(existing.artistMbid) < 0)
+        (album.artistMbid ?? '').localeCompare(existing.artistMbid ?? '') < 0)
     ) {
       bySourceAlbumId.set(album.sourceAlbumId, album)
     }
@@ -202,6 +203,9 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
           (artist): artist is (typeof reconciled)[number] & { mbid: string } =>
             artist.mbid !== null,
         )
+        // Without lookups every artist's albums are listed (owning an album
+        // doesn't depend on a MusicBrainz id); with them, only matched ones.
+        const albumArtists = deps.mbClient ? matchedArtists : reconciled
         const albumRows: ReconciledAlbum[] = []
         const albumTasks: Promise<void>[] = []
 
@@ -218,16 +222,22 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
           ),
         )
 
-        for (const artist of matchedArtists) {
+        for (const artist of albumArtists) {
           albumTasks.push(
             albumQueue.add(async () => {
               const rawAlbums = await listAlbums(artist.sourceArtistId)
+              if (!deps.mbClient) {
+                albumRows.push(...albumsAsListed(artist.mbid, rawAlbums))
+                return
+              }
+              const mbClient = deps.mbClient
+              const artistMbid = artist.mbid as string
               const toResolve: typeof rawAlbums = []
               for (const raw of rawAlbums) {
                 const prev = previousAlbums.get(raw.sourceAlbumId)
                 if (
                   prev?.albumMbid &&
-                  prev.artistMbid === artist.mbid &&
+                  prev.artistMbid === artistMbid &&
                   prev.titleNormalized === normalizeAlbumTitle(raw.title)
                 ) {
                   albumRows.push({ ...prev, sourceArtistId: raw.sourceArtistId, title: raw.title })
@@ -236,8 +246,8 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
                 }
               }
               if (toResolve.length === 0) return
-              const reconciledAlbums = await reconcileAlbumsForArtist(artist.mbid, toResolve, {
-                mbClient: deps.mbClient,
+              const reconciledAlbums = await reconcileAlbumsForArtist(artistMbid, toResolve, {
+                mbClient,
                 onMbError: () => {
                   counts.mbApiCallsFailed = (counts.mbApiCallsFailed ?? 0) + 1
                 },
@@ -265,7 +275,7 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
           }
         }
 
-        const uniqueAlbumRows = deduplicateAlbums(albumRows, matchedArtists)
+        const uniqueAlbumRows = deduplicateAlbums(albumRows, albumArtists)
 
         writtenCounts = await deps.store.replaceLibrarySnapshot(
           userId,

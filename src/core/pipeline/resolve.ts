@@ -40,6 +40,30 @@ function genreOverlapScore(discoveryGenres: string[], mbTags: Array<{ name: stri
   return matches.length / discoveryGenres.length
 }
 
+/** A recommendable album from the music catalog (Apple Music, Deezer fallback). */
+export type CatalogAlbumPick = {
+  /** "apple:123" */
+  id: string
+  title: string
+  kind: 'album' | 'ep' | 'single' | 'compilation' | 'live'
+  releaseDate?: string
+  coverUrl?: string
+}
+
+/**
+ * Where recommended albums come from. When given, every album pick is a
+ * real release in Apple Music: suggested titles and new releases are looked
+ * up there (and dropped if it's live, a compilation or not listed), and
+ * artists without a suggestion get their newest studio album.
+ */
+export type AlbumCatalog = {
+  findAlbum: (artistName: string, title: string) => Promise<CatalogAlbumPick | null>
+  newestStudioAlbum: (artistName: string) => Promise<CatalogAlbumPick | null>
+}
+
+const isStudio = (p: CatalogAlbumPick | null): p is CatalogAlbumPick =>
+  !!p && (p.kind === 'album' || p.kind === 'ep')
+
 export async function resolve(
   discovered: DiscoveredArtist[],
   mb: MusicBrainzClient,
@@ -49,6 +73,7 @@ export async function resolve(
   musicinfo?: MusicinfoClient | null,
   audiodb?: AudiodbClient | null,
   promoteSuggestedAlbums = false,
+  catalog?: AlbumCatalog | null,
 ): Promise<ResolvedArtist[]> {
   // Album-kind discoveries (gap-fill / release-radar) carry a releaseGroupMbid and
   // must each resolve to their OWN recommendation -- one per release group, even
@@ -117,6 +142,7 @@ export async function resolve(
           musicinfo,
           audiodb,
           promoteSuggestedAlbums,
+          catalog,
         ),
       )
     } catch {
@@ -183,6 +209,7 @@ export async function resolve(
           musicinfo,
           audiodb,
           promoteSuggestedAlbums,
+          catalog,
         ),
       )
       byMbid.set(bestCandidate.id, discoveries)
@@ -221,6 +248,7 @@ export async function resolve(
           musicinfo,
           audiodb,
           promoteSuggestedAlbums,
+          catalog,
         ),
       )
     } catch {
@@ -346,6 +374,28 @@ async function matchSuggestedAlbum(
   }
 }
 
+/**
+ * The album to recommend, from the catalog: the suggested title when it's a
+ * studio album or EP there; otherwise (when the pick must be an album) the
+ * artist's newest studio album.
+ */
+async function pickFromCatalog(
+  catalog: AlbumCatalog,
+  artistName: string,
+  suggestedTitle: string | undefined,
+  needsAlbum: boolean,
+): Promise<CatalogAlbumPick | null> {
+  try {
+    if (suggestedTitle) {
+      const hit = await catalog.findAlbum(artistName, suggestedTitle)
+      if (isStudio(hit)) return hit
+    }
+    return needsAlbum ? await catalog.newestStudioAlbum(artistName) : null
+  } catch {
+    return null
+  }
+}
+
 async function buildResolvedArtist(
   mbArtist: MBArtist,
   discoveries: DiscoveredArtist[],
@@ -355,6 +405,7 @@ async function buildResolvedArtist(
   musicinfo?: MusicinfoClient | null,
   audiodb?: AudiodbClient | null,
   promoteSuggestedAlbums = false,
+  catalog?: AlbumCatalog | null,
 ): Promise<ResolvedArtist> {
   const tags = (mbArtist.tags ?? []).map((t) => t.name)
   const streamingUrls = mb.extractStreamingUrls(mbArtist.relations ?? [])
@@ -377,10 +428,39 @@ async function buildResolvedArtist(
   let releaseGroupMbid: string | undefined
   let releaseDate: string | undefined
   let suggestedAlbum:
-    | { releaseGroupId?: string; title: string; type?: string; firstReleaseDate?: string }
+    | {
+        releaseGroupId?: string
+        title: string
+        type?: string
+        firstReleaseDate?: string
+        coverUrl?: string
+      }
     | undefined
 
-  if (albumDiscovery?.releaseGroupMbid) {
+  if (catalog) {
+    const picked = await pickFromCatalog(
+      catalog,
+      mbArtist.name,
+      albumDiscovery?.suggestedAlbum ?? discoveries.find((d) => d.suggestedAlbum)?.suggestedAlbum,
+      !!albumDiscovery || promoteSuggestedAlbums,
+    )
+    if (picked) {
+      suggestedAlbum = {
+        releaseGroupId: picked.id,
+        title: picked.title,
+        type: picked.kind === 'ep' ? 'EP' : 'Album',
+        firstReleaseDate: picked.releaseDate,
+        coverUrl: picked.coverUrl,
+      }
+      if (albumDiscovery || promoteSuggestedAlbums) {
+        kind = 'album'
+        releaseGroupMbid = picked.id
+        releaseDate = picked.releaseDate ?? albumDiscovery?.releaseDate
+      }
+    }
+    // A new release that's live, a compilation or not in the catalog is
+    // dropped: the artist alone is left, and artists you own are filtered.
+  } else if (albumDiscovery?.releaseGroupMbid) {
     kind = 'album'
     releaseGroupMbid = albumDiscovery.releaseGroupMbid
     releaseDate = albumDiscovery.releaseDate
@@ -812,4 +892,53 @@ export function mergeTrackResolutions(resolutions: ResolvedArtist[]): ResolvedAr
     }
   }
   return [...byKey.values()]
+}
+
+const CATALOG_ID = /^(apple|deezer):\d+$/
+const NOT_STUDIO_TITLE =
+  /\blive (at|from|in|on)\b|\(live\b|\bunplugged\b|\bgreatest hits\b|\bbest of\b|\bthe essential\b|\bcollection\b|\banthology\b|\boriginal album classics\b/i
+
+/**
+ * The last word on album picks: each one becomes the same release in the
+ * music catalog (its catalog id and cover), and picks the catalog doesn't
+ * list as a studio album or EP -- live sessions, compilations, things that
+ * can't be downloaded -- lose their album (and with it their place in the
+ * scan, which keeps album picks only).
+ */
+export async function albumsFromCatalog<T extends ResolvedArtist>(
+  resolved: T[],
+  catalog: AlbumCatalog,
+): Promise<T[]> {
+  return Promise.all(
+    resolved.map(async (r) => {
+      const title = r.suggestedAlbum?.title
+      if (!title || CATALOG_ID.test(r.releaseGroupMbid ?? r.suggestedAlbum?.releaseGroupId ?? '')) {
+        return r
+      }
+      const hit = await catalog.findAlbum(r.name, title).catch(() => null)
+      // Drop only on evidence it's not a studio record: the catalog says so,
+      // or the title does ("Live from...", "Greatest Hits"). A lookup that
+      // found nothing (or failed) keeps the original pick.
+      if (!hit && !NOT_STUDIO_TITLE.test(title)) return r
+      if (!isStudio(hit)) {
+        return {
+          ...r,
+          kind: 'artist' as const,
+          releaseGroupMbid: undefined,
+          suggestedAlbum: undefined,
+        }
+      }
+      return {
+        ...r,
+        releaseGroupMbid: r.kind === 'album' ? hit.id : r.releaseGroupMbid,
+        releaseDate: r.kind === 'album' ? (hit.releaseDate ?? r.releaseDate) : r.releaseDate,
+        suggestedAlbum: {
+          releaseGroupId: hit.id,
+          title: hit.title,
+          type: hit.kind === 'ep' ? 'EP' : 'Album',
+          coverUrl: hit.coverUrl,
+        },
+      }
+    }),
+  )
 }

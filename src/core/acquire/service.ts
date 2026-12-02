@@ -1,11 +1,11 @@
+import { dirname } from 'node:path'
+import { type CatalogAlbum, type CatalogTrack, createCatalog } from '@/core/catalog'
 import {
   findArtistByName,
   getAlbum as getCatalogAlbum,
   getArtist as getCatalogArtist,
   parseCatalogId,
 } from '@/core/catalog/browse'
-import { dirname } from 'node:path'
-import { type CatalogAlbum, type CatalogTrack, createCatalog } from '@/core/catalog'
 import { artistCreditMatches } from '@/core/catalog/match'
 import { createAppleCatalogProvider } from '@/core/catalog/providers/apple'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
@@ -282,7 +282,11 @@ export function createDownloaderService(deps: {
         discNumber: t.discNumber,
         album,
       }))
-      return downloader.planCatalogAlbum(album, { artistMbid, requestId, requestedByUserId }, tracks)
+      return downloader.planCatalogAlbum(
+        album,
+        { artistMbid, requestId, requestedByUserId },
+        tracks,
+      )
     },
     // From Apple Music (Deezer when Apple has nothing): studio albums and
     // EPs; an artist with only singles (common for new acts) gets those.

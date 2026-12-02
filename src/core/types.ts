@@ -94,13 +94,14 @@ export type ResolvedArtist = {
   logoUrl?: string
   imageFailed?: boolean
   streamingUrls: Record<string, string>
-  suggestedAlbum?: { releaseGroupId?: string; title: string; type?: string }
+  /** releaseGroupId: an Apple Music catalog id ("apple:123") or a MusicBrainz release group. */
+  suggestedAlbum?: { releaseGroupId?: string; title: string; type?: string; coverUrl?: string }
   discoveries: DiscoveredArtist[]
   beginYear?: number
   endYear?: number
   /** 'album' when this resolves to a first-class album recommendation. */
   kind?: 'artist' | 'album'
-  /** Release-group MBID for album-kind; feeds the filter-stage album dedup/block. */
+  /** The album's id for album-kind (catalog id or release-group MBID); feeds album dedup/block. */
   releaseGroupMbid?: string
   /** ISO release date for album-kind; feeds the recency signal. */
   releaseDate?: string

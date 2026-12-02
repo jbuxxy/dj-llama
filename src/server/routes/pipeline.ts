@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { envConfig } from '@/config/env'
+import { createAlbumCatalog } from '@/core/catalog/recommend'
 import { createLastFmClient } from '@/core/clients/lastfm'
 import { getSharedLidarrClient } from '@/core/clients/lidarr'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
@@ -193,6 +194,7 @@ export function pipelineRoutes(deps: AppDependencies) {
             undefined,
             undefined,
             true,
+            createAlbumCatalog(),
           )
           const newSeeds = seedResolved.filter(
             (s) => s.kind === 'album' && s.releaseGroupMbid && !existingMbids.has(s.mbid),

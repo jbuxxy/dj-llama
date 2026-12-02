@@ -100,11 +100,17 @@ function itemLabel(item: DispatchItem) {
  * pick exists to be downloaded.
  */
 export async function dispatchToTargets(
-  item: DispatchItem,
+  rawItem: DispatchItem,
   targets: DestinationTarget[],
   addOptions: TargetAddOptions,
   ctx: DispatchContext = {},
 ): Promise<DispatchResult> {
+  // Discover picks albums from Apple Music and keeps its catalog id where a
+  // release-group MBID used to go ("apple:123"); name it as a catalog album.
+  const item: DispatchItem =
+    rawItem.kind === 'album' && /^(apple|deezer):\d+$/.test(rawItem.releaseGroupMbid)
+      ? { ...rawItem, catalogAlbumId: rawItem.releaseGroupMbid, releaseGroupMbid: '' }
+      : rawItem
   const capability = item.kind === 'artist' ? 'addArtist' : 'addAlbum'
   const capable = targets.filter((t) => t.capabilities?.includes(capability))
   if (capable.length === 0) {

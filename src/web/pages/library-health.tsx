@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { HealthCheckCard } from '../components/health-check-card'
 import { LibraryFirstSyncBanner } from '../components/library-first-sync-banner'
@@ -21,7 +20,6 @@ import {
   triggerLibrarySync,
 } from '../lib/api'
 import { formatRelativeTime } from '../lib/format-time'
-import { LibraryReconciliationPage } from './library-reconciliation'
 
 // Checks where the fix is a Lidarr background task (refresh/search),
 // not an immediate DB write. These need longer delay before rescan.
@@ -111,6 +109,9 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
     [rescanMutation],
   )
 
+  // The server runs Lidarr's checks only while Lidarr is the download
+  // engine; otherwise the checks come from DJ Llama's own downloads/files.
+  const lidarrActive = useLidarrActive()
   const artistLabel = useCallback((count: number) => (count === 1 ? 'artist' : 'artists'), [])
 
   const handleFix = useCallback(
@@ -148,13 +149,10 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
         })
       }
     },
-    [artistLabel, queryClient, scheduleRescan],
+    [artistLabel, queryClient, scheduleRescan, lidarrActive],
   )
 
   const scanning = healthQuery.data?.scanning ?? false
-  // The server runs Lidarr's checks only while Lidarr is the download
-  // engine; otherwise the checks come from DJ Llama's own downloads/files.
-  const lidarrActive = useLidarrActive()
   const checks: HealthCheckResult[] = healthQuery.data?.checks ?? []
   const lastCompletedAt = healthQuery.data?.lastCompletedAt ?? null
   const syncIntervalHours = healthQuery.data?.syncIntervalHours ?? 6
@@ -227,9 +225,6 @@ export function LibraryHealthPage({ embedded = false }: { embedded?: boolean }) 
 
       {/* Library sources */}
       <LibrarySourcesPanel />
-
-      {/* Formerly its own Settings section; the unmatched counts above point here. */}
-      <LibraryReconciliationPage embedded />
 
       {/* Divider */}
       <hr className="border-border" />

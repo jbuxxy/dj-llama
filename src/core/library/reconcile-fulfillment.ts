@@ -1,7 +1,16 @@
-import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { matchKeyFor } from '@/core/catalog/match'
+import { normalizeAlbumTitle, normalizeArtistName } from '@/core/library/normalize'
 import type { Database } from '@/db'
 import { rejectRecommendation } from '@/db/queries/recommendations'
-import { artists, libraryAlbums, libraryArtists, recommendations, requests } from '@/db/schema'
+import {
+  artists,
+  libraryAlbums,
+  libraryArtists,
+  libraryTracks,
+  recommendations,
+  requests,
+} from '@/db/schema'
 
 export type FulfillmentReconciliationResult = {
   confirmedRequestIds: number[]
@@ -35,20 +44,44 @@ export async function reconcileFulfillment(
   // ever rescanning and picking up the same mbid itself. Matching only this
   // user's own rows meant a Lidarr-confirmed download could never surface
   // here at all.
+  // Matched by MusicBrainz id where both sides have one, otherwise by name
+  // (artist) and artist + title (album) -- requests from Search and most
+  // Plex artists have no MusicBrainz id.
   const [ownedArtists, ownedAlbums] = await Promise.all([
     db
-      .select({ mbid: libraryArtists.mbid })
+      .select({ mbid: libraryArtists.mbid, name: libraryArtists.nameNormalized })
       .from(libraryArtists)
       .where(or(eq(libraryArtists.userId, userId), isNull(libraryArtists.userId))),
     db
-      .select({ mbid: libraryAlbums.albumMbid })
+      .select({
+        mbid: libraryAlbums.albumMbid,
+        title: libraryAlbums.titleNormalized,
+        artist: libraryArtists.nameNormalized,
+      })
       .from(libraryAlbums)
+      .leftJoin(
+        libraryArtists,
+        and(
+          eq(libraryArtists.source, libraryAlbums.source),
+          eq(libraryArtists.sourceArtistId, libraryAlbums.sourceArtistId),
+          sql`${libraryArtists.userId} IS NOT DISTINCT FROM ${libraryAlbums.userId}`,
+        ),
+      )
       .where(or(eq(libraryAlbums.userId, userId), isNull(libraryAlbums.userId))),
   ])
   const artistMbids = new Set(ownedArtists.map((r) => r.mbid).filter((m): m is string => !!m))
   const albumMbids = new Set(ownedAlbums.map((r) => r.mbid).filter((m): m is string => !!m))
+  const artistNames = new Set(ownedArtists.map((r) => r.name))
+  const albumKeys = new Set(
+    ownedAlbums.filter((r) => r.artist).map((r) => `${r.artist}::${r.title}`),
+  )
+  const ownsArtist = (mbid: string | null | undefined, name: string) =>
+    (!!mbid && artistMbids.has(mbid)) || artistNames.has(normalizeArtistName(name))
+  const ownsAlbum = (mbid: string | null | undefined, artistName: string, title?: string | null) =>
+    (!!mbid && albumMbids.has(mbid)) ||
+    (!!title && albumKeys.has(`${normalizeArtistName(artistName)}::${normalizeAlbumTitle(title)}`))
 
-  if (artistMbids.size === 0 && albumMbids.size === 0) {
+  if (artistMbids.size === 0 && albumMbids.size === 0 && artistNames.size === 0) {
     return {
       confirmedRequestIds: [],
       confirmedRecommendationIds: [],
@@ -86,10 +119,29 @@ export async function reconcileFulfillment(
       ),
     )
 
+  // Songs: a file in the music folder with the same ISRC or artist + title.
+  const songKeys = pendingRequests
+    .filter((r) => r.kind === 'track' && r.trackTitle)
+    .map((r) => matchKeyFor(r.artistName, r.trackTitle as string))
+  const ownedSongs = new Set(
+    songKeys.length > 0
+      ? (
+          await db
+            .select({ key: libraryTracks.matchKey })
+            .from(libraryTracks)
+            .where(inArray(libraryTracks.matchKey, songKeys))
+        ).map((r) => r.key)
+      : [],
+  )
+
   const confirmed = pendingRequests.filter((r) =>
     r.kind === 'album'
-      ? r.releaseGroupMbid != null && albumMbids.has(r.releaseGroupMbid)
-      : artistMbids.has(r.artistMbid),
+      ? ownsAlbum(r.releaseGroupMbid, r.artistName, r.albumTitle)
+      : r.kind === 'track'
+        ? !!r.trackTitle && ownedSongs.has(matchKeyFor(r.artistName, r.trackTitle))
+        : r.kind === 'artist'
+          ? ownsArtist(r.artistMbid, r.artistName)
+          : false,
   )
   const confirmedRequestIds = confirmed.map((r) => r.id)
 
@@ -117,7 +169,9 @@ export async function reconcileFulfillment(
     .select({
       id: recommendations.id,
       artistMbid: artists.mbid,
+      artistName: artists.name,
       recommendedReleaseGroupId: recommendations.recommendedReleaseGroupId,
+      recommendedTitle: recommendations.recommendedReleaseGroupTitle,
     })
     .from(recommendations)
     .innerJoin(artists, eq(recommendations.artistId, artists.id))
@@ -132,8 +186,8 @@ export async function reconcileFulfillment(
   const confirmedRecommendationIds = pendingRecs
     .filter((r) =>
       r.recommendedReleaseGroupId
-        ? albumMbids.has(r.recommendedReleaseGroupId)
-        : artistMbids.has(r.artistMbid),
+        ? ownsAlbum(r.recommendedReleaseGroupId, r.artistName, r.recommendedTitle)
+        : ownsArtist(r.artistMbid, r.artistName),
     )
     .map((r) => r.id)
 
@@ -148,7 +202,9 @@ export async function reconcileFulfillment(
     .select({
       id: recommendations.id,
       artistMbid: artists.mbid,
+      artistName: artists.name,
       recommendedReleaseGroupId: recommendations.recommendedReleaseGroupId,
+      recommendedTitle: recommendations.recommendedReleaseGroupTitle,
     })
     .from(recommendations)
     .innerJoin(artists, eq(recommendations.artistId, artists.id))
@@ -157,8 +213,8 @@ export async function reconcileFulfillment(
   const autoRejectIds = stillPendingRecs
     .filter((r) =>
       r.recommendedReleaseGroupId
-        ? albumMbids.has(r.recommendedReleaseGroupId)
-        : artistMbids.has(r.artistMbid),
+        ? ownsAlbum(r.recommendedReleaseGroupId, r.artistName, r.recommendedTitle)
+        : ownsArtist(r.artistMbid, r.artistName),
     )
     .map((r) => r.id)
 

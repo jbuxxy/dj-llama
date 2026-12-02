@@ -77,7 +77,7 @@ describe('reconcileArtist - Step 1 (source-provided MBID)', () => {
     const artist: LibraryArtist = { sourceArtistId: 'lid-1', name: 'Bogus', mbid: 'not-a-uuid' }
     const result = await reconcileArtist(artist, 'lidarr', ctx)
     expect(result.matchMethod).toBeNull() // unreconciled, fell through
-    expect(ctx.mbClient.searchArtist).toHaveBeenCalled()
+    expect(ctx.mbClient?.searchArtist).toHaveBeenCalled()
   })
 })
 
@@ -94,7 +94,7 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
     expect(result.matchMethod).toBe('name_anchored')
     expect(result.matchConfidence).toBe(0.85)
     expect(ctx.counts.cacheHits).toBe(1)
-    expect(ctx.mbClient.searchArtist).not.toHaveBeenCalled()
+    expect(ctx.mbClient?.searchArtist).not.toHaveBeenCalled()
   })
 
   it('uses the cache when several rows agree on one MBID (own snapshot + Lidarr)', async () => {
@@ -108,7 +108,7 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
     const result = await reconcileArtist(artist, 'plex', ctx)
     expect(result.mbid).toBe(VALID_MBID)
     expect(ctx.counts.cacheHits).toBe(1)
-    expect(ctx.mbClient.searchArtist).not.toHaveBeenCalled()
+    expect(ctx.mbClient?.searchArtist).not.toHaveBeenCalled()
   })
 
   it('falls through to MB API when cache rows disagree on the MBID (ambiguous)', async () => {
@@ -120,7 +120,7 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
     })
     const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
     await reconcileArtist(artist, 'plex', ctx)
-    expect(ctx.mbClient.searchArtist).toHaveBeenCalled()
+    expect(ctx.mbClient?.searchArtist).toHaveBeenCalled()
   })
 
   it('returns unreconciled "no_candidate" when MB returns no normalized matches', async () => {
@@ -271,7 +271,7 @@ describe('reconcileArtist - Step 5 (album-overlap disambiguation)', () => {
     const result = await reconcileArtist(artist, 'plex', ctx)
     expect(result.matchMethod).toBeNull()
     expect(result.unreconciledReason).toBe('ambiguous')
-    expect(ctx.mbClient.getReleaseGroups).not.toHaveBeenCalled()
+    expect(ctx.mbClient?.getReleaseGroups).not.toHaveBeenCalled()
   })
 
   it('returns ambiguous when overlap is not 2x runner-up', async () => {
@@ -347,7 +347,7 @@ describe('reconcileArtist - MusicBrainz degradation', () => {
     expect(result.unreconciledReason).toBe('no_candidate')
     expect(ctx.counts.mbApiCallsFailed).toBe(1)
     expect(ctx.counts.unreconciledNoCandidate).toBe(1)
-    expect(ctx.mbClient.getReleaseGroups).not.toHaveBeenCalled()
+    expect(ctx.mbClient?.getReleaseGroups).not.toHaveBeenCalled()
   })
 
   it('does not fail the reconciliation when getReleaseGroups throws during disambiguation', async () => {
@@ -374,5 +374,23 @@ describe('reconcileArtist - MusicBrainz degradation', () => {
     // and we fall through to 'ambiguous' without throwing.
     expect(result.unreconciledReason).toBe('ambiguous')
     expect(ctx.counts.mbApiCallsFailed).toBe(2)
+  })
+})
+
+describe('without MusicBrainz lookups (how the app runs)', () => {
+  it('takes the id of a same-name artist that has one (e.g. tagged files)', async () => {
+    const ctx = makeCtx({
+      mbClient: undefined,
+      cacheLookup: vi.fn().mockResolvedValue([{ mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711' }]),
+    })
+    const result = await reconcileArtist({ sourceArtistId: 'p1', name: 'Radiohead' }, 'plex', ctx)
+    expect(result.mbid).toBe('a74b1b7f-71a5-4011-9441-d0b5e4122711')
+  })
+
+  it('leaves an artist without any id alone instead of asking MusicBrainz', async () => {
+    const ctx = makeCtx({ mbClient: undefined })
+    const result = await reconcileArtist({ sourceArtistId: 'p2', name: 'Elias' }, 'plex', ctx)
+    expect(result.mbid).toBeNull()
+    expect(ctx.counts.mbApiCalls).toBe(0)
   })
 })

@@ -31,7 +31,12 @@ export type ReconcilerContext = {
   overrides: Map<string, ReconcilerOverride>
   /** MBIDs already known for this user (from sources synced earlier in the run) */
   knownMbids: Set<string>
-  mbClient: MBClient
+  /**
+   * Omitted in the app: artists then only get a MusicBrainz id from their
+   * own tags/source or from a same-name artist that has one -- no
+   * MusicBrainz lookups. (Kept for the older lookup behaviour in tests.)
+   */
+  mbClient?: MBClient
   /**
    * Look up cached, already-reconciled rows from library_artists by normalized name.
    * Used for the Step 2 cache short-circuit. Returns rows the user can see
@@ -127,6 +132,13 @@ export async function reconcileArtist(
     return matchedRow(artist, nameNormalized, mbid as string, 'name_anchored', 0.85)
   }
 
+  // No lookups configured: an artist without an id from its source or a
+  // same-name artist simply has none. Ownership checks match by name.
+  if (!ctx.mbClient) {
+    return unreconciledRow(artist, nameNormalized, 'no_candidate')
+  }
+  const mbClient = ctx.mbClient
+
   // Cache miss or ambiguous: fall through to MB API.
   // MB errors (5xx, timeout, network) are soft-failed so one flaky upstream
   // call doesn't abort the whole sync. The artist is left unreconciled and
@@ -134,7 +146,7 @@ export async function reconcileArtist(
   ctx.counts.mbApiCalls += 1
   let mbResult: Awaited<ReturnType<MBClient['searchArtist']>>
   try {
-    mbResult = await ctx.mbClient.searchArtist(nameNormalized)
+    mbResult = await mbClient.searchArtist(nameNormalized)
   } catch (err) {
     bumpMbFailed(ctx.counts)
     console.warn(
@@ -195,7 +207,7 @@ export async function reconcileArtist(
           // Broader pool than the Album/EP default -- more titles to overlap
           // against only helps disambiguation, and knownAlbumTitles may include
           // singles from the source library.
-          const releaseGroups = await ctx.mbClient.getReleaseGroups(c.id, ['Album', 'EP', 'Single'])
+          const releaseGroups = await mbClient.getReleaseGroups(c.id, ['Album', 'EP', 'Single'])
           const mbTitles = new Set(releaseGroups.map((rg) => normalizeArtistName(rg.title)))
           let overlap = 0
           for (const t of normalizedSourceTitles) {

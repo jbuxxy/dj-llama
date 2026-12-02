@@ -13,12 +13,16 @@ function ownedBy(userId: number) {
 export async function librarySummary(db: Database, userId: number) {
   const res = await db.execute(sql`
     SELECT
-      (SELECT count(DISTINCT coalesce(la.mbid::text, la.name_normalized))::int
+      (SELECT count(DISTINCT la.name_normalized)::int
         FROM library_artists la
         JOIN library_albums al ON al.source = la.source AND al.source_artist_id = la.source_artist_id
           AND al.user_id IS NOT DISTINCT FROM la.user_id
         WHERE (la.user_id IS NULL OR la.user_id = ${userId})) AS artists,
-      (SELECT count(DISTINCT coalesce(album_mbid::text, source_artist_id || '::' || title_normalized))::int FROM library_albums WHERE ${ownedBy(userId)}) AS albums,
+      (SELECT count(DISTINCT la.name_normalized || '::' || al.title_normalized)::int
+        FROM library_albums al
+        JOIN library_artists la ON al.source = la.source AND al.source_artist_id = la.source_artist_id
+          AND al.user_id IS NOT DISTINCT FROM la.user_id
+        WHERE (al.user_id IS NULL OR al.user_id = ${userId})) AS albums,
       (SELECT count(*)::int FROM library_tracks) AS tracks,
       (SELECT count(*)::int FROM downloads WHERE status = 'imported' AND replaces_path IS NULL AND completed_at > now() - interval '7 days') AS added_this_week
   `)
@@ -70,10 +74,12 @@ export async function listLibraryArtists(
       FROM library_artists WHERE ${where}
     ),
     a AS (
-      SELECT coalesce(la.mbid::text, la.name_normalized) AS key, min(la.name) AS name,
+      -- One entry per artist name: the same artist from Plex and the music
+      -- folder may have a MusicBrainz id on one side only.
+      SELECT la.name_normalized AS key, min(la.name) AS name,
         (array_agg(la.mbid) FILTER (WHERE la.mbid IS NOT NULL))[1] AS mbid,
         max(array_to_string(la.genres, '|')) AS genres,
-        count(DISTINCT coalesce(al.album_mbid::text, al.title_normalized))::int AS album_count
+        count(DISTINCT al.title_normalized)::int AS album_count
       FROM la
       LEFT JOIN library_albums al ON al.source = la.source AND al.source_artist_id = la.source_artist_id
         AND al.user_id IS NOT DISTINCT FROM la.user_id

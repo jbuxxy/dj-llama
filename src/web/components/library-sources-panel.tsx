@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle } from 'lucide-react'
 import { getLibrarySources } from '../lib/api'
 import { formatRelativeTime } from '../lib/format-time'
 
@@ -34,10 +33,6 @@ export function LibrarySourcesPanel() {
         <div className="bg-surface border border-border rounded-lg divide-y divide-border">
           {sources.map((row) => {
             const counts = row.lastSyncCounts
-            const unmatched =
-              counts != null
-                ? (counts.unreconciledAmbiguous ?? 0) + (counts.unreconciledNoCandidate ?? 0)
-                : null
 
             return (
               <div key={`${row.source}-${row.userId ?? 'global'}`} className="px-4 py-3 space-y-1">
@@ -58,19 +53,6 @@ export function LibrarySourcesPanel() {
                     {typeof counts.albumsSynced === 'number'
                       ? ` · ${counts.albumsSynced.toLocaleString()} albums`
                       : ''}
-                    {unmatched ? ` · ${unmatched} unmatched (listed below)` : ''}
-                  </div>
-                )}
-
-                {typeof counts?.mbApiCallsFailed === 'number' && counts.mbApiCallsFailed > 0 && (
-                  <div
-                    className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400"
-                    data-testid={`mb-warning-${row.source}`}
-                  >
-                    <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                    <span>
-                      {`${counts.mbApiCallsFailed} MusicBrainz lookups failed. Affected artists are left unmatched and will retry next sync.`}
-                    </span>
                   </div>
                 )}
 

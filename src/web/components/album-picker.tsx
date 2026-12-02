@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { getAlbums } from '../lib/api'
+import { useLidarrActive } from '../hooks/use-lidarr-active'
+import { getAlbums, getRequestArtistDetail } from '../lib/api'
 import { ArtistThumb } from './artist-thumb'
 import { Button } from './ui/button'
 
@@ -13,9 +14,25 @@ type Props = {
   onCancel: () => void
 }
 
-function AlbumCover({ mbid, title }: { mbid: string; title: string }) {
+type PickerAlbum = {
+  id: string
+  title: string
+  type: string
+  firstReleaseDate?: string
+  coverUrl?: string
+}
+
+const KIND_LABEL: Record<string, string> = {
+  album: 'Album',
+  ep: 'EP',
+  single: 'Single',
+  live: 'Live',
+  compilation: 'Compilation',
+}
+
+function AlbumCover({ src, title }: { src?: string; title: string }) {
   const [failed, setFailed] = useState(false)
-  if (failed) {
+  if (failed || !src) {
     return (
       <div className="w-10 h-10 rounded bg-bg shrink-0 flex items-center justify-center text-micro font-bold text-muted">
         {title.slice(0, 2).toUpperCase()}
@@ -24,7 +41,7 @@ function AlbumCover({ mbid, title }: { mbid: string; title: string }) {
   }
   return (
     <img
-      src={`https://coverartarchive.org/release-group/${mbid}/front-250`}
+      src={src}
       alt={title}
       loading="lazy"
       decoding="async"
@@ -44,9 +61,26 @@ export function AlbumPicker({
   onConfirm,
   onCancel,
 }: Props) {
+  // Apple Music's discography for the built-in downloader; Lidarr only
+  // knows MusicBrainz release groups, so it keeps those.
+  const lidarr = useLidarrActive()
   const albumsQuery = useQuery({
-    queryKey: ['albums', artistMbid],
-    queryFn: () => getAlbums(artistMbid),
+    queryKey: ['album-picker', lidarr ? 'mb' : 'catalog', artistMbid],
+    queryFn: async (): Promise<PickerAlbum[]> =>
+      lidarr
+        ? (await getAlbums(artistMbid)).map((a) => ({
+            ...a,
+            coverUrl: `https://coverartarchive.org/release-group/${a.id}/front-250`,
+          }))
+        : (await getRequestArtistDetail(artistMbid)).albums
+            .filter((a) => a.kind !== 'compilation')
+            .map((a) => ({
+              id: a.albumId,
+              title: a.title,
+              type: KIND_LABEL[a.kind] ?? 'Album',
+              firstReleaseDate: a.releaseDate,
+              coverUrl: a.coverUrl?.replace(/\/600x600/, '/200x200'),
+            })),
   })
 
   const sortedAlbums = [...(albumsQuery.data ?? [])].sort((a, b) => {
@@ -173,7 +207,7 @@ export function AlbumPicker({
                           onChange={() => toggleAlbum(album.id)}
                           className="w-4 h-4 accent-accent cursor-pointer shrink-0"
                         />
-                        <AlbumCover mbid={album.id} title={album.title} />
+                        <AlbumCover src={album.coverUrl} title={album.title} />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="text-sm text-text truncate">{album.title}</span>

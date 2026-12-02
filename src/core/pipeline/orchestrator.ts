@@ -23,7 +23,13 @@ import { enrichGenres } from './enrich'
 import { filter } from './filter'
 import { type GenreBackfillDb, hydrateArtistGenres, warmArtistGenres } from './genre-backfill'
 import { createArtistImageClients } from './image-clients'
-import { mergeTrackResolutions, resolve, resolveTrackToAlbum } from './resolve'
+import {
+  type AlbumCatalog,
+  albumsFromCatalog,
+  mergeTrackResolutions,
+  resolve,
+  resolveTrackToAlbum,
+} from './resolve'
 import { score } from './score'
 import type { StoreDb } from './store'
 import { store } from './store'
@@ -53,6 +59,8 @@ export interface PipelineDeps {
   providerRegistry?: AiProviderRegistry
   userConnections?: UserConnections | null
   autoApproveDeps?: AutoApproveDeps | null
+  /** Where album picks come from (Apple Music); omitted = keep MusicBrainz picks as-is. */
+  albumCatalog?: AlbumCatalog | null
   jobRecorder?: import('@/core/jobs/types').JobRecorder
   trigger?: 'scheduled' | 'manual'
   /** Similar-track lookups (see buildSimilarityProviders); none when omitted. */
@@ -237,6 +245,8 @@ export class PipelineOrchestrator extends EventEmitter {
       }
 
       const mbClient = createMusicBrainzClient()
+      // Album picks come from Apple Music (Deezer fallback), not MusicBrainz.
+      const albumCatalog = deps.albumCatalog ?? null
 
       this.emit('progress', { stage: 'collect', message: 'Loading your library...' })
 
@@ -289,9 +299,8 @@ export class PipelineOrchestrator extends EventEmitter {
               upsertArtistGenreAlias: db.upsertArtistGenreAlias,
             }
           : null
-      const genreLibraryArtists = genreDb
-        ? await db.getLibraryArtistsForUser(userIdForSync)
-        : libraryArtists
+      // Every library artist, with or without a MusicBrainz id.
+      const genreLibraryArtists = await db.getLibraryArtistsForUser(userIdForSync)
 
       const sourceCount = new Set(libraryArtists.map((a) => a.source)).size
       this.emit('progress', {
@@ -579,6 +588,8 @@ export class PipelineOrchestrator extends EventEmitter {
         // aiRequired gate) -- every candidate resolves to a specific album
         // or gets dropped below, never surfaced as a bare artist.
         true,
+        // No catalog here: albums are matched in Apple Music only for the
+        // few picks that survive filtering (below), not every candidate.
       )
       const trackResolved = await trackDiscoveryPromise
 
@@ -663,6 +674,9 @@ export class PipelineOrchestrator extends EventEmitter {
         topArtistNames.add(artist.name.toLowerCase())
         if (artist.mbid) libraryMbids.add(artist.mbid)
       }
+      // Everyone already in the library, by name too: most Plex artists have
+      // no MusicBrainz id now that the library isn't matched against it.
+      for (const artist of genreLibraryArtists) topArtistNames.add(artist.name.toLowerCase())
 
       // Album-kind candidates bypass the artist-existence filters (library /
       // top-artists): release-radar targets artists you already track, so those
@@ -682,7 +696,25 @@ export class PipelineOrchestrator extends EventEmitter {
         topArtistNames,
       )
       const filteredAlbums = albumKind.filter((c) => c.score >= prefs.scoreThreshold)
-      const filtered = [...filteredArtists, ...filteredAlbums]
+      let filtered = [...filteredArtists, ...filteredAlbums]
+
+      // Only the picks that made it this far are matched in Apple Music (a
+      // handful, not every candidate): each becomes that exact release, and
+      // ones Apple doesn't list as a studio album/EP are dropped.
+      if (albumCatalog && filtered.length > 0) {
+        this.emit('progress', { stage: 'filter', message: 'Matching albums in Apple Music...' })
+        const before = filtered.length
+        filtered = (await albumsFromCatalog(filtered, albumCatalog)).filter(
+          (a) =>
+            a.kind === 'album' &&
+            !!a.releaseGroupMbid &&
+            !albumSets.existingAlbumRgs.has(a.releaseGroupMbid) &&
+            !albumSets.blockedAlbumKeys.has(a.releaseGroupMbid),
+        )
+        console.log(
+          `[pipeline] album picks matched in the catalog: ${filtered.length} of ${before}`,
+        )
+      }
 
       this.emit('progress', {
         stage: 'store',

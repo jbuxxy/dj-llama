@@ -1,3 +1,4 @@
+import { createAlbumCatalog } from '@/core/catalog/recommend'
 import type { AutoApproveDeps } from '@/core/pipeline/auto-approve'
 import type { PipelineDeps } from '@/core/pipeline/orchestrator'
 import { buildSimilarityProviders } from '@/core/similarity/providers'
@@ -40,6 +41,7 @@ export async function buildPipelineRun(
         status: r.status,
         artist: { mbid: r.artist.mbid, name: r.artist.name },
         recommendedReleaseGroupId: r.recommendedReleaseGroupId,
+        recommendedReleaseGroupTitle: r.recommendedReleaseGroupTitle,
       }))
     },
     getEnabledTargets: () => (userId ? deps.getEnabledTargetsForUser(userId) : Promise.resolve([])),
@@ -58,6 +60,7 @@ export async function buildPipelineRun(
     providerRegistry: deps.providerRegistry,
     userConnections,
     autoApproveDeps: mayAutoRequest ? autoApproveDeps : null,
+    albumCatalog: createAlbumCatalog(),
     librarySync: deps.librarySync,
     jobRecorder: deps.jobRecorder,
     getUserById: deps.getUserById,

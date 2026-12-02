@@ -516,6 +516,7 @@ export type InsertRecommendationData = {
   userId?: number
   recommendedReleaseGroupId?: string
   recommendedReleaseGroupTitle?: string
+  recommendedCoverUrl?: string
   kind?: 'artist' | 'album'
 }
 
@@ -533,6 +534,7 @@ export async function insertRecommendation(
     userId: data.userId,
     recommendedReleaseGroupId: data.recommendedReleaseGroupId,
     recommendedReleaseGroupTitle: data.recommendedReleaseGroupTitle,
+    recommendedCoverUrl: data.recommendedCoverUrl,
     kind: data.kind ?? 'artist',
   })
 }

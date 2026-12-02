@@ -97,7 +97,9 @@ describe('POST /api/v1/requests/:id/approve - whole-discography album-type restr
       requestRow({ status: 'dispatched' }) as never,
     )
 
+    // Lidarr picks albums from MusicBrainz itself.
     const deps = makeDeps()
+    deps.getEnabledTargetsForUser.mockResolvedValue([{ id: 'lidarr-1', type: 'lidarr' }])
     const app = makeApp(deps)
 
     const res = await app.request('/api/v1/requests/1/approve', {
@@ -151,6 +153,31 @@ describe('POST /api/v1/requests/:id/approve - whole-discography album-type restr
     expect(resolvePendingRequest).not.toHaveBeenCalled()
   })
 
+  it('leaves the built-in downloader to take the discography from Apple Music (no MusicBrainz)', async () => {
+    const getReleaseGroups = vi.fn()
+    vi.mocked(createMusicBrainzClient).mockReturnValue({ getReleaseGroups } as never)
+    vi.mocked(getRequestById).mockResolvedValue(requestRow({ kind: 'artist' }) as never)
+    vi.mocked(resolvePendingRequest).mockResolvedValue(
+      requestRow({ status: 'dispatched' }) as never,
+    )
+    const deps = makeDeps()
+    deps.getEnabledTargetsForUser.mockResolvedValue([
+      { id: 'downloader-builtin', type: 'downloader' },
+    ])
+    const res = await makeApp(deps).request('/api/v1/requests/1/approve', {
+      method: 'POST',
+      body: JSON.stringify({ confirmed: true }),
+    })
+    expect(res.status).toBe(200)
+    expect(getReleaseGroups).not.toHaveBeenCalled()
+    expect(buildAddOptions).toHaveBeenCalledWith(
+      deps,
+      2,
+      { mbid: ARTIST_MBID, name: 'Radiohead' },
+      { monitorOption: 'all', selectedAlbumIds: undefined },
+    )
+  })
+
   it('falls back to an empty selection when MusicBrainz lookup fails, without throwing', async () => {
     const getReleaseGroups = vi.fn().mockRejectedValue(new Error('musicbrainz unreachable'))
     vi.mocked(createMusicBrainzClient).mockReturnValue({ getReleaseGroups } as never)
@@ -159,7 +186,9 @@ describe('POST /api/v1/requests/:id/approve - whole-discography album-type restr
       requestRow({ status: 'dispatched' }) as never,
     )
 
+    // Lidarr picks albums from MusicBrainz itself.
     const deps = makeDeps()
+    deps.getEnabledTargetsForUser.mockResolvedValue([{ id: 'lidarr-1', type: 'lidarr' }])
     const app = makeApp(deps)
 
     const res = await app.request('/api/v1/requests/1/approve', {

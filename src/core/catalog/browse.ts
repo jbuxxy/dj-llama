@@ -203,7 +203,8 @@ function deezerAlbum(a: DzAlbum, artist?: DzArtist): BrowseAlbum {
     artistId: who ? `deezer:${who.id}` : undefined,
     releaseDate: a.release_date,
     kind:
-      t === 'compile'
+      t === 'compile' ||
+      /\b(greatest hits|best of|collection|anthology|the essential)\b/i.test(a.title)
         ? 'compilation'
         : t === 'ep'
           ? 'ep'
@@ -282,7 +283,9 @@ export async function searchSongs(term: string): Promise<BrowseTrack[]> {
       ]
       const albums = new Map<string, BrowseAlbum>()
       if (ids.length > 0) {
-        const res2 = await apple<{ data?: AmpAlbum[] }>(`/albums?ids=${ids.slice(0, 100).join(',')}`)
+        const res2 = await apple<{ data?: AmpAlbum[] }>(
+          `/albums?ids=${ids.slice(0, 100).join(',')}`,
+        )
         for (const a of res2.data ?? []) albums.set(`apple:${a.id}`, appleAlbum(a))
       }
       return songs.map((s) => {

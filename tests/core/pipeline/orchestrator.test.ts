@@ -17,6 +17,7 @@ vi.mock('@/core/pipeline/resolve', () => ({
   resolve: vi.fn(),
   resolveTrackToAlbum: vi.fn(),
   mergeTrackResolutions: vi.fn((arr) => arr),
+  albumsFromCatalog: vi.fn(async (arr) => arr),
 }))
 
 vi.mock('@/core/pipeline/discover-tracks', () => ({

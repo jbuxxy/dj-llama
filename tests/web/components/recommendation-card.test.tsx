@@ -66,6 +66,7 @@ const makeRec = (overrides: Partial<Recommendation> = {}): Recommendation => ({
   lidarrError: null,
   recommendedReleaseGroupId: null,
   recommendedReleaseGroupTitle: null,
+  recommendedCoverUrl: null,
   artist: {
     id: 10,
     name: 'Radiohead',

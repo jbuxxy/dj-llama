@@ -724,7 +724,8 @@ async function buildGlobalLibrarySources() {
 const librarySyncOrchestrator: SyncOrchestrator = createSyncOrchestrator({
   store: librarySyncStore,
   recorder: jobRecorder,
-  mbClient: createMusicBrainzClient(),
+  // No MusicBrainz lookups: artists keep ids from their own tags (or a
+  // same-name artist that has one); ownership is matched by name.
   buildPerUserSources: buildPerUserLibrarySources,
   buildGlobalSources: buildGlobalLibrarySources,
   staleHours: librarySyncIntervalHours,

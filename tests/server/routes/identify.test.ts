@@ -9,31 +9,27 @@ vi.mock('@/core/clients/shazam', () => ({
   recognizeSong: vi.fn(),
 }))
 
-vi.mock('@/core/clients/musicbrainz', () => ({
-  runInteractive: <T>(fn: () => T) => fn(),
-  runInBackgroundLane: <T>(fn: () => T) => fn(),
-  createMusicBrainzClient: vi.fn(),
-}))
-
 vi.mock('@/server/routes/requests', async () => {
   const actual = await vi.importActual<typeof import('@/server/routes/requests')>(
     '@/server/routes/requests',
   )
   return {
     ...actual,
-    findAlreadyOwnedAlbums: vi.fn(async () => new Set<string>()),
-    getLookupClient: vi.fn(async () => null),
+    findOwnedAlbumsByName: vi.fn(async () => new Set<string>()),
   }
 })
 
-import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { recognizeSong } from '@/core/clients/shazam'
-import { findAlreadyOwnedAlbums, getLookupClient } from '@/server/routes/requests'
+import { findOwnedAlbumsByName } from '@/server/routes/requests'
 
 const mockRecognizeSong = vi.mocked(recognizeSong)
-const mockCreateMusicBrainzClient = vi.mocked(createMusicBrainzClient)
-const mockFindAlreadyOwnedAlbums = vi.mocked(findAlreadyOwnedAlbums)
-const mockGetLidarrClient = vi.mocked(getLookupClient)
+const mockOwned = vi.mocked(findOwnedAlbumsByName)
+
+/** A downloader service whose catalog resolves songs to this original album. */
+function catalogWith(originalAlbum: Record<string, unknown> | null) {
+  const resolveRecording = vi.fn(async () => (originalAlbum ? { originalAlbum } : null))
+  return { svc: { catalog: { resolveRecording } } as never, resolveRecording }
+}
 
 const TOKEN = 'identify-test-token'
 
@@ -129,186 +125,47 @@ describe('POST /api/v1/identify', () => {
     expect(await res.json()).toEqual({ matched: false })
   })
 
-  it('returns matched:true, resolved:false when MusicBrainz has no matching release group', async () => {
-    mockRecognizeSong.mockResolvedValue({ artist: 'Poison', title: 'Fallen Angel' })
-    mockCreateMusicBrainzClient.mockReturnValue({
-      searchRecordingCandidates: vi.fn(async () => []),
-    } as never)
-    const app = createApp(makeDeps())
-
+  it('returns resolved:false when no catalog knows the song', async () => {
+    mockRecognizeSong.mockResolvedValue({ artist: 'Nobody', title: 'Nothing', isrc: undefined })
+    const { svc } = catalogWith(null)
+    const app = createApp(makeDeps({ downloaderService: svc }))
     const res = await post(app, audioForm())
-
-    expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       matched: true,
       resolved: false,
-      artist: 'Poison',
-      title: 'Fallen Angel',
+      artist: 'Nobody',
+      title: 'Nothing',
     })
   })
 
-  it('prefers the ISRC lookup over title search when Shazam reports one', async () => {
+  it('resolves the album the song first appeared on, from the catalog', async () => {
     mockRecognizeSong.mockResolvedValue({
-      artist: 'Poison',
-      title: 'Fallen Angel',
-      isrc: 'USA000000001',
+      artist: 'Katrina and the Waves',
+      title: 'Walking on Sunshine',
+      isrc: 'GBAYE8500001',
     })
-    const searchRecordingCandidates = vi.fn()
-    const lookupRecordingsByIsrc = vi.fn(async () => [{ id: 'rec-1', title: 'Fallen Angel' }])
-    mockCreateMusicBrainzClient.mockReturnValue({
-      lookupRecordingsByIsrc,
-      searchRecordingCandidates,
-      lookupRecordingWithReleaseGroups: vi.fn(async () => ({
-        recordingMbid: 'rec-1',
-        artistMbid: 'artist-1',
-        artistName: 'Poison',
-        releaseGroups: [
-          {
-            id: 'rg-1',
-            title: 'Open Up and Say... Ahh!',
-            type: 'Album',
-            firstReleaseDate: '1988-05-05',
-          },
-        ],
-      })),
-    } as never)
-    const app = createApp(makeDeps())
-
+    const { svc, resolveRecording } = catalogWith({
+      provider: 'apple',
+      id: '724739256',
+      title: 'Katrina and the Waves',
+      artistName: 'Katrina and the Waves',
+      releaseDate: '1985-01-01',
+      coverUrl: 'https://example.test/cover.jpg',
+    })
+    mockOwned.mockResolvedValue(new Set(['apple:724739256']))
+    const app = createApp(makeDeps({ downloaderService: svc }))
     const res = await post(app, audioForm())
-
-    expect(res.status).toBe(200)
-    expect(lookupRecordingsByIsrc).toHaveBeenCalledWith('USA000000001')
-    expect(searchRecordingCandidates).not.toHaveBeenCalled()
-    const body = await res.json()
-    expect(body).toMatchObject({
+    expect(resolveRecording).toHaveBeenCalledWith({
+      artistName: 'Katrina and the Waves',
+      title: 'Walking on Sunshine',
+    })
+    expect(await res.json()).toMatchObject({
       matched: true,
       resolved: true,
-      releaseGroupMbid: 'rg-1',
-      albumTitle: 'Open Up and Say... Ahh!',
-    })
-  })
-
-  it('falls back to an artist+title search when Shazam has no ISRC', async () => {
-    mockRecognizeSong.mockResolvedValue({ artist: 'Poison', title: 'Fallen Angel' })
-    mockCreateMusicBrainzClient.mockReturnValue({
-      searchRecordingCandidates: vi.fn(async () => [
-        { id: 'rec-1', title: 'Fallen Angel', score: 100 },
-      ]),
-      lookupRecordingWithReleaseGroups: vi.fn(async () => ({
-        recordingMbid: 'rec-1',
-        artistMbid: 'artist-1',
-        artistName: 'Poison',
-        releaseGroups: [
-          {
-            id: 'rg-1',
-            title: 'Open Up and Say... Ahh!',
-            type: 'Album',
-            firstReleaseDate: '1988-05-05',
-          },
-        ],
-      })),
-    } as never)
-    mockFindAlreadyOwnedAlbums.mockResolvedValue(new Set(['rg-1']))
-    const app = createApp(makeDeps())
-
-    const res = await post(app, audioForm())
-
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body).toMatchObject({
-      matched: true,
-      resolved: true,
-      artist: 'Poison',
-      title: 'Fallen Angel',
-      artistMbid: 'artist-1',
-      artistName: 'Poison',
-      releaseGroupMbid: 'rg-1',
-      albumTitle: 'Open Up and Say... Ahh!',
+      albumId: 'apple:724739256',
+      albumTitle: 'Katrina and the Waves',
+      coverUrl: 'https://example.test/cover.jpg',
       alreadyOwned: true,
-    })
-    expect(body.coverUrl).toBeUndefined()
-    expect(mockGetLidarrClient).toHaveBeenCalledWith(expect.anything())
-  })
-
-  it('resolves cover art from Lidarr when a client is configured', async () => {
-    mockRecognizeSong.mockResolvedValue({ artist: 'Poison', title: 'Fallen Angel' })
-    mockCreateMusicBrainzClient.mockReturnValue({
-      searchRecordingCandidates: vi.fn(async () => [
-        { id: 'rec-1', title: 'Fallen Angel', score: 100 },
-      ]),
-      lookupRecordingWithReleaseGroups: vi.fn(async () => ({
-        recordingMbid: 'rec-1',
-        artistMbid: 'artist-1',
-        artistName: 'Poison',
-        releaseGroups: [{ id: 'rg-1', title: 'Open Up and Say... Ahh!', type: 'Album' }],
-      })),
-    } as never)
-    mockGetLidarrClient.mockResolvedValue({
-      client: {
-        lookupAlbum: vi.fn(async (term: string) => {
-          expect(term).toBe('lidarr:rg-1')
-          return [{ images: [{ coverType: 'cover', url: '/MediaCover/1/cover.jpg' }] }]
-        }),
-      } as never,
-      imageBaseUrl: 'http://lidarr.local',
-    })
-    const app = createApp(makeDeps())
-
-    const res = await post(app, audioForm())
-
-    const body = await res.json()
-    expect(body.coverUrl).toBe('http://lidarr.local/MediaCover/1/cover.jpg')
-  })
-
-  it('falls back to stripping a leading article when the exact title has no hits', async () => {
-    mockRecognizeSong.mockResolvedValue({ artist: 'Poison', title: 'A Fallen Angel' })
-    const searchRecordingCandidates = vi
-      .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: 'rec-1', title: 'Fallen Angel', score: 100 }])
-    mockCreateMusicBrainzClient.mockReturnValue({
-      searchRecordingCandidates,
-      lookupRecordingWithReleaseGroups: vi.fn(async () => ({
-        recordingMbid: 'rec-1',
-        artistMbid: 'artist-1',
-        artistName: 'Poison',
-        releaseGroups: [{ id: 'rg-1', title: 'Album', type: 'Album' }],
-      })),
-    } as never)
-    const app = createApp(makeDeps())
-
-    const res = await post(app, audioForm())
-
-    expect(res.status).toBe(200)
-    expect(searchRecordingCandidates).toHaveBeenCalledTimes(2)
-    expect(searchRecordingCandidates).toHaveBeenNthCalledWith(2, 'Poison', 'Fallen Angel', 10)
-    const body = await res.json()
-    expect(body).toMatchObject({ matched: true, resolved: true })
-  })
-
-  it('excludes release groups whose recording artist does not match the identified artist', async () => {
-    mockRecognizeSong.mockResolvedValue({ artist: 'Poison', title: 'Fallen Angel' })
-    mockCreateMusicBrainzClient.mockReturnValue({
-      searchRecordingCandidates: vi.fn(async () => [
-        { id: 'rec-1', title: 'Fallen Angel', score: 100 },
-      ]),
-      lookupRecordingWithReleaseGroups: vi.fn(async () => ({
-        recordingMbid: 'rec-1',
-        artistMbid: 'other-artist',
-        artistName: 'Some Cover Band',
-        releaseGroups: [{ id: 'rg-1', title: 'Covers Album', type: 'Album' }],
-      })),
-    } as never)
-    const app = createApp(makeDeps())
-
-    const res = await post(app, audioForm())
-
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({
-      matched: true,
-      resolved: false,
-      artist: 'Poison',
-      title: 'Fallen Angel',
     })
   })
 })

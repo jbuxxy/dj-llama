@@ -1,5 +1,9 @@
 import { type Context, Hono } from 'hono'
 import { envConfig } from '@/config/env'
+import { albumCoverUrl } from '@/core/catalog/cover'
+
+const isCatalogId = (id: string) => /^(apple|deezer):\d+$/.test(id)
+
 import { decryptChannelSecrets, safeCompare } from '@/core/crypto'
 import { activityTracker } from '@/core/jobs/activity'
 import { dispatch, logDispatchFailures } from '@/core/notifications'
@@ -199,9 +203,9 @@ export function recommendationRoutes(deps: AppDependencies) {
         // used by todays-pick.tsx/recently-approved.tsx), falling back to the artist
         // photo only for artist-kind recs, which have no specific album to show.
         coverUrl:
-          item.kind === 'album' && item.recommendedReleaseGroupId
-            ? `https://coverartarchive.org/release-group/${item.recommendedReleaseGroupId}/front-500`
-            : item.artist.imageUrl,
+          (item.kind === 'album'
+            ? albumCoverUrl(item.recommendedReleaseGroupId, item.recommendedCoverUrl)
+            : null) ?? item.artist.imageUrl,
         score: item.score,
         kind: item.kind,
         artistMbid: item.artist.mbid,
@@ -308,9 +312,11 @@ export function recommendationRoutes(deps: AppDependencies) {
                   kind: 'album',
                   artistMbid: rec.artist.mbid,
                   artistName: rec.artist.name,
-                  releaseGroupMbid: albumMbid,
+                  ...(isCatalogId(albumMbid)
+                    ? { catalogAlbumId: albumMbid }
+                    : { releaseGroupMbid: albumMbid }),
                   albumTitle: rec.recommendedReleaseGroupTitle ?? rec.artist.name,
-                  coverUrl: `https://coverartarchive.org/release-group/${albumMbid}/front-500`,
+                  coverUrl: albumCoverUrl(albumMbid, rec.recommendedCoverUrl) ?? undefined,
                 })
               : null
           // Marks the pick as waiting on an admin, so its card says so.
@@ -393,6 +399,7 @@ export function recommendationRoutes(deps: AppDependencies) {
                 artistMbid: rec.artist.mbid,
                 artistName: rec.artist.name,
                 releaseGroupMbid: rec.recommendedReleaseGroupId,
+                title: rec.recommendedReleaseGroupTitle ?? undefined,
               }
             : { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
           effectiveTargets,
@@ -559,9 +566,11 @@ export function recommendationRoutes(deps: AppDependencies) {
               kind: 'album',
               artistMbid: rec.artist.mbid,
               artistName: rec.artist.name,
-              releaseGroupMbid: albumMbid,
+              ...(isCatalogId(albumMbid)
+                ? { catalogAlbumId: albumMbid }
+                : { releaseGroupMbid: albumMbid }),
               albumTitle: rec.recommendedReleaseGroupTitle ?? rec.artist.name,
-              coverUrl: `https://coverartarchive.org/release-group/${albumMbid}/front-500`,
+              coverUrl: albumCoverUrl(albumMbid, rec.recommendedCoverUrl) ?? undefined,
             })
           }
           await deps.updateRecommendationStatus(id, 'approved', {
@@ -582,6 +591,7 @@ export function recommendationRoutes(deps: AppDependencies) {
                 artistMbid: rec.artist.mbid,
                 artistName: rec.artist.name,
                 releaseGroupMbid: albumMbid,
+                title: rec.recommendedReleaseGroupTitle ?? undefined,
               }
             : { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
           effectiveTargets,

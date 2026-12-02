@@ -45,6 +45,7 @@ export interface StoreDb {
     userId?: number
     recommendedReleaseGroupId?: string
     recommendedReleaseGroupTitle?: string
+    recommendedCoverUrl?: string
     kind?: 'artist' | 'album'
   }) => Promise<void>
 
@@ -176,6 +177,7 @@ export async function store(
         userId: options.userId,
         recommendedReleaseGroupId: artist.suggestedAlbum?.releaseGroupId,
         recommendedReleaseGroupTitle: artist.suggestedAlbum?.title,
+        recommendedCoverUrl: artist.suggestedAlbum?.coverUrl,
         kind: artist.kind ?? 'artist',
       }
 

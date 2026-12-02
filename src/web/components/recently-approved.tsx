@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { albumCoverUrl as albumCoverUrl_ } from '@/core/catalog/cover'
 import { getAlbums } from '../lib/api'
 import { hueFromName } from '../lib/utils'
 import { Skeleton } from './ui/skeleton'
@@ -10,6 +11,7 @@ type RecentlyApprovedProps = {
     id: number
     kind?: 'artist' | 'album' | null
     recommendedReleaseGroupId?: string | null
+    recommendedCoverUrl?: string | null
     recommendedReleaseGroupTitle?: string | null
     artist: { name: string; mbid?: string; imageUrl?: string | null; genres?: string[] | null }
   }>
@@ -24,6 +26,7 @@ function Tile({
   imageUrl,
   kind,
   releaseGroupId,
+  coverUrl,
   releaseGroupTitle,
 }: {
   name: string
@@ -31,6 +34,7 @@ function Tile({
   imageUrl?: string | null
   kind?: 'artist' | 'album' | null
   releaseGroupId?: string | null
+  coverUrl?: string | null
   releaseGroupTitle?: string | null
 }) {
   const [imgError, setImgError] = useState(false)
@@ -53,9 +57,7 @@ function Tile({
     staleTime: 5 * 60_000,
   })
 
-  const albumCoverUrl = releaseGroupId
-    ? `https://coverartarchive.org/release-group/${releaseGroupId}/front-500`
-    : null
+  const albumCoverUrl = albumCoverUrl_(releaseGroupId, coverUrl)
   const firstAlbumId = albumData?.find((a: { type: string }) => a.type === 'Album')?.id
   const coverFallback = firstAlbumId
     ? `https://coverartarchive.org/release-group/${firstAlbumId}/front-500`
@@ -137,6 +139,7 @@ export function RecentlyApproved({ recs, loading }: RecentlyApprovedProps) {
           imageUrl={rec.artist.imageUrl}
           kind={rec.kind}
           releaseGroupId={rec.recommendedReleaseGroupId}
+          coverUrl={rec.recommendedCoverUrl}
           releaseGroupTitle={rec.recommendedReleaseGroupTitle}
         />
       ))}

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronDown, Loader2, Music, Pause, Play, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { albumCoverUrl as albumCoverUrl_ } from '@/core/catalog/cover'
 import { useClickOutside } from '../hooks/use-click-outside'
 import { getAlbumPreview, getArtistTopTracks } from '../lib/api'
 import { GENRE_COLORS } from '../lib/constants'
@@ -25,6 +26,7 @@ export type Recommendation = {
   targetActions?: Record<string, { status?: string; error?: string } | null> | null
   recommendedReleaseGroupId: string | null
   recommendedReleaseGroupTitle: string | null
+  recommendedCoverUrl?: string | null
   libraryConfirmedAt?: string | null
   artist: {
     id: number
@@ -647,8 +649,8 @@ export function RecommendationCard({
   // (then ArtistThumb's letter placeholder) if Cover Art Archive has nothing
   // for that release group. Same convention as todays-pick.tsx / recently-approved.tsx.
   const albumCoverUrl =
-    rec.kind === 'album' && rec.recommendedReleaseGroupId
-      ? `https://coverartarchive.org/release-group/${rec.recommendedReleaseGroupId}/front-500`
+    rec.kind === 'album'
+      ? albumCoverUrl_(rec.recommendedReleaseGroupId, rec.recommendedCoverUrl)
       : null
   const thumbImageUrl = albumCoverUrl ?? rec.artist.imageUrl
   const thumbFallbackUrl = albumCoverUrl ? rec.artist.imageUrl : undefined

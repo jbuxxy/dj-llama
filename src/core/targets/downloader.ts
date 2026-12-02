@@ -99,8 +99,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
           success: true,
           targetType: 'downloader',
           targetId: 0,
-          externalId:
-            res.downloadId ?? `owned:${album.catalogAlbumId ?? album.releaseGroupMbid}`,
+          externalId: res.downloadId ?? `owned:${album.catalogAlbumId ?? album.releaseGroupMbid}`,
           ...(res.outcome === 'owned' ? { warning: 'Already in your library' } : {}),
         }
       } catch (err) {
@@ -155,7 +154,9 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
 
     async removeArtist(externalId) {
       // "artist:<mbid, catalog id or name>|<name>" (older rows: "artist:<mbid>").
-      const [key = '', name = ''] = String(externalId).replace(/^artist:/, '').split('|')
+      const [key = '', name = ''] = String(externalId)
+        .replace(/^artist:/, '')
+        .split('|')
       const isMbid = /^[0-9a-f-]{36}$/i.test(key)
       await deps.unfollow(isMbid || key.includes(':') ? key : `name:${key.toLowerCase()}`)
       const n = await deps.cancelArtistDownloads({

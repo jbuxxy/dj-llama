@@ -11,6 +11,7 @@ export type AutoApproveDeps = {
       artist: { mbid: string; name: string }
       /** The rec's suggested album -- what 'recommended' monitor mode adds. */
       recommendedReleaseGroupId?: string | null
+      recommendedReleaseGroupTitle?: string | null
     }>
   >
   getEnabledTargets: () => Promise<DestinationTarget[]>
@@ -75,6 +76,7 @@ export async function autoApprove(
             artistMbid: rec.artist.mbid,
             artistName: rec.artist.name,
             releaseGroupMbid,
+            title: rec.recommendedReleaseGroupTitle ?? undefined,
           }
         : { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
       targets,

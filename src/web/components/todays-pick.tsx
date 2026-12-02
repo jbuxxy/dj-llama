@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { Fragment, useRef, useState } from 'react'
+import { albumCoverUrl as albumCoverUrl_ } from '@/core/catalog/cover'
 import { useClickOutside } from '../hooks/use-click-outside'
 import { usePopularAlbumsAvailability } from '../hooks/use-popular-albums-availability'
 import { getAlbumPreview, getAlbums } from '../lib/api'
@@ -21,6 +22,7 @@ export type Recommendation = {
   sources?: Record<string, number> | null
   recommendedReleaseGroupId?: string | null
   recommendedReleaseGroupTitle?: string | null
+  recommendedCoverUrl?: string | null
   artist: {
     id: number
     name: string
@@ -127,9 +129,7 @@ export function TodaysPick({
   // Album-kind recs show the actual recommended album's cover art first
   // (this is a specific-album recommendation, not just "an artist"); artist
   // image and the most-recent-album lookup are the fallback chain for both.
-  const albumCoverUrl = rec.recommendedReleaseGroupId
-    ? `https://coverartarchive.org/release-group/${rec.recommendedReleaseGroupId}/front-500`
-    : null
+  const albumCoverUrl = albumCoverUrl_(rec.recommendedReleaseGroupId, rec.recommendedCoverUrl)
   const firstAlbumId = albumData?.find((a) => a.type === 'Album')?.id
   const coverFallback = firstAlbumId
     ? `https://coverartarchive.org/release-group/${firstAlbumId}/front-500`

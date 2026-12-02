@@ -17,12 +17,10 @@ import { normalizeAlbumTitle, normalizeArtistName } from '@/core/library/normali
 import { dispatch, logDispatchFailures } from '@/core/notifications/registry'
 import type { WebhookPayload } from '@/core/notifications/types'
 import { realtimeBroker } from '@/core/realtime/broker'
-import { searchTrackAlbums } from '@/core/search/track-albums'
 import { dispatchToTargets, isTargetSuccess } from '@/core/targets/dispatch'
 import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
-import { getArtistImageCacheByMbids } from '@/db/queries/artists'
 import { findOwnedTrack } from '@/db/queries/downloads'
 import {
   createRequest,
@@ -55,7 +53,6 @@ import { requireAdmin, requireUser } from '@/server/helpers/require-user'
 import {
   createRequestSchema,
   listRequestsQuerySchema,
-  mbidParamSchema,
   rejectRequestSchema,
   requestIdParamSchema,
   searchRequestQuerySchema,
@@ -708,8 +705,11 @@ export function requestRoutes(deps: AppDependencies) {
     const id = c.req.param('id')
     let catalogId = parseCatalogId(id) ? id : null
     if (!catalogId) {
-      if (!isMbid(id)) return apiError(c, 400, 'Unknown artist id')
-      const name = await artistNameForMbid(deps.db, id)
+      // "name:<artist>" from the Library (artists without any id), or a
+      // MusicBrainz id.
+      const byName = id.startsWith('name:') ? decodeURIComponent(id.slice(5)) : null
+      if (!byName && !isMbid(id)) return apiError(c, 400, 'Unknown artist id')
+      const name = byName ?? (await artistNameForMbid(deps.db, id))
       catalogId = name ? ((await findArtistByName(name).catch(() => null))?.id ?? null) : null
     }
     const found = catalogId ? await getCatalogArtist(catalogId).catch(() => null) : null
