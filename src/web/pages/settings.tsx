@@ -1986,15 +1986,18 @@ function DiscoveryTabInner({
             help="Discover holds at most this many picks you haven't decided on. Scans only fill the open spots."
             htmlFor="max-pending-picks"
           >
-            <Input
-              id="max-pending-picks"
-              type="number"
-              min={5}
-              max={100}
-              value={maxPending}
-              onChange={(e) => setMaxPending(e.target.value)}
-              className="w-20 text-right"
-            />
+            <div className="flex items-center gap-2">
+              <Input
+                id="max-pending-picks"
+                type="number"
+                min={5}
+                max={100}
+                value={maxPending}
+                onChange={(e) => setMaxPending(e.target.value)}
+                className="w-20 text-right"
+              />
+              <span className="text-sm text-muted">picks</span>
+            </div>
           </SettingRow>
           <SettingRow
             label="Picks Expire After"

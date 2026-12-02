@@ -55,6 +55,7 @@ function formatNextRun(nextRun: string): string {
 function formatSchedulerSubtitle(info: {
   nextRun: string | null
   cron: string | null
+  hasSchedule?: boolean
   enabled: boolean
 }): string {
   if (info.enabled && info.nextRun) {
@@ -63,7 +64,7 @@ function formatSchedulerSubtitle(info: {
   if (info.enabled && info.cron) {
     return `Scheduled: ${formatSchedule(info.cron)}`
   }
-  if (!info.enabled && info.cron) {
+  if (!info.enabled && (info.cron || info.hasSchedule)) {
     return 'Automatic refreshes paused'
   }
   // No playlist refreshes on its own (imports, one-off mixes): nothing to say.
@@ -594,6 +595,7 @@ export function PlaylistsPage() {
   const { data: schedulerInfo } = useQuery<{
     nextRun: string | null
     cron: string | null
+    hasSchedule?: boolean
     enabled: boolean
   }>({
     queryKey: ['playlists', 'scheduler'],

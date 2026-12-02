@@ -180,6 +180,8 @@ export function playlistRoutes(deps: PlaylistDeps) {
     return c.json({
       nextRun: nextRuns[0]?.toISOString() ?? null,
       cron: scheduledCrons.length === 1 ? scheduledCrons[0] : null,
+      // Some playlist has a schedule (several different ones leave cron null).
+      hasSchedule: scheduledCrons.length > 0,
       enabled,
     })
   })
