@@ -19,7 +19,7 @@ type PlanAlbum = (req: {
 
 export type DownloaderTargetDeps = {
   planAlbum: PlanAlbum
-  /** Studio albums and EPs of an artist (MusicBrainz release groups). */
+  /** Studio albums and EPs of an artist (its singles when it has neither). */
   studioAlbums: (artistMbid: string) => Promise<Array<{ id: string; title: string }>>
   follow: (artist: { mbid: string; name: string }, userId?: number) => Promise<void>
   unfollow: (artistMbid: string) => Promise<void>
@@ -105,12 +105,18 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
             externalId: `artist:${artist.mbid}`,
           }
         }
+        // "Selected" with nothing selected (a whole-artist request for an
+        // artist whose only releases are singles) means the whole catalog.
+        const picked = mode === 'selected' ? (options?.selectedAlbumIds ?? []) : []
         const ids =
-          mode === 'selected'
-            ? (options?.selectedAlbumIds ?? [])
-            : mode === 'all'
+          picked.length > 0
+            ? picked
+            : mode === 'all' || mode === 'selected'
               ? (await deps.studioAlbums(artist.mbid)).map((a) => a.id)
               : []
+        if ((mode === 'all' || mode === 'selected') && ids.length === 0) {
+          return fail('MusicBrainz lists no releases for this artist yet')
+        }
         const { outcomes } = await queueAlbums(artist, ids, options)
         const notes = [
           outcomes.owned ? `${outcomes.owned} already owned` : null,

@@ -248,8 +248,14 @@ export function createDownloaderService(deps: {
   const target = createDownloaderTarget({
     planAlbum: (req) => downloader.planAlbum(req),
     async studioAlbums(artistMbid) {
-      const groups = await mb.getReleaseGroups(artistMbid, ['Album', 'EP'])
-      return groups.filter((g) => !g.secondaryTypes?.length)
+      const studio = (await mb.getReleaseGroups(artistMbid, ['Album', 'EP'])).filter(
+        (g) => !g.secondaryTypes?.length,
+      )
+      if (studio.length > 0) return studio
+      // Singles-only artists (common for newer acts) still get their music.
+      return (await mb.getReleaseGroups(artistMbid, ['Single'])).filter(
+        (g) => !g.secondaryTypes?.length,
+      )
     },
     follow: (artist, userId) => followArtist(deps.db, artist, userId),
     unfollow: (mbid) => unfollowArtist(deps.db, mbid),

@@ -61,13 +61,13 @@ Your data stays on your server: one container, an embedded database by default, 
 - **Previews** from Spotify, YouTube, Apple Music, and Deezer on every card.
 
 **Library and requests**
-- **Built-in downloader.** Missing songs are fetched directly from Deezer, Soulseek (slskd) or YouTube, with no Lidarr needed: the album a song first appeared on, or just the single when that's all there is. Every file is checked (real quality, length, full decode), tagged, filed with your existing folder layout and scanned into Plex, and duplicates of songs you already own are never downloaded.
-- **Quality you choose.** A three-handle slider sets the minimum, preferred and maximum quality (Standard, High, Lossless, Hi-Res); each song is fetched as close to preferred as any source allows, never below the minimum.
+- **Built-in downloader.** Missing songs, album requests and approved recommendations are fetched directly from Deezer, Soulseek (slskd), Usenet (Prowlarr + SABnzbd) or YouTube, with no Lidarr needed. A missing song brings the album it first appeared on, or just the single when that's all there is; an artist approval brings their albums, or follows them and fetches each new release the day it's out. Every file is checked (real quality, length, full decode, and "lossless" files that are really MP3s), tagged with MusicBrainz ids, filed with your existing folder layout and scanned into Plex, and duplicates of songs you already own are never downloaded.
+- **Quality you choose.** A three-handle slider sets the minimum, preferred and maximum quality (Standard, High, Lossless, Hi-Res); each song is fetched as close to preferred as any source allows, never below the minimum, and songs below preferred are upgraded automatically when a better copy turns up.
 - **Failures fix themselves.** Rejected copies are never retried, incomplete albums fetch their missing songs as singles, a broken source (expired login, unreachable server) is set aside while the others keep working, and anything not available yet is checked again automatically. The Requests page shows what's in progress, waiting, done or needs you, in plain words.
-- **Search and request** any artist or album from MusicBrainz straight into Lidarr, and track it until it lands.
+- **Search and request** any artist or album from MusicBrainz, and track it until it lands.
 - **Library page.** Every artist and album you own, A-Z, with what was recently added and the quality of downloaded songs.
 - **Identify song.** Tap the mic, let it hear what's playing, and DJ Llama (via Shazam) finds the track and offers to request the album.
-- **Library sync and health.** Background Lidarr and Plex sync, plus health checks for requests Lidarr isn't searching for (album or artist left unmonitored), monitored albums with no files, and artists missing genres, each with a one-click fix.
+- **Library sync and health.** With the downloader on, your music folder itself is the record of what you own (read from the files' tags, re-read only when a file changes); otherwise Lidarr. Plex syncs per user. Health checks (Lidarr installs) cover requests Lidarr isn't searching for (album or artist left unmonitored), monitored albums with no files, and artists missing genres, each with a one-click fix.
 - **No Lidarr required.** Run discovery-only and approve into Plex playlists instead.
 
 **Playlists, pushed to Plex**
@@ -132,6 +132,7 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 | **AI provider** | Yes | Anthropic, OpenAI, Gemini, Ollama, or any OpenAI-compatible endpoint |
 | **Lidarr** | Optional | Requests and automatic downloads; leave it out to run discovery-only or use the built-in downloader |
 | **slskd** | Optional | Soulseek source for the built-in downloader |
+| **Prowlarr + SABnzbd** | Optional | Usenet source for the built-in downloader (whole albums). Give DJ Llama addresses each one accepts: an IP, or a host in Prowlarr's Allowed Hosts / SABnzbd's whitelist. Downloads use their own SABnzbd category (`djllama`) so Lidarr never picks them up |
 | **Database** | Built in | Embedded PGlite by default, or external PostgreSQL via `DATABASE_URL` / `DB_*` |
 
 ### Integrations

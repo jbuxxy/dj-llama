@@ -62,3 +62,23 @@ describe('downloader request target', () => {
     expect(d.cancelArtistDownloads).toHaveBeenCalledWith('a1')
   })
 })
+
+describe('artists with no albums', () => {
+  it('falls back to the whole catalog when a whole-artist request selected nothing', async () => {
+    const d = deps()
+    const res = await createDownloaderTarget(d).addArtist?.(artist, {
+      monitorOption: 'selected',
+      selectedAlbumIds: [],
+    })
+    expect(d.studioAlbums).toHaveBeenCalled()
+    expect(d.planAlbum).toHaveBeenCalledTimes(2)
+    expect(res?.success).toBe(true)
+  })
+
+  it('fails clearly instead of "dispatching" nothing', async () => {
+    const d = { ...deps(), studioAlbums: vi.fn(async () => []) }
+    const res = await createDownloaderTarget(d).addArtist?.(artist, { monitorOption: 'all' })
+    expect(res).toMatchObject({ success: false })
+    expect(res?.error).toMatch(/no releases/)
+  })
+})
