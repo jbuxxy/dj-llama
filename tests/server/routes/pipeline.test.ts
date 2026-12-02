@@ -485,7 +485,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
     expect(third.status).toBe(429)
   })
 
-  it('uses the configured image fallback chain and refreshes disambiguation', async () => {
+  it('uses the configured image fallback chain without asking MusicBrainz', async () => {
     mocks.fetchArtistImage.mockResolvedValue({
       url: 'https://images.example.test/artist.jpg',
       logoUrl: 'https://images.example.test/logo.png',
@@ -524,13 +524,13 @@ describe('POST /api/v1/pipeline/rescan', () => {
         mbid,
         imageUrl: 'https://images.example.test/artist.jpg',
         logoUrl: 'https://images.example.test/logo.png',
-        disambiguation: 'Berlin electronic duo',
       }),
     )
+    expect(mocks.musicBrainzClient.lookupArtist).not.toHaveBeenCalled()
     expect(await res.json()).toEqual({ attempted: 1, updated: 1, failed: 0, total: 1 })
   })
 
-  it('negative-caches a complete image miss without blocking disambiguation', async () => {
+  it('negative-caches a complete image miss', async () => {
     mocks.fetchArtistImage.mockResolvedValue({ failed: true })
     mocks.musicBrainzClient.lookupArtist.mockResolvedValue({
       id: mbid,
@@ -558,7 +558,6 @@ describe('POST /api/v1/pipeline/rescan', () => {
       expect.anything(),
       expect.objectContaining({
         mbid,
-        disambiguation: 'Canadian post-rock band',
         imageFailed: true,
       }),
     )

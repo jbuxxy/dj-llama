@@ -1,4 +1,6 @@
 import PQueue from 'p-queue'
+import { isSyntheticArtistId } from '@/core/catalog/artist-id'
+import { cachedCatalog } from '@/core/catalog/cache'
 import { createHttpClient } from './http'
 
 export type ListenBrainzRecording = {
@@ -31,6 +33,8 @@ export function createListenBrainzClient(baseUrl = 'https://api.listenbrainz.org
     artistMbid: string,
     maxArtists = 10,
   ): Promise<ListenBrainzRecording[]> {
+    // DJ Llama's own artist ids mean nothing to ListenBrainz.
+    if (isSyntheticArtistId(artistMbid)) return []
     const qs = new URLSearchParams({
       mode: 'easy',
       max_similar_artists: String(maxArtists),
@@ -54,5 +58,54 @@ export function createListenBrainzClient(baseUrl = 'https://api.listenbrainz.org
       }))
   }
 
-  return { getSimilarArtistRecordings }
+  /** Artist + title for recordings ListenBrainz named only by id (its own metadata, not MusicBrainz). */
+  async function getRecordingNames(
+    recordingMbids: string[],
+  ): Promise<Map<string, { artistName: string; title: string }>> {
+    const out = new Map<string, { artistName: string; title: string }>()
+    for (let i = 0; i < recordingMbids.length; i += 25) {
+      const batch = recordingMbids.slice(i, i + 25)
+      const path = `/1/metadata/recording/?recording_mbids=${batch.join(',')}&inc=artist`
+      const res = await cachedCatalog(
+        'listenbrainz',
+        path,
+        async () =>
+          (await queue.add(() =>
+            http.get<Record<string, { artist?: { name?: string }; recording?: { name?: string } }>>(
+              path,
+            ),
+          )) as Record<string, { artist?: { name?: string }; recording?: { name?: string } }>,
+      )
+      for (const [mbid, meta] of Object.entries(res ?? {})) {
+        const artistName = meta.artist?.name
+        const title = meta.recording?.name
+        if (artistName && title) out.set(mbid, { artistName, title })
+      }
+    }
+    return out
+  }
+
+  /**
+   * An artist's genres, most-voted first: ListenBrainz's own metadata
+   * (only curated genres, not free tags). Real MusicBrainz ids only.
+   */
+  async function getArtistGenres(artistMbid: string, limit = 6): Promise<string[]> {
+    if (isSyntheticArtistId(artistMbid)) return []
+    type Tagged = Array<{
+      tag?: { artist?: Array<{ tag: string; count: number; genre_mbid?: string }> }
+    }>
+    const path = `/1/metadata/artist/?artist_mbids=${artistMbid}&inc=tag`
+    const res = await cachedCatalog(
+      'listenbrainz',
+      path,
+      async () => (await queue.add(() => http.get<Tagged>(path))) as Tagged,
+    )
+    return (res?.[0]?.tag?.artist ?? [])
+      .filter((t) => t.genre_mbid && t.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, limit)
+      .map((t) => t.tag)
+  }
+
+  return { getSimilarArtistRecordings, getRecordingNames, getArtistGenres }
 }

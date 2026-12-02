@@ -241,6 +241,11 @@ export function createMusicBrainzClient() {
   // stops one retrying request (e.g. during a 503 storm) from holding the single
   // concurrency slot and stalling all other MB traffic for its whole backoff.
   async function request<T>(path: string): Promise<T> {
+    // DJ Llama's own artist ids (UUID v5, core/catalog/artist-id.ts) mean
+    // nothing to MusicBrainz: answer "not found" without asking.
+    if (/[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i.test(path)) {
+      throw new MusicBrainzHttpError(404, path)
+    }
     let lastErr: unknown
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
       try {

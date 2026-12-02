@@ -1,4 +1,7 @@
 import { type PopularAlbumCandidate, selectPopularReleaseGroups } from '@/core/albums/popular'
+import { realMbid } from '@/core/catalog/artist-id'
+import { findArtistByName, getArtist as getCatalogArtist } from '@/core/catalog/browse'
+import type { MBReleaseGroup } from '@/core/clients/musicbrainz'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { findExactArtistByName, getPopularAlbumsForArtist } from '@/core/clients/spotify'
 import type { TargetAddOptions } from '@/core/targets/types'
@@ -52,6 +55,20 @@ async function spotifyPopularCandidates(
   }
 }
 
+/** An artist's studio albums and EPs from the catalog, shaped like MusicBrainz release groups. */
+async function catalogReleaseGroups(artistName: string): Promise<MBReleaseGroup[]> {
+  const found = await findArtistByName(artistName)
+  const releases = found ? ((await getCatalogArtist(found.id))?.albums ?? []) : []
+  return releases
+    .filter((a) => a.kind === 'album' || a.kind === 'ep')
+    .map((a) => ({
+      id: a.id,
+      title: a.title,
+      type: a.kind === 'ep' ? 'EP' : 'Album',
+      firstReleaseDate: a.releaseDate,
+    }))
+}
+
 async function resolvePopularAlbumIds(
   deps: AppDependencies,
   userId: number | undefined,
@@ -64,8 +81,13 @@ async function resolvePopularAlbumIds(
     throw new Error('Popular album approval requires artist metadata')
   }
 
-  // MB release groups are the matching target for whichever popularity source wins.
-  const releaseGroups = await createMusicBrainzClient().getReleaseGroups(artist.mbid)
+  // What the popular titles are matched against: the artist's releases in
+  // the music catalog (catalog ids the built-in downloader fetches), or
+  // MusicBrainz release groups when Lidarr is the engine (it needs those).
+  const targets = await deps.getEnabledTargetsForUser(userId)
+  const releaseGroups = targets.some((t) => t.type === 'lidarr')
+    ? await createMusicBrainzClient().getReleaseGroups(realMbid(artist.mbid) ?? '')
+    : await catalogReleaseGroups(artist.name)
 
   const candidates = await spotifyPopularCandidates(deps, userId, artist)
   if (candidates.length === 0) {

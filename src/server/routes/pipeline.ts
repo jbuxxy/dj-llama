@@ -1,16 +1,16 @@
 import { Hono } from 'hono'
 import { envConfig } from '@/config/env'
-import { createAlbumCatalog } from '@/core/catalog/recommend'
 import { createLastFmClient } from '@/core/clients/lastfm'
 import { getSharedLidarrClient } from '@/core/clients/lidarr'
-import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { activityTracker } from '@/core/jobs/activity'
 import { recordFailureSafely } from '@/core/jobs/record-failure-safely'
 import { effectiveWeights } from '@/core/listening/learn-weights'
+import { buildCatalogResolver } from '@/core/pipeline/catalog-resolver'
 import { artistPicksToTracks } from '@/core/pipeline/discover-tracks'
 import { filter } from '@/core/pipeline/filter'
 import { createArtistImageClients } from '@/core/pipeline/image-clients'
-import { fetchArtistImage, resolve, resolveTrackToAlbum } from '@/core/pipeline/resolve'
+import { fetchArtistImage } from '@/core/pipeline/resolve'
+import { resolveTrackViaCatalog, resolveViaCatalog } from '@/core/pipeline/resolve-catalog'
 import { score } from '@/core/pipeline/score'
 import { store } from '@/core/pipeline/store'
 import type { DiscoveredArtist } from '@/core/types'
@@ -165,7 +165,6 @@ export function pipelineRoutes(deps: AppDependencies) {
                 (settings.skipTlsVerify as boolean) ?? false,
               )
             : null
-        const mb = createMusicBrainzClient()
 
         // Add the seed artist directly (bypasses dedup, no Lidarr dependency)
         try {
@@ -180,21 +179,16 @@ export function pipelineRoutes(deps: AppDependencies) {
               source: 'mood',
             },
           ]
-          // Resolve via MB only (no Lidarr image lookup - avoids SkyHook
-          // dependency). promoteSuggestedAlbums=true so this resolves to the
-          // AI's suggested album (or, absent one, the artist's most recent
-          // Album/EP) instead of surfacing as a bare artist-kind rec --
-          // recommendations are album-focused end to end (see orchestrator.ts).
-          const seedResolved = await resolve(
+          // The AI's suggested album (or, absent one, the artist's newest
+          // studio album) from the music catalog -- recommendations are
+          // album-focused end to end (see orchestrator.ts).
+          const seedResolved = await resolveViaCatalog(
             seedDiscovered,
-            mb,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            true,
-            createAlbumCatalog(),
+            buildCatalogResolver({
+              db: deps.db,
+              lastfmApiKey: settings.lastfmApiKey,
+              catalog: deps.downloaderService?.catalog,
+            }),
           )
           const newSeeds = seedResolved.filter(
             (s) => s.kind === 'album' && s.releaseGroupMbid && !existingMbids.has(s.mbid),
@@ -310,14 +304,19 @@ export function pipelineRoutes(deps: AppDependencies) {
         )
         let looked = 0
         activity?.update({
-          message: `Finding albums for ${tracks.length} picks on MusicBrainz...`,
+          message: `Finding albums for ${tracks.length} picks...`,
           current: 0,
           total: tracks.length,
+        })
+        const viaCatalog = buildCatalogResolver({
+          db: deps.db,
+          lastfmApiKey: settings.lastfmApiKey,
+          catalog: deps.downloaderService?.catalog,
         })
         const resolved = (
           await Promise.all(
             tracks.map((t) =>
-              resolveTrackToAlbum(t, mb, undefined, lidarr).finally(() => {
+              resolveTrackViaCatalog(t, viaCatalog).finally(() => {
                 looked++
                 activity?.update({ current: looked, total: tracks.length })
               }),
@@ -416,8 +415,6 @@ export function pipelineRoutes(deps: AppDependencies) {
       }
       const hasUserScopedImageSources = Boolean(fanart || musicinfo)
 
-      const mb = createMusicBrainzClient()
-
       const NEGATIVE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
       // Get this user's artists missing images, respecting the negative cache TTL
@@ -459,7 +456,8 @@ export function pipelineRoutes(deps: AppDependencies) {
         const name = artist.name as string
         const [imageOutcome, metadataOutcome] = await Promise.allSettled([
           fetchArtistImage(mbid, name, audiodb, lidarr, fanart, musicinfo),
-          artist.disambiguation ? Promise.resolve(null) : mb.lookupArtist(mbid),
+          // Descriptions came from MusicBrainz; no longer looked up.
+          Promise.resolve(null as { disambiguation?: string } | null),
         ])
 
         if (metadataOutcome.status === 'rejected') {

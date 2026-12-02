@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
+import { realMbid } from '@/core/catalog/artist-id'
 import {
   findAlbum,
   findArtistByName,
@@ -717,7 +718,7 @@ export function requestRoutes(deps: AppDependencies) {
     const owned = await findOwnedAlbumsByName(deps.db, found.albums)
     return c.json({
       artistId: found.artist.id,
-      artistMbid: isMbid(id) ? id : undefined,
+      artistMbid: isMbid(id) ? realMbid(id) : undefined,
       artistName: found.artist.name,
       genres: found.artist.genres,
       coverUrl: found.artist.imageUrl,

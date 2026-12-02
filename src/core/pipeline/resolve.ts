@@ -1,3 +1,4 @@
+import { isSyntheticArtistId } from '@/core/catalog/artist-id'
 import { isCatalogId } from '@/core/catalog/ids'
 import { type AudiodbClient, RateLimitedError } from '@/core/clients/audiodb'
 import { extractImages, type ImageEntry } from '@/core/clients/image-utils'
@@ -549,13 +550,22 @@ export async function fetchArtistImage(
   fanart?: FanartClient | null,
   musicinfo?: MusicinfoClient | null,
 ): Promise<{ url?: string; logoUrl?: string; failed: boolean }> {
+  // DJ Llama's own artist ids (artist-id.ts) mean nothing to services keyed
+  // by MusicBrainz id: look those artists up by name only.
+  if (isSyntheticArtistId(mbid)) {
+    lidarr = null
+    fanart = null
+    musicinfo = null
+  }
   let audiodbCompleted = !audiodb
 
   // Primary: AudioDB (MBID first, then name search when MBID yields nothing).
   // A rate-limit error skips straight to the fallback chain (no name search).
   if (audiodb) {
     try {
-      const byMbid = await audiodb.getArtistImages(mbid)
+      const byMbid = isSyntheticArtistId(mbid)
+        ? { url: undefined }
+        : await audiodb.getArtistImages(mbid)
       if (byMbid.url) return { ...byMbid, failed: false }
       if (name) {
         const byName = await audiodb.searchArtistByName(name)

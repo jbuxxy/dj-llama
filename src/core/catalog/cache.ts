@@ -34,8 +34,13 @@ export function clearCatalogCache(): void {
  * How long an answer stays good, by what was asked. null = never cache
  * (playlists: imports and syncs must see the playlist as it is now).
  */
-export function ttlFor(source: 'apple' | 'deezer' | 'youtube', path: string): number | null {
+export function ttlFor(
+  source: 'apple' | 'deezer' | 'youtube' | 'listenbrainz',
+  path: string,
+): number | null {
   if (/playlist/i.test(path)) return null
+  // ListenBrainz metadata (artist genres, recording names) barely changes.
+  if (source === 'listenbrainz') return /^\/1\/metadata\//.test(path) ? 7 * DAY : null
   if (source === 'apple') {
     if (/\/artists\/[^/?]+\/albums/.test(path)) return 12 * HOUR // new releases
     if (/\/search\?/.test(path)) return DAY
@@ -73,7 +78,7 @@ function remember(key: string, body: unknown, exp: number): void {
 }
 
 export async function cachedCatalog<T>(
-  source: 'apple' | 'deezer' | 'youtube',
+  source: 'apple' | 'deezer' | 'youtube' | 'listenbrainz',
   path: string,
   load: () => Promise<T>,
 ): Promise<T> {

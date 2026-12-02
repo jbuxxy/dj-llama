@@ -169,7 +169,15 @@ export async function warmArtistGenres(
   artists: TopArtistEntry[],
   options: {
     db: GenreBackfillDb
-    musicbrainz: MusicBrainzGenreClient
+    musicbrainz?: MusicBrainzGenreClient
+    /**
+     * Genres without MusicBrainz (Discover's artist identity: Last.fm tags,
+     * then Apple Music). Takes precedence over `musicbrainz` when given.
+     */
+    identify?: (
+      name: string,
+      mbid?: string,
+    ) => Promise<{ mbid: string; name: string; genres: string[] } | null>
     now?: Date
     limit?: number
   },
@@ -214,6 +222,33 @@ export async function warmArtistGenres(
       result.attempted++
 
       try {
+        if (options.identify) {
+          const known = isValidMbid(artist.mbid) ? artist.mbid : undefined
+          const who = await options.identify(artist.name, known)
+          if (!who) {
+            result.skippedAmbiguous++
+            continue
+          }
+          if (isMaintenance()) break
+          await options.db.upsertArtistGenres({
+            mbid: who.mbid,
+            name: who.name,
+            genres: who.genres,
+          })
+          if (!known) {
+            await options.db.upsertArtistGenreAlias({
+              source: artist.source,
+              nameNormalized: artistKey(artist.name),
+              mbid: who.mbid,
+            })
+          }
+          result.updated++
+          continue
+        }
+        if (!options.musicbrainz) {
+          result.skippedAmbiguous++
+          continue
+        }
         let mbid = isValidMbid(artist.mbid) ? artist.mbid : undefined
         const resolvedFromName = mbid === undefined
         if (!mbid) {

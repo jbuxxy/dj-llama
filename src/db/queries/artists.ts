@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { normalizeArtistName } from '@/core/library/normalize'
 import { isValidMbid } from '@/core/validation'
 import type { Database, DbOrTx } from '@/db'
 import { artistGenreAliases, artists, genres, libraryArtists } from '@/db/schema'
@@ -278,4 +279,68 @@ export async function getArtistsByGenre(
     )
     .limit(limit)
     .orderBy(artists.name)
+}
+
+/**
+ * An artist DJ Llama already knows, for Discover's resolver
+ * (core/catalog/artist-identity.ts): by id from the artists table.
+ */
+export async function findKnownArtistByMbid(db: Database, mbid: string) {
+  const [row] = await db
+    .select({
+      mbid: artists.mbid,
+      name: artists.name,
+      genres: artists.genres,
+      imageUrl: artists.imageUrl,
+      streamingUrls: artists.streamingUrls,
+      disambiguation: artists.disambiguation,
+      beginYear: artists.beginYear,
+      endYear: artists.endYear,
+    })
+    .from(artists)
+    .where(eq(artists.mbid, mbid))
+    .limit(1)
+  return row ?? null
+}
+
+/**
+ * ...or by name: the artists table, else the library (tagged files and
+ * Lidarr carry real MusicBrainz ids). Only an unambiguous name counts.
+ */
+export async function findKnownArtistByName(db: Database, name: string) {
+  const known = await db
+    .select({
+      mbid: artists.mbid,
+      name: artists.name,
+      genres: artists.genres,
+      imageUrl: artists.imageUrl,
+      streamingUrls: artists.streamingUrls,
+      disambiguation: artists.disambiguation,
+      beginYear: artists.beginYear,
+      endYear: artists.endYear,
+    })
+    .from(artists)
+    .where(sql`lower(${artists.name}) = lower(${name})`)
+    .limit(2)
+  if (known.length === 1) return known[0] ?? null
+  if (known.length > 1) return null
+  const owned = await db
+    .selectDistinct({
+      mbid: libraryArtists.mbid,
+      name: libraryArtists.name,
+      genres: libraryArtists.genres,
+    })
+    .from(libraryArtists)
+    .where(
+      and(
+        eq(libraryArtists.nameNormalized, normalizeArtistName(name)),
+        isNotNull(libraryArtists.mbid),
+      ),
+    )
+    .limit(3)
+  const ids = new Set(owned.map((o) => o.mbid))
+  const first = owned[0]
+  // Library genres are Plex's broad labels ("Pop", "Country"); leave them out
+  // so the specific Last.fm tags are used instead.
+  return ids.size === 1 && first?.mbid ? { ...first, mbid: first.mbid, genres: null } : null
 }

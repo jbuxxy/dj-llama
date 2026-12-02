@@ -1,3 +1,4 @@
+import { realMbid } from '@/core/catalog/artist-id'
 import { createLidarrClient } from '@/core/clients/lidarr'
 import { getMetadataLookupClient } from '@/core/clients/skyhook'
 import { normalize } from '@/core/targets/playlist-match'
@@ -327,7 +328,7 @@ export function createLidarrTarget(
   // knows MusicBrainz ids, so look those up in its own metadata first.
   if (addArtist) {
     target.addArtist = async (artist, options) => {
-      const mbid = artist.mbid || (await mbidForArtist(artist.name))
+      const mbid = realMbid(artist.mbid) || (await mbidForArtist(artist.name))
       if (!mbid) return notFound(artist.name)
       return throttledLidarrWrite(config.url, getCommands, () =>
         addArtist({ ...artist, mbid }, options),
@@ -337,7 +338,7 @@ export function createLidarrTarget(
   if (addAlbum) {
     target.addAlbum = async (album, options) => {
       const found = album.releaseGroupMbid
-        ? { releaseGroupMbid: album.releaseGroupMbid, artistMbid: album.artistMbid }
+        ? { releaseGroupMbid: album.releaseGroupMbid, artistMbid: realMbid(album.artistMbid) ?? '' }
         : await mbidsForAlbum(album.artistName, album.title ?? '')
       if (!found) return notFound(`${album.artistName} - ${album.title ?? 'this album'}`)
       return throttledLidarrWrite(config.url, getCommands, () =>

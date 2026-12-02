@@ -1,3 +1,4 @@
+import { realMbid } from '@/core/catalog/artist-id'
 import { isCatalogId } from '@/core/catalog/ids'
 import { errMsg } from '@/core/validation'
 import type { DestinationTarget, TargetAddOptions, TargetResult } from './types'
@@ -57,7 +58,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
     let firstId: number | undefined
     for (const id of albumIds) {
       const ctx = {
-        artistMbid: artist.mbid || undefined,
+        artistMbid: realMbid(artist.mbid),
         requestId: options?.requestId,
         requestedByUserId: options?.userId,
       }
@@ -82,7 +83,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
     async addAlbum(album, options) {
       try {
         const ctx = {
-          artistMbid: album.artistMbid || undefined,
+          artistMbid: realMbid(album.artistMbid),
           requestId: options?.requestId,
           requestedByUserId: options?.userId,
         }

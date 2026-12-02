@@ -13,6 +13,7 @@ import {
   sonicDistances,
 } from './core/audio/plex-sonic'
 import { syncPlexServerUsers } from './core/auth/plex-user-sync'
+import { findArtistByName, getArtist as getCatalogArtist } from './core/catalog/browse'
 import { setCatalogCacheStore } from './core/catalog/cache'
 import { getPlaylistTracks as getAppleMusicPlaylistTracks } from './core/clients/apple-music'
 import { createDeezerClient } from './core/clients/deezer'
@@ -253,7 +254,7 @@ import { waitForDatabase } from './db/wait'
 import { type AppDependencies, createApp } from './server'
 import { buildPipelineRun } from './server/helpers/pipeline-run'
 import { resolveUserPreferences } from './server/helpers/preferences'
-import { skipsApproval } from './server/routes/requests'
+import { findOwnedAlbumsByName, skipsApproval } from './server/routes/requests'
 
 // Job recording - initialized after DB setup, before createApp()
 let jobRecorder: import('./core/jobs/types').JobRecorder
@@ -419,8 +420,9 @@ const storeDb: StoreDb = {
       {
         getArtistsForGapFill: (_db, uid, limit) => getArtistsForGapFill(db, uid, limit),
         markArtistsGapChecked: (_db, ids) => markArtistsGapChecked(db, ids),
-        getCoverageForArtist: (uid, artistMbid) =>
-          albumCoverage.getCoverageForArtist(uid, artistMbid),
+        // From Apple Music (Deezer fallback), not MusicBrainz.
+        getCoverageForArtist: (_uid, artistMbid, artistName) =>
+          catalogAlbumCoverage(artistMbid, artistName),
       },
       userId,
       maxArtists,
@@ -455,6 +457,41 @@ const playlistScheduler = new PlaylistScheduler()
 setCatalogCacheStore(createCatalogCacheStore(db))
 setInterval(() => void pruneCatalogCache(db).catch(() => {}), 6 * 60 * 60_000).unref?.()
 void pruneCatalogCache(db).catch(() => {})
+
+/**
+ * Studio albums by an artist the library is missing, from the music catalog:
+ * Discover's "albums you're missing" (gap-fill). Released albums only, plain
+ * editions only; owned is matched by artist and title.
+ */
+async function catalogAlbumCoverage(artistMbid: string, artistName: string) {
+  const empty = { artistMbid, ownedCount: 0, totalCount: 0, owned: [], missing: [] }
+  const found = await findArtistByName(artistName)
+  if (!found) return empty
+  const today = new Date().toISOString().slice(0, 10)
+  const studio = ((await getCatalogArtist(found.id))?.albums ?? []).filter(
+    (a) =>
+      a.kind === 'album' &&
+      !!a.releaseDate &&
+      a.releaseDate <= today &&
+      !/\b(deluxe|expanded|anniversary|remaster(ed)?|edition|live)\b/i.test(a.title),
+  )
+  const owned = await findOwnedAlbumsByName(
+    db,
+    studio.map((a) => ({ id: a.id, artistName, title: a.title })),
+  )
+  const toCoverage = (a: (typeof studio)[number]) => ({
+    albumMbid: a.id,
+    title: a.title,
+    releaseYear: a.releaseDate ? Number(a.releaseDate.slice(0, 4)) : null,
+  })
+  return {
+    artistMbid,
+    ownedCount: owned.size,
+    totalCount: studio.length,
+    owned: studio.filter((a) => owned.has(a.id)).map(toCoverage),
+    missing: studio.filter((a) => !owned.has(a.id)).map(toCoverage),
+  }
+}
 
 const downloaderService = createDownloaderService({
   db,

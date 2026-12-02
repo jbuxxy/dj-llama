@@ -77,7 +77,11 @@ export function coverageToReleaseCandidates(
 type GapFillDeps = {
   getArtistsForGapFill: (db: unknown, userId: number, limit: number) => Promise<GapFillArtist[]>
   markArtistsGapChecked: (db: unknown, ids: number[]) => Promise<void>
-  getCoverageForArtist: (userId: number, artistMbid: string) => Promise<AlbumCoverage>
+  getCoverageForArtist: (
+    userId: number,
+    artistMbid: string,
+    artistName: string,
+  ) => Promise<AlbumCoverage>
 }
 
 /**
@@ -85,7 +89,7 @@ type GapFillDeps = {
  * one's missing studio albums via MusicBrainz, and returns them as
  * DiscoveredArtist candidates for the pipeline's always-on gap-fill branch
  * (orchestrator.ts). Rate-limited via a small queue so repeated calls stay
- * cheap and never hammer MusicBrainz.
+ * cheap and never hammer the catalog.
  */
 export async function findGapFillCandidates(
   deps: GapFillDeps,
@@ -102,7 +106,7 @@ export async function findGapFillCandidates(
     artists.map((artist) =>
       queue.add(async (): Promise<RawGapFillCandidate[]> => {
         try {
-          const coverage = await deps.getCoverageForArtist(userId, artist.mbid)
+          const coverage = await deps.getCoverageForArtist(userId, artist.mbid, artist.name)
           return coverageToReleaseCandidates(coverage, artist.name)
         } catch {
           return []

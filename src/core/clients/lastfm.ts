@@ -41,6 +41,9 @@ function queueForKey(apiKey: string): PQueue {
   return queue
 }
 
+const TAG_NOISE =
+  /^(seen live|favou?rites?|favorite|my|love|awesome|albums i own|\d{2,4}s?|male vocalists?|female vocalists?|under \d+.*|american|british|canadian|usa|uk)$/i
+
 export function createLastFmClient(apiKey: string, baseUrl = 'https://ws.audioscrobbler.com/2.0/') {
   const http = createHttpClient({ baseUrl, retries: 1, timeout: 10_000, publicIpOnly: true })
   const queue = queueForKey(apiKey)
@@ -104,6 +107,23 @@ export function createLastFmClient(apiKey: string, baseUrl = 'https://ws.audiosc
     return (res.toptracks?.track ?? []).map(toTrack)
   }
 
+  /**
+   * An artist's genre tags, most-used first -- as specific as MusicBrainz's
+   * ("shoegaze", "trap"). Listener noise like "seen live" or bare years is
+   * dropped.
+   */
+  async function getTopTags(artist: string, limit = 6): Promise<string[]> {
+    const res = await call<{ toptags?: { tag?: Array<{ name: string; count: number }> } }>({
+      method: 'artist.gettoptags',
+      artist,
+      autocorrect: '1',
+    })
+    return (res.toptags?.tag ?? [])
+      .filter((t) => t.count >= 10 && !TAG_NOISE.test(t.name))
+      .map((t) => t.name.trim().toLowerCase())
+      .slice(0, limit)
+  }
+
   async function testConnection(): Promise<ServiceTestResult> {
     try {
       const similar = await getSimilarArtists('Radiohead', undefined, 5)
@@ -116,5 +136,5 @@ export function createLastFmClient(apiKey: string, baseUrl = 'https://ws.audiosc
     }
   }
 
-  return { getSimilarArtists, getSimilarTracks, getTopTracks, testConnection }
+  return { getSimilarArtists, getSimilarTracks, getTopTracks, getTopTags, testConnection }
 }

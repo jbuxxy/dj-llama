@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { envConfig } from '@/config/env'
+import { realMbid } from '@/core/catalog/artist-id'
 import { createLastFmClient } from '@/core/clients/lastfm'
 import { createMusicBrainzClient, runInBackgroundLane } from '@/core/clients/musicbrainz'
 import { decryptChannelSecrets } from '@/core/crypto'
@@ -26,10 +27,17 @@ import { createArtistImageClients } from './image-clients'
 import {
   type AlbumCatalog,
   albumsFromCatalog,
+  fetchArtistImageCached,
   mergeTrackResolutions,
   resolve,
   resolveTrackToAlbum,
 } from './resolve'
+import {
+  type CatalogResolverDeps,
+  namesForRecordings,
+  resolveTrackViaCatalog,
+  resolveViaCatalog,
+} from './resolve-catalog'
 import { score } from './score'
 import type { StoreDb } from './store'
 import { store } from './store'
@@ -61,6 +69,11 @@ export interface PipelineDeps {
   autoApproveDeps?: AutoApproveDeps | null
   /** Where album picks come from (Apple Music); omitted = keep MusicBrainz picks as-is. */
   albumCatalog?: AlbumCatalog | null
+  /**
+   * Resolve picks through the music catalog instead of MusicBrainz (the
+   * app always sets this; tests may leave it out for the older path).
+   */
+  catalogResolver?: CatalogResolverDeps | null
   jobRecorder?: import('@/core/jobs/types').JobRecorder
   trigger?: 'scheduled' | 'manual'
   /** Similar-track lookups (see buildSimilarityProviders); none when omitted. */
@@ -163,6 +176,27 @@ export class PipelineOrchestrator extends EventEmitter {
           preferences: prefs,
           tryConsumeRateLimit: db.tryConsumeRateLimit,
         })
+
+      // Catalog-resolved artists without a catalog photo fall back to
+      // AudioDB; fanart.tv and musicinfo only for real MusicBrainz ids.
+      const catalogResolver: CatalogResolverDeps | null = deps.catalogResolver
+        ? {
+            ...deps.catalogResolver,
+            image:
+              deps.catalogResolver.image ??
+              ((mbid, name) => {
+                const real = realMbid(mbid)
+                return fetchArtistImageCached(
+                  mbid,
+                  name,
+                  audiodbClient,
+                  null,
+                  real ? fanartClient : null,
+                  real ? musicinfoClient : null,
+                )
+              }),
+          }
+        : null
 
       // Listening connections are always user-scoped.
       const { userConnections } = deps
@@ -413,16 +447,24 @@ export class PipelineOrchestrator extends EventEmitter {
             `[debug-diag] discoverSimilarTracks() returned ${discoveredTracks.length} track candidates`,
           )
 
+          const viaCatalog = catalogResolver
+          const names = viaCatalog ? await namesForRecordings(discoveredTracks, viaCatalog) : null
           const trackResolutions = await Promise.all(
             discoveredTracks.map((track) =>
-              resolveTrackToAlbum(
-                track,
-                mbClient,
-                audiodbClient,
-                lidarrClient,
-                fanartClient,
-                musicinfoClient,
-              ),
+              viaCatalog
+                ? resolveTrackViaCatalog(
+                    track,
+                    viaCatalog,
+                    track.recordingMbid ? names?.get(track.recordingMbid) : undefined,
+                  )
+                : resolveTrackToAlbum(
+                    track,
+                    mbClient,
+                    audiodbClient,
+                    lidarrClient,
+                    fanartClient,
+                    musicinfoClient,
+                  ),
             ),
           )
           return trackResolutions.filter((r): r is NonNullable<typeof r> => r !== null)
@@ -542,18 +584,21 @@ export class PipelineOrchestrator extends EventEmitter {
         stage: 'resolve',
         current: 0,
         total: resolveTotal,
-        message: `Finding albums for ${resolveTotal} picks via MusicBrainz...`,
+        message: `Finding albums for ${resolveTotal} picks...`,
       })
       const artistPickResolved = (
         await Promise.all(
           artistPickTracks.map((track) =>
-            resolveTrackToAlbum(
-              track,
-              mbClient,
-              audiodbClient,
-              lidarrClient,
-              fanartClient,
-              musicinfoClient,
+            (catalogResolver
+              ? resolveTrackViaCatalog(track, catalogResolver)
+              : resolveTrackToAlbum(
+                  track,
+                  mbClient,
+                  audiodbClient,
+                  lidarrClient,
+                  fanartClient,
+                  musicinfoClient,
+                )
             ).finally(() => {
               resolveDone++
               this.emit('progress', {
@@ -567,30 +612,40 @@ export class PipelineOrchestrator extends EventEmitter {
         )
       ).filter((r): r is NonNullable<typeof r> => r !== null)
       const pickOffset = resolveDone
-      const rawResolved = await resolve(
-        gapFillCandidates,
-        mbClient,
-        (progress) => {
-          const p = progress as { current?: number; total?: number }
-          this.emit('progress', {
-            ...progress,
-            ...(typeof p.current === 'number'
-              ? { current: pickOffset + p.current, total: resolveTotal }
-              : {}),
+      const rawResolved = catalogResolver
+        ? await resolveViaCatalog(gapFillCandidates, catalogResolver, (progress) => {
+            const p = progress as { current?: number }
+            this.emit('progress', {
+              ...progress,
+              ...(typeof p.current === 'number'
+                ? { current: pickOffset + p.current, total: resolveTotal }
+                : {}),
+            })
           })
-        },
-        lidarrClient,
-        fanartClient,
-        musicinfoClient,
-        audiodbClient,
-        // Recommendations are album-focused end to end now that AI is
-        // required to reach this feature at all (see auth-status's
-        // aiRequired gate) -- every candidate resolves to a specific album
-        // or gets dropped below, never surfaced as a bare artist.
-        true,
-        // No catalog here: albums are matched in Apple Music only for the
-        // few picks that survive filtering (below), not every candidate.
-      )
+        : await resolve(
+            gapFillCandidates,
+            mbClient,
+            (progress) => {
+              const p = progress as { current?: number; total?: number }
+              this.emit('progress', {
+                ...progress,
+                ...(typeof p.current === 'number'
+                  ? { current: pickOffset + p.current, total: resolveTotal }
+                  : {}),
+              })
+            },
+            lidarrClient,
+            fanartClient,
+            musicinfoClient,
+            audiodbClient,
+            // Recommendations are album-focused end to end now that AI is
+            // required to reach this feature at all (see auth-status's
+            // aiRequired gate) -- every candidate resolves to a specific album
+            // or gets dropped below, never surfaced as a bare artist.
+            true,
+            // No catalog here: albums are matched in Apple Music only for the
+            // few picks that survive filtering (below), not every candidate.
+          )
       const trackResolved = await trackDiscoveryPromise
 
       // Enrich sparse genres from artist_metadata (if available), then drop
@@ -609,6 +664,9 @@ export class PipelineOrchestrator extends EventEmitter {
         )
       ).filter((a) => a.kind === 'album' && a.releaseGroupMbid)
 
+      console.log(
+        `[debug-diag] resolved ${resolved.length} album picks (${trackResolved.length} from songs, ${artistPickResolved.length} from artist picks, ${rawResolved.length} missing albums)`,
+      )
       this.emit('progress', {
         stage: 'score',
         message: `Scoring ${resolved.length} resolved artists...`,
@@ -697,6 +755,15 @@ export class PipelineOrchestrator extends EventEmitter {
       )
       const filteredAlbums = albumKind.filter((c) => c.score >= prefs.scoreThreshold)
       let filtered = [...filteredArtists, ...filteredAlbums]
+      console.log(
+        `[debug-diag] ${scored.length} scored; ${filteredArtists.length} artist + ${filteredAlbums.length} album picks passed filters (score threshold ${prefs.scoreThreshold}); top: ${[
+          ...scored,
+        ]
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 5)
+          .map((c) => `${c.name} ${c.score.toFixed(2)} [${c.genres.slice(0, 2).join('/')}]`)
+          .join(', ')}`,
+      )
 
       // Only the picks that made it this far are matched in Apple Music (a
       // handful, not every candidate): each becomes that exact release, and
@@ -805,7 +872,9 @@ export class PipelineOrchestrator extends EventEmitter {
       if (genreDb) {
         void warmArtistGenres(tasteProfile.topArtists, {
           db: genreDb,
-          musicbrainz: mbClient,
+          ...(catalogResolver
+            ? { identify: (name, mbid) => catalogResolver.identity.identify(name, mbid) }
+            : { musicbrainz: mbClient }),
         }).catch((error: unknown) =>
           console.error('[genre-backfill] background warm failed:', errMsg(error)),
         )

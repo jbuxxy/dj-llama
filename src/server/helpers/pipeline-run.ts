@@ -1,5 +1,6 @@
 import { createAlbumCatalog } from '@/core/catalog/recommend'
 import type { AutoApproveDeps } from '@/core/pipeline/auto-approve'
+import { buildCatalogResolver } from '@/core/pipeline/catalog-resolver'
 import type { PipelineDeps } from '@/core/pipeline/orchestrator'
 import { buildSimilarityProviders } from '@/core/similarity/providers'
 import { getUserConnections } from '@/db/queries/users'
@@ -61,6 +62,12 @@ export async function buildPipelineRun(
     userConnections,
     autoApproveDeps: mayAutoRequest ? autoApproveDeps : null,
     albumCatalog: createAlbumCatalog(),
+    // Picks resolved through the music catalog, not MusicBrainz.
+    catalogResolver: buildCatalogResolver({
+      db: deps.db,
+      lastfmApiKey: settings.lastfmApiKey,
+      catalog: deps.downloaderService?.catalog,
+    }),
     librarySync: deps.librarySync,
     jobRecorder: deps.jobRecorder,
     getUserById: deps.getUserById,
