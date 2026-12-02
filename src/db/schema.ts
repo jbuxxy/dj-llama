@@ -1335,6 +1335,9 @@ export const libraryTracks = pgTable(
     albumArtistMbid: uuid('album_artist_mbid'),
     releaseGroupMbid: uuid('release_group_mbid'),
     releaseYear: integer('release_year'),
+    // MusicBrainz album type tag: album / single / ep / compilation / live.
+    releaseType: text('release_type'),
+    genre: text('genre'),
     // Labelled lossless but its spectrum says it was made from an MP3.
     suspectTranscode: boolean('suspect_transcode'),
     // Last time an upgrade search ran for this file (null = never).

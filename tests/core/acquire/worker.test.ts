@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   updateDownload: vi.fn(async () => {}),
   findOwnedTrack: vi.fn(async () => null),
   upsertLibraryTrack: vi.fn(async () => {}),
+  deleteLibraryTrack: vi.fn(async () => {}),
 }))
 vi.mock('@/db/queries/downloads', () => ({
   ...db,
@@ -20,6 +21,7 @@ const io = vi.hoisted(() => ({
   exists: vi.fn(async () => false),
   resolveLibraryPath: vi.fn(async (root: string, rel: string) => `${root}/${rel}`),
   decodesCleanly: vi.fn(async () => ({ ok: true })),
+  looksTranscoded: vi.fn(async () => null),
 }))
 vi.mock('@/core/acquire/import', async (orig) => ({
   ...(await orig<typeof import('@/core/acquire/import')>()),
@@ -379,5 +381,31 @@ describe('album folder when no catalog knows the song', () => {
       expect.objectContaining({ albumTitle: 'Song', trackNumber: 1 }),
       expect.anything(),
     )
+  })
+})
+
+describe('upgrades', () => {
+  it('only downloads a copy better than the one it replaces', async () => {
+    const deezer = source('deezer', [cand('deezer', 'standard', 'dz')], ['standard'])
+    await downloader([deezer]).processOne(
+      row({ replacesPath: '/music/A/B/old.mp3', catalog: { upgradeFromTier: 'standard' } }),
+    )
+    expect(deezer.download).not.toHaveBeenCalled()
+    expect(db.updateDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'not_found' }),
+    )
+  })
+
+  it('replaces the old file and skips the "already own it" check', async () => {
+    db.findOwnedTrack.mockResolvedValue({ id: 9 } as never)
+    io.probe.mockResolvedValue({ codec: 'mp3', bitrateKbps: 320, durationMs: 180_500, tags: {} })
+    const slsk = source('soulseek', [cand('soulseek', 'high', 'sk')], ['high'])
+    await downloader([slsk]).processOne(
+      row({ replacesPath: '/music/A/B/old.mp3', catalog: { upgradeFromTier: 'standard' } }),
+    )
+    expect(io.moveFile).toHaveBeenCalled()
+    db.findOwnedTrack.mockResolvedValue(null)
   })
 })

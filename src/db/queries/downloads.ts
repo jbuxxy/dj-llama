@@ -32,6 +32,7 @@ export type EnqueueInput = {
   playlistId?: number | null
   parentId?: number | null
   requestedByUserId?: number | null
+  replacesPath?: string | null
 }
 
 /**
@@ -180,6 +181,10 @@ export async function findOwnedTrack(
           Math.abs(r.durationMs - wanted.durationMs) <= DUPLICATE_DURATION_TOLERANCE_MS),
     ) ?? null
   )
+}
+
+export async function deleteLibraryTrack(db: Database, path: string): Promise<void> {
+  await db.delete(libraryTracks).where(eq(libraryTracks.path, path))
 }
 
 export async function countLibraryTracks(db: Database): Promise<number> {
@@ -341,4 +346,39 @@ export async function markFollowChecked(db: Database, id: number): Promise<void>
     .update(followedArtists)
     .set({ lastCheckedAt: new Date() })
     .where(eq(followedArtists.id, id))
+}
+
+/**
+ * Library files below the preferred quality (or fake lossless) that haven't
+ * been looked at for a week and have no upgrade already pending.
+ */
+export async function listUpgradeCandidates(
+  db: Database,
+  opts: { musicRoot: string; belowTiers: string[]; limit: number },
+): Promise<LibraryTrackRow[]> {
+  if (opts.belowTiers.length === 0) return []
+  const root = `${opts.musicRoot.replace(/\/+$/, '')}/%`
+  return db
+    .select()
+    .from(libraryTracks)
+    .where(
+      and(
+        sql`${libraryTracks.path} LIKE ${root}`,
+        inArray(libraryTracks.qualityTier, opts.belowTiers),
+        sql`(${libraryTracks.upgradeCheckedAt} IS NULL OR ${libraryTracks.upgradeCheckedAt} < now() - interval '7 days')`,
+        sql`NOT EXISTS (SELECT 1 FROM downloads d WHERE d.replaces_path = ${libraryTracks.path}
+              AND (d.status IN ('queued','searching','downloading','importing')
+                   OR (d.status IN ('not_found','failed') AND d.next_attempt_at IS NOT NULL)))`,
+      ),
+    )
+    .orderBy(sql`${libraryTracks.upgradeCheckedAt} NULLS FIRST`)
+    .limit(opts.limit)
+}
+
+export async function markUpgradeChecked(db: Database, paths: string[]): Promise<void> {
+  if (paths.length === 0) return
+  await db
+    .update(libraryTracks)
+    .set({ upgradeCheckedAt: new Date() })
+    .where(inArray(libraryTracks.path, paths))
 }

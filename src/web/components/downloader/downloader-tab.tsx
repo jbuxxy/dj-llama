@@ -113,6 +113,7 @@ export function DownloaderTab({
   const [sabUrl, setSabUrl] = useState(settings.sabnzbdUrl ?? '')
   const [sabKey, setSabKey] = useState(settings.sabnzbdApiKey ?? '')
   const [sabCategory, setSabCategory] = useState(settings.sabnzbdCategory ?? 'djllama')
+  const [upgrades, setUpgrades] = useState(settings.upgradesEnabled ?? true)
   const [quality, setQuality] = useState<QualityValue>({
     minimum: (settings.qualityMinimum ?? 'standard') as QualityValue['minimum'],
     preferred: (settings.qualityPreferred ?? 'high') as QualityValue['preferred'],
@@ -180,6 +181,7 @@ export function DownloaderTab({
         sabnzbdUrl: sabUrl || null,
         sabnzbdApiKey: sabKey || null,
         sabnzbdCategory: sabCategory || 'djllama',
+        upgradesEnabled: upgrades,
         downloaderDisabledSources: order.filter((id) => disabled.has(id)),
         downloaderSourceOrder: order,
         qualityMinimum: quality.minimum,
@@ -230,6 +232,16 @@ export function DownloaderTab({
         subtitle="Drag the three handles: minimum, preferred (accent) and maximum."
       >
         <QualitySlider value={quality} onChange={setQuality} />
+        <div className="mt-4 pt-4 border-t border-border">
+          <Row
+            label="Upgrade Automatically"
+            help="Songs below your preferred quality (and “lossless” files that turn out to be disguised MP3s) are swapped for a better copy when one turns up. Checked weekly, 50 songs a day."
+          >
+            <div className="flex sm:justify-end">
+              <Toggle checked={upgrades} onChange={setUpgrades} label="Upgrade automatically" />
+            </div>
+          </Row>
+        </div>
       </CollapsibleCard>
 
       <CollapsibleCard

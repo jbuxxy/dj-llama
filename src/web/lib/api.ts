@@ -1571,6 +1571,10 @@ export type ActivityItem = DownloadRecord & {
   triedCount: number
   parentId: number | null
   isrc: string | null
+  replacesPath: string | null
+  catalog: Record<string, unknown> | null
+  requestId: number | null
+  requestedByUserId: number | null
 }
 export type SourceHealthInfo = {
   ok: boolean

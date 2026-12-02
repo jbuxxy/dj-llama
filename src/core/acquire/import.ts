@@ -106,6 +106,7 @@ export function probe(path: string): Promise<ProbeResult> {
             bit_rate?: string
             bits_per_raw_sample?: string
             sample_fmt?: string
+            tags?: Record<string, string>
           }>
           format?: { duration?: string; bit_rate?: string; tags?: Record<string, string> }
         }
@@ -122,7 +123,10 @@ export function probe(path: string): Promise<ProbeResult> {
               ? 16
               : undefined)
         const kbps = Number(audio.bit_rate ?? info.format?.bit_rate) / 1000
+        // Ogg/Opus keep their tags on the stream, everything else on the
+        // container; the container's win when both have one.
         const tags: Record<string, string> = {}
+        for (const [k, v] of Object.entries(audio.tags ?? {})) tags[k.toLowerCase()] = v
         for (const [k, v] of Object.entries(info.format?.tags ?? {})) tags[k.toLowerCase()] = v
         resolve({
           codec: audio.codec_name,
@@ -307,4 +311,80 @@ export function decodesCleanly(
         })
     })
   })
+}
+
+/** Mean loudness (dB) of a narrow band around `hz`, over a 20 s slice. */
+function bandLevel(path: string, hz: number): Promise<number | null> {
+  const bp = `bandpass=f=${hz}:width_type=h:w=800`
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'ffmpeg',
+      [
+        '-v',
+        'info',
+        '-ss',
+        '30',
+        '-t',
+        '20',
+        '-i',
+        path,
+        '-af',
+        `${bp},${bp},volumedetect`,
+        '-f',
+        'null',
+        '-',
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    proc.stderr.on('data', (d) => {
+      stderr += String(d)
+    })
+    const timer = setTimeout(() => proc.kill('SIGKILL'), 60_000)
+    proc.on('error', () => {
+      clearTimeout(timer)
+      resolve(null)
+    })
+    proc.on('close', () => {
+      clearTimeout(timer)
+      const m = stderr.match(/mean_volume:\s*(-?[\d.]+|-inf) dB/)
+      resolve(m ? (m[1] === '-inf' ? -120 : Number(m[1])) : null)
+    })
+  })
+}
+
+const PROFILE_HZ = [12_000, 14_000, 15_500, 16_500, 17_500, 18_500, 19_500]
+
+/**
+ * A lossy encoder leaves a brick wall: one band at normal level, the next
+ * near silence. Real recordings fade out gradually. Calibrated 2026-12-01 on
+ * the library's own FLACs (largest step 9.3 dB, never into silence) against
+ * MP3-made-FLAC fakes (128-256 kbps: 12-24 dB steps into silence; 320 kbps
+ * fakes are undetectable this way and close to transparent anyway).
+ */
+export function hasLossyCliff(levels: number[]): boolean {
+  for (let i = 1; i < levels.length; i++) {
+    const prev = levels[i - 1] as number
+    const cur = levels[i] as number
+    if (prev - cur >= 10 && cur <= -75) return true
+  }
+  return false
+}
+
+/**
+ * A "lossless" file that was made from a lossy one. Null when it can't be
+ * measured (the track is too quiet up high to tell).
+ */
+export async function looksTranscoded(
+  path: string,
+): Promise<{ suspect: boolean; levels: number[] } | null> {
+  const levels: number[] = []
+  for (const hz of PROFILE_HZ) {
+    const v = await bandLevel(path, hz)
+    if (v == null) return null
+    levels.push(v)
+  }
+  // Everything above 12 kHz already near silence: nothing to judge by.
+  if ((levels[0] as number) < -70) return null
+  return { suspect: hasLossyCliff(levels), levels }
 }

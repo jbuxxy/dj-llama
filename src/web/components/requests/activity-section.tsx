@@ -318,6 +318,7 @@ function plainError(error: string | null): string {
   if (/stalled|timed out/i.test(error)) return 'The download stalled'
   if (/corrupt|truncated/i.test(error)) return 'The file was corrupt'
   if (/length .* doesn't match/i.test(error)) return 'Found a different version of the song'
+  if (/made from a lossy file/i.test(error)) return 'The “lossless” copy was a disguised MP3'
   if (/quality/i.test(error)) return 'Only lower quality was available'
   return 'Download failed'
 }
@@ -336,12 +337,16 @@ function ActivityRow({
   const active = ['queued', 'searching', 'downloading', 'importing'].includes(item.status)
   const retryable =
     (item.status === 'failed' || item.status === 'not_found') && item.error !== 'Cancelled'
-  const why =
-    item.kind === 'album' && item.wantedTrackTitle
+  const upgradeFrom = (item.catalog as { upgradeFromTier?: string } | null)?.upgradeFromTier
+  const why = item.replacesPath
+    ? `upgrade from ${TIER_NAMES[upgradeFrom ?? ''] ?? 'a lower quality'}`
+    : item.kind === 'album' && item.wantedTrackTitle
       ? `for “${item.wantedTrackTitle}”${item.playlistName ? ` in ${item.playlistName}` : ''}`
       : item.playlistName
         ? `missing from ${item.playlistName}`
-        : null
+        : item.requestId || item.requestedByUserId
+          ? 'requested'
+          : null
 
   return (
     <li className="p-3">

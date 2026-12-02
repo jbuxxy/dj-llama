@@ -13,12 +13,14 @@ import {
   type DownloadRow,
   followArtist,
   listFollowedArtists,
+  listUpgradeCandidates,
   markFollowChecked,
+  markUpgradeChecked,
   unfollowArtist,
 } from '@/db/queries/downloads'
 import { getSettings } from '@/db/queries/settings'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
-import type { QualityRange, QualityTier } from './quality'
+import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './quality'
 import { createSourceHealth } from './resilience'
 import { createDeezerSource } from './sources/deezer'
 import { createSlskdSource } from './sources/slskd'
@@ -301,6 +303,33 @@ export function createDownloaderService(deps: {
     }
     return queued
   }
+  // Upgrades: files below the preferred quality get a better copy when one
+  // appears (checked weekly per file, a bounded number per day).
+  const UPGRADES_PER_RUN = 50
+  async function planUpgrades(): Promise<number> {
+    const s = await settings()
+    if (!s?.downloaderEnabled || !s.upgradesEnabled || !s.musicRootPath) return 0
+    const preferred = (s.qualityPreferred ?? 'high') as QualityTier
+    const belowTiers = QUALITY_TIERS.filter((t) => tierRank(t) < tierRank(preferred))
+    const tracks = await listUpgradeCandidates(deps.db, {
+      musicRoot: s.musicRootPath,
+      belowTiers,
+      limit: UPGRADES_PER_RUN,
+    })
+    let queued = 0
+    for (const t of tracks) {
+      if (!t.qualityTier) continue
+      const res = await downloader.planUpgrade({ ...t, qualityTier: t.qualityTier as QualityTier })
+      if (res.created) queued++
+    }
+    await markUpgradeChecked(
+      deps.db,
+      tracks.map((t) => t.path),
+    )
+    if (queued > 0) console.log(`[downloader] queued ${queued} quality upgrade(s)`)
+    return queued
+  }
+
   let followTimer: ReturnType<typeof setInterval> | null = null
 
   async function testSourcesNow(): Promise<Record<string, { success: boolean; message: string }>> {
@@ -336,14 +365,19 @@ export function createDownloaderService(deps: {
     testSources: testSourcesNow,
 
     checkFollowedArtists,
+    planUpgrades,
 
     /** Daily jobs (new releases from followed artists). Called once at boot. */
     startSchedules() {
       if (followTimer) return
-      const run = () =>
-        checkFollowedArtists().catch((err) =>
+      const run = async () => {
+        await checkFollowedArtists().catch((err) =>
           console.warn('[downloader] followed-artist check failed:', errMsg(err)),
         )
+        await planUpgrades().catch((err) =>
+          console.warn('[downloader] upgrade planning failed:', errMsg(err)),
+        )
+      }
       setTimeout(run, 60_000)
       followTimer = setInterval(run, 6 * 60 * 60_000)
     },

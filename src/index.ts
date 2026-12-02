@@ -48,8 +48,10 @@ import {
   normalizeTrackTitle,
 } from './core/library/normalize'
 import { reconcileFulfillment } from './core/library/reconcile-fulfillment'
+import { createLibraryScanner, underRoot } from './core/library/scan'
 import { startLibrarySyncScheduler } from './core/library/scheduler'
 import { SkyHookWarmer } from './core/library/skyhook-warmer'
+import { createFilesystemLibrarySource } from './core/library/sources/filesystem'
 import { createLidarrLibrarySource } from './core/library/sources/lidarr'
 import { createPlexLibrarySource } from './core/library/sources/plex'
 import { createLibrarySyncStore } from './core/library/store'
@@ -225,7 +227,9 @@ import {
 import {
   artists,
   DEFAULT_PREFERENCES,
+  libraryAlbums,
   libraryArtists,
+  libraryTracks,
   mergePreferences,
   type PlaylistConfig,
   recommendationBatches,
@@ -566,8 +570,45 @@ async function buildPerUserLibrarySources(userId: number) {
   return sources
 }
 
+// What's owned, read straight from the music folder's files (core/library/scan.ts).
+const libraryScanner = createLibraryScanner({ db })
+
+/**
+ * Once the music folder has been read, Lidarr's global rows are only a
+ * stale copy of the same library (and keep albums since deleted from disk)
+ * -- drop them so the folder is the single record of what's owned.
+ */
+async function retireLidarrLibraryRows(musicRoot: string) {
+  const indexed = await db
+    .select({ id: libraryTracks.id })
+    .from(libraryTracks)
+    .where(underRoot(musicRoot))
+    .limit(1)
+  if (indexed.length === 0) return
+  const gone = await db
+    .delete(libraryAlbums)
+    .where(and(eq(libraryAlbums.source, 'lidarr'), isNull(libraryAlbums.userId)))
+    .returning({ id: libraryAlbums.id })
+  await db
+    .delete(libraryArtists)
+    .where(and(eq(libraryArtists.source, 'lidarr'), isNull(libraryArtists.userId)))
+  if (gone.length > 0) {
+    console.log(
+      `[library] music folder is now the library record; dropped ${gone.length} Lidarr album rows`,
+    )
+  }
+}
+
 async function buildGlobalLibrarySources() {
   const s = await getSettings(db)
+  // With the built-in downloader running things, the music folder itself is
+  // the record of what's owned; Lidarr is only consulted while it's off.
+  if (s?.downloaderEnabled && s.musicRootPath) {
+    await retireLidarrLibraryRows(s.musicRootPath)
+    return [
+      createFilesystemLibrarySource({ db, scanner: libraryScanner, musicRoot: s.musicRootPath }),
+    ]
+  }
   if (s?.lidarrUrl && s?.lidarrApiKey) {
     return [
       createLidarrLibrarySource(

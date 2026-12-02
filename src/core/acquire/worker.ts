@@ -8,6 +8,7 @@ import type { Database } from '@/db'
 import {
   claimNextDownload,
   type DownloadRow,
+  deleteLibraryTrack,
   enqueueDownload,
   findOwnedTrack,
   requeueInFlightDownloads,
@@ -18,6 +19,7 @@ import {
   decodesCleanly,
   exists,
   libraryRelativePath,
+  looksTranscoded,
   moveFile,
   probe,
   resolveLibraryPath,
@@ -25,7 +27,15 @@ import {
   verifyDownloaded,
   writeTagged,
 } from './import'
-import { isPreferred, type QualityRange, rankByQuality, sourceCanSatisfy } from './quality'
+import {
+  inRange,
+  isPreferred,
+  type QualityRange,
+  type QualityTier,
+  rankByQuality,
+  sourceCanSatisfy,
+  tierRank,
+} from './quality'
 import { type RequestAlbumDeps, resolveRequestedAlbum } from './request-album'
 import {
   candidateKey,
@@ -90,6 +100,8 @@ type CatalogSnapshot = {
   }
   /** Artwork the source playlist gave (Spotify, etc.), used when nothing better is known. */
   playlistCoverUrl?: string
+  /** An upgrade: the tier of the copy it replaces (anything not better is rejected). */
+  upgradeFromTier?: QualityTier
   /** MusicBrainz ids of a requested album, written into the file tags. */
   musicbrainz?: { releaseGroupId: string; artistId?: string }
 }
@@ -352,6 +364,34 @@ export function createDownloader(deps: DownloaderDeps) {
     }
   }
 
+  /** Queue a better copy of a library file that's below the preferred quality. */
+  async function planUpgrade(track: {
+    path: string
+    artistName: string
+    title: string
+    albumTitle?: string | null
+    isrc?: string | null
+    durationMs?: number | null
+    releaseYear?: number | null
+    qualityTier: QualityTier
+  }) {
+    const { row, created } = await enqueueDownload(deps.db, {
+      kind: 'track',
+      artistName: track.artistName,
+      title: track.title,
+      albumTitle: track.albumTitle,
+      isrc: track.isrc,
+      durationMs: track.durationMs,
+      releaseDate: track.releaseYear ? String(track.releaseYear) : null,
+      replacesPath: track.path,
+      catalog: {
+        upgradeFromTier: track.qualityTier,
+        song: { artistName: track.artistName, title: track.title },
+      },
+    })
+    return { created, downloadId: row.id }
+  }
+
   // ----------------------------------------------------------- source search
 
   function wantedFor(row: DownloadRow): Wanted {
@@ -506,6 +546,31 @@ export function createDownloader(deps: DownloaderDeps) {
         const decoded = await decodesCleanly(file.path)
         if (!decoded.ok) check = decoded
       }
+      // Fake lossless (an MP3 re-saved as FLAC) is common on Soulseek and
+      // Usenet; count it as the lossy file it really is.
+      let suspect = false
+      if (
+        check.ok &&
+        (check.tier === 'lossless' || check.tier === 'hires') &&
+        candidate.source !== 'deezer'
+      ) {
+        const tc = await looksTranscoded(file.path)
+        if (tc?.suspect) {
+          suspect = true
+          check = inRange('standard', range)
+            ? { ok: true, tier: 'standard' }
+            : { ok: false, reason: 'labelled lossless, but made from a lossy file' }
+        }
+      }
+      const upgradeFrom = (row.catalog as CatalogSnapshot | null)?.upgradeFromTier
+      if (
+        check.ok &&
+        row.replacesPath &&
+        upgradeFrom &&
+        tierRank(check.tier) <= tierRank(upgradeFrom)
+      ) {
+        check = { ok: false, reason: `no better than the ${upgradeFrom} copy already owned` }
+      }
       if (!check.ok) {
         if (row.kind === 'track') throw new Error(`${candidate.label}: ${check.reason}`)
         rejected++
@@ -513,19 +578,30 @@ export function createDownloader(deps: DownloaderDeps) {
         continue
       }
       const matchKey = matchKeyFor(meta.artistName, meta.title)
-      if (await findOwnedTrack(deps.db, { isrc, matchKey, durationMs: probed.durationMs })) {
+      if (
+        !row.replacesPath &&
+        (await findOwnedTrack(deps.db, { isrc, matchKey, durationMs: probed.durationMs }))
+      ) {
         log(`already own "${meta.artistName} - ${meta.title}", not importing a duplicate`)
         continue
       }
       const ext = extname(file.path).slice(1).toLowerCase()
       const dest = await resolveLibraryPath(musicRoot, libraryRelativePath(meta, ext))
-      if (await exists(dest)) {
+      const replacingSameFile = !!row.replacesPath && dest === row.replacesPath
+      if (!replacingSameFile && (await exists(dest))) {
         log(`file already exists, skipping: ${dest}`)
         continue
       }
       const tagged = join(workDir, `tagged-${placed.length}${extname(file.path)}`)
       await writeTagged(file.path, tagged, meta, workDir)
+      if (replacingSameFile) await rm(dest, { force: true })
       await moveFile(tagged, dest)
+      if (row.replacesPath && !replacingSameFile) {
+        // The upgrade landed under a new name (e.g. .mp3 -> .flac): retire the old file.
+        await rm(row.replacesPath, { force: true })
+        await deleteLibraryTrack(deps.db, row.replacesPath)
+        log(`upgraded ${row.replacesPath} -> ${dest}`)
+      }
       await upsertLibraryTrack(deps.db, {
         path: dest,
         artistName: meta.artistName,
@@ -546,6 +622,8 @@ export function createDownloader(deps: DownloaderDeps) {
         releaseGroupMbid: meta.releaseGroupMbid,
         albumArtistMbid: meta.albumArtistMbid,
         releaseYear: meta.year ? Number.parseInt(meta.year, 10) || undefined : undefined,
+        suspectTranscode: suspect || undefined,
+        upgradeCheckedAt: row.replacesPath ? new Date() : undefined,
       })
       placed.push(dest)
     }
@@ -628,7 +706,22 @@ export function createDownloader(deps: DownloaderDeps) {
 
       const wanted = wantedFor(row)
       const blocklist = new Set(row.blocklist ?? [])
-      const { ranked: candidates, errors } = await findCandidates(wanted, range, blocklist)
+      const found = await findCandidates(wanted, range, blocklist)
+      const errors = found.errors
+      // An upgrade only downloads something better than the copy it replaces.
+      const upgradeFrom = (row.catalog as CatalogSnapshot | null)?.upgradeFromTier
+      const candidates =
+        row.replacesPath && upgradeFrom
+          ? found.ranked.filter((c) => tierRank(c.tier) > tierRank(upgradeFrom))
+          : found.ranked
+      if (row.replacesPath && candidates.length === 0 && errors.length === 0) {
+        await set(row, {
+          status: 'not_found',
+          error: `No copy better than ${upgradeFrom ?? 'the current one'} yet; checking again next week`,
+          nextAttemptAt: new Date(Date.now() + 7 * 24 * 60 * 60_000),
+        })
+        return
+      }
 
       // Nothing found *because a source failed* is a retryable error, not a
       // genuine "nobody has it" -- don't fall back to the single or wait as
@@ -766,6 +859,7 @@ export function createDownloader(deps: DownloaderDeps) {
     planMissingSong,
     planAlbum,
     planCatalogAlbum,
+    planUpgrade,
 
     /** Starts the worker slots; requeues anything a previous process left mid-flight. */
     async start() {
