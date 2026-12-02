@@ -126,6 +126,12 @@ export function createUsenetSource(opts: {
       headers: { 'X-Api-Key': opts.prowlarrApiKey, Accept: 'application/json' },
       signal: AbortSignal.timeout(90_000),
     })
+    // Prowlarr answers a hostname that isn't in its Allowed Hosts with a bare 400.
+    if (res.status === 400 && (res.headers.get('content-type') ?? '').includes('html')) {
+      throw new Error(
+        "Prowlarr rejected the address -- use the server's IP, or add this hostname to Prowlarr's Allowed Hosts",
+      )
+    }
     if (!res.ok) throw new Error(`Prowlarr HTTP ${res.status}`)
     return (await res.json()) as T
   }
@@ -133,6 +139,11 @@ export function createUsenetSource(opts: {
   async function sabApi<T>(params: Record<string, string>): Promise<T> {
     const q = new URLSearchParams({ ...params, output: 'json', apikey: opts.sabnzbdApiKey })
     const res = await fetch(`${sab}/api?${q}`, { signal: AbortSignal.timeout(30_000) })
+    if (res.status === 403 && (await res.clone().text()).includes('Hostname verification')) {
+      throw new Error(
+        "SABnzbd rejected the hostname -- use the server's IP, or add it to SABnzbd's host_whitelist",
+      )
+    }
     if (!res.ok) throw new Error(`SABnzbd HTTP ${res.status}`)
     const body = (await res.json()) as T & { error?: string; status?: boolean }
     if (body.error) throw new Error(`SABnzbd: ${body.error}`)

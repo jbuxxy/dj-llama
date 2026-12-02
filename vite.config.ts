@@ -35,6 +35,8 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     setupFiles: ['./tests/setup.ts'],
+    // Isolates every run in a fresh database (see tests/global-db.ts).
+    globalSetup: ['./tests/global-db.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
     alias: { '@': path.resolve(__dirname, './src') },
     coverage: {

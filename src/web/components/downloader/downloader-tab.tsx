@@ -380,7 +380,10 @@ export function DownloaderTab({
                     id={panelId}
                     className="border-t border-border px-3 py-3 divide-y divide-border"
                   >
-                    <Row label="Prowlarr URL" help="e.g. http://piavpn:9696">
+                    <Row
+                      label="Prowlarr URL"
+                      help="e.g. http://192.168.1.10:9696 (an address in Prowlarr's Allowed Hosts)"
+                    >
                       <Input
                         value={prowlarrUrl}
                         onChange={(e) => setProwlarrUrl(e.target.value)}
@@ -396,7 +399,10 @@ export function DownloaderTab({
                         aria-label="Prowlarr API key"
                       />
                     </Row>
-                    <Row label="SABnzbd URL" help="e.g. http://piavpn:8085">
+                    <Row
+                      label="SABnzbd URL"
+                      help="e.g. http://192.168.1.10:8085 (an IP, or a host in SABnzbd's whitelist)"
+                    >
                       <Input
                         value={sabUrl}
                         onChange={(e) => setSabUrl(e.target.value)}
