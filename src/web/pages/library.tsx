@@ -72,7 +72,7 @@ function SummaryStrip({ data, loading }: { data?: LibrarySummary; loading: boole
       {tracked > 0 && (
         <div>
           <p className="text-xs text-muted mb-1.5">
-            Quality of the {tracked.toLocaleString()} songs DJ Llama has filed
+            Quality of the {tracked.toLocaleString()} songs DJ Llama knows about
           </p>
           <div className="flex h-2 rounded-full overflow-hidden bg-border" aria-hidden="true">
             {data.qualityBreakdown.map((q) => (
@@ -116,12 +116,14 @@ function RecentlyAdded({ items }: { items: RecentAddition[] }) {
           <li key={r.id} className="min-w-0">
             <RecentCover url={r.coverUrl} kind={r.kind} />
             <p className="mt-1.5 text-xs text-text truncate" title={r.title}>
-              {r.title}
+              {r.title.replace(/\s+-\s+single$/i, '')}
             </p>
             <p className="text-[11px] text-muted truncate">{r.artistName}</p>
             <p className="text-[11px] text-muted truncate">
-              {r.kind === 'album' ? `${r.fileCount} songs` : 'Song'} ·{' '}
-              {formatRelativeTime(r.completedAt)}
+              {r.kind === 'album'
+                ? `${r.fileCount} ${r.fileCount === 1 ? 'song' : 'songs'}`
+                : 'Song'}{' '}
+              · {formatRelativeTime(r.completedAt)}
             </p>
           </li>
         ))}

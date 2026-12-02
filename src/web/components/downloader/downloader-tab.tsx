@@ -216,14 +216,14 @@ export function DownloaderTab({
     <div className="space-y-4">
       <CollapsibleCard
         title="Built-In Downloader"
-        subtitle="Fetch missing songs directly instead of through Lidarr: the original album first, then the single."
+        subtitle="Fetch music directly instead of through Lidarr: missing playlist songs, album requests and approved recommendations."
         headerExtra={
           <Toggle checked={enabled} onChange={setEnabled} label="Enable built-in downloader" />
         }
       >
         <p className="text-xs text-muted">
-          While this is off, missing songs keep going to Lidarr as before. Turning it on sends new
-          missing songs from imported playlists here.
+          While this is on, your music folder is also the record of what you own. Turn it off and
+          everything goes back to Lidarr as before.
         </p>
       </CollapsibleCard>
 

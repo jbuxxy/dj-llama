@@ -20,7 +20,7 @@ export async function librarySummary(db: Database, userId: number) {
         WHERE (la.user_id IS NULL OR la.user_id = ${userId})) AS artists,
       (SELECT count(DISTINCT coalesce(album_mbid::text, source_artist_id || '::' || title_normalized))::int FROM library_albums WHERE ${ownedBy(userId)}) AS albums,
       (SELECT count(*)::int FROM library_tracks) AS tracks,
-      (SELECT count(*)::int FROM downloads WHERE status = 'imported' AND completed_at > now() - interval '7 days') AS added_this_week
+      (SELECT count(*)::int FROM downloads WHERE status = 'imported' AND replaces_path IS NULL AND completed_at > now() - interval '7 days') AS added_this_week
   `)
   const tiers = await db.execute(sql`
     SELECT coalesce(quality_tier, 'unknown') AS tier, count(*)::int AS n
@@ -130,6 +130,7 @@ export async function recentAdditions(db: Database, limit: number): Promise<Rece
       d.source, d.quality_tier, p.name AS playlist_name, d.completed_at
     FROM downloads d LEFT JOIN playlists p ON p.id = d.playlist_id
     WHERE d.status = 'imported' AND coalesce(jsonb_array_length(d.files), 0) > 0
+      AND d.replaces_path IS NULL -- upgrades replace music you had, they aren't new
     ORDER BY d.completed_at DESC
     LIMIT ${limit}
   `)
