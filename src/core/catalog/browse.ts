@@ -1,5 +1,12 @@
+import {
+  type BridgeAlbum,
+  type BridgeAlbumHit,
+  type BridgeSong,
+  bridge,
+} from '@/core/acquire/sources/youtube'
 import { fetchCatalog, getDeveloperToken } from '@/core/clients/apple-music'
 import { normalize } from '@/core/targets/playlist-match'
+import { parseCatalogId } from './ids'
 import { deezerGet } from './providers/deezer'
 
 // Browsing the music catalog for people: Search & Request, artist pages
@@ -43,11 +50,7 @@ export type BrowseTrack = {
 
 const STOREFRONT = 'us'
 
-/** "apple:123" -> ["apple", "123"]; anything else is not a catalog id. */
-export function parseCatalogId(id: string): ['apple' | 'deezer', string] | null {
-  const m = id.match(/^(apple|deezer):(\d+)$/)
-  return m ? [m[1] as 'apple' | 'deezer', m[2] as string] : null
-}
+export { parseCatalogId }
 
 // Apple appends the release type to EP and single titles.
 const cleanTitle = (t: string) => t.replace(/\s+-\s+(EP|Single)$/i, '')
@@ -218,102 +221,177 @@ function deezerAlbum(a: DzAlbum, artist?: DzArtist): BrowseAlbum {
 
 // --- Public API -------------------------------------------------------------
 
-/**
- * Who answers first. Apple (default) for what people click: Search and the
- * artist/album pages. Deezer for background work (scans, downloads), so the
- * free Apple Music token isn't worn out.
- */
-export type BrowseOptions = { prefer?: 'apple' | 'deezer' }
+/** Kept for callers' signatures; the order is always Apple, Deezer, YouTube Music. */
+export type BrowseOptions = Record<string, never>
 
-async function firstNonEmpty<T>(
-  apple: () => Promise<T>,
-  deezer: () => Promise<T>,
-  isEmpty: (v: T) => boolean,
-  opts?: BrowseOptions,
-): Promise<T> {
-  const [first, second, names] =
-    opts?.prefer === 'deezer'
-      ? [deezer, apple, ['Deezer', 'Apple Music']]
-      : [apple, deezer, ['Apple Music', 'Deezer']]
-  try {
-    const v = await first()
-    if (!isEmpty(v)) return v
-  } catch (err) {
-    console.warn(`[catalog] ${names[0]} lookup failed, trying ${names[1]}:`, (err as Error).message)
+type Step<T> = [name: string, run: () => Promise<T>]
+
+/**
+ * Apple Music first; Deezer, then YouTube Music, when it errors, comes back
+ * empty, or is sitting out a rate-limit cooldown (fails instantly then).
+ */
+async function firstNonEmpty<T>(steps: Step<T>[], isEmpty: (v: T) => boolean): Promise<T> {
+  let last: T | undefined
+  for (const [i, [name, run]] of steps.entries()) {
+    try {
+      const v = await run()
+      if (!isEmpty(v) || i === steps.length - 1) return v
+      last = v
+    } catch (err) {
+      // The cooldown is logged once where it starts (clients/apple-music.ts).
+      if ((err as Error).name !== 'AppleRateLimitedError') {
+        console.warn(`[catalog] ${name} lookup failed:`, (err as Error).message)
+      }
+      if (i === steps.length - 1) throw err
+    }
   }
-  return second()
+  return last as T
 }
+
+const ytAlbumHit = (a: BridgeAlbumHit): BrowseAlbum => ({
+  id: `youtube:${a.browseId}`,
+  title: a.title,
+  artistName: a.artists.join(', '),
+  releaseDate: a.year ?? undefined,
+  kind:
+    (a.type ?? '').toLowerCase() === 'single'
+      ? 'single'
+      : (a.type ?? '').toLowerCase() === 'ep'
+        ? 'ep'
+        : LIVE.test(a.title)
+          ? 'live'
+          : 'album',
+  coverUrl: (a as { coverUrl?: string }).coverUrl,
+})
 
 export async function searchCatalog(
   term: string,
-  opts?: BrowseOptions,
+  _opts?: BrowseOptions,
 ): Promise<{ artists: BrowseArtist[]; albums: BrowseAlbum[] }> {
   const q = encodeURIComponent(term)
-  return firstNonEmpty(
-    async () => {
-      const res = await apple<{
-        results?: { artists?: { data?: AmpArtist[] }; albums?: { data?: AmpAlbum[] } }
-      }>(`/search?types=artists,albums&limit=25&term=${q}`)
-      return {
-        artists: (res.results?.artists?.data ?? []).map(appleArtist),
-        albums: (res.results?.albums?.data ?? []).map(appleAlbum),
-      }
-    },
-    async () => {
-      const [ar, al] = await Promise.all([
-        deezer<{ data?: DzArtist[] }>(`/search/artist?limit=20&q=${q}`),
-        deezer<{ data?: DzAlbum[] }>(`/search/album?limit=25&q=${q}`),
-      ])
-      return {
-        artists: (ar.data ?? []).map(deezerArtist),
-        albums: (al.data ?? []).map((a) => deezerAlbum(a)),
-      }
-    },
+  return firstNonEmpty<{ artists: BrowseArtist[]; albums: BrowseAlbum[] }>(
+    [
+      [
+        'Apple Music',
+        async () => {
+          const res = await apple<{
+            results?: { artists?: { data?: AmpArtist[] }; albums?: { data?: AmpAlbum[] } }
+          }>(`/search?types=artists,albums&limit=25&term=${q}`)
+          return {
+            artists: (res.results?.artists?.data ?? []).map(appleArtist),
+            albums: (res.results?.albums?.data ?? []).map(appleAlbum),
+          }
+        },
+      ],
+      [
+        'Deezer',
+        async () => {
+          const [ar, al] = await Promise.all([
+            deezer<{ data?: DzArtist[] }>(`/search/artist?limit=20&q=${q}`),
+            deezer<{ data?: DzAlbum[] }>(`/search/album?limit=25&q=${q}`),
+          ])
+          return {
+            artists: (ar.data ?? []).map(deezerArtist),
+            albums: (al.data ?? []).map((a) => deezerAlbum(a)),
+          }
+        },
+      ],
+      // Albums only: the bridge has no artist search.
+      [
+        'YouTube Music',
+        async () => {
+          const res = await bridge<{ albums?: BridgeAlbumHit[] }>([
+            'search',
+            term,
+            '--kind',
+            'albums',
+            '--limit',
+            '20',
+          ])
+          return { artists: [], albums: (res.albums ?? []).map(ytAlbumHit) }
+        },
+      ],
+    ],
     (v) => v.artists.length === 0 && v.albums.length === 0,
-    opts,
   )
 }
 
 export async function searchSongs(term: string): Promise<BrowseTrack[]> {
   const q = encodeURIComponent(term)
-  return firstNonEmpty(
-    async () => {
-      const res = await apple<{ results?: { songs?: { data?: AmpSong[] } } }>(
-        `/search?types=songs&limit=25&term=${q}`,
-      )
-      const songs = res.results?.songs?.data ?? []
-      // Song results don't say whether their album is a compilation or a
-      // single; fetch those albums so the right one can be preferred.
-      const ids = [
-        ...new Set(
-          songs
-            .map((s) => s.attributes?.url?.match(/\/album\/[^/]+\/(\d+)/)?.[1])
-            .filter((x): x is string => !!x),
-        ),
-      ]
-      const albums = new Map<string, BrowseAlbum>()
-      if (ids.length > 0) {
-        const res2 = await apple<{ data?: AmpAlbum[] }>(
-          `/albums?ids=${ids.slice(0, 100).join(',')}`,
-        )
-        for (const a of res2.data ?? []) albums.set(`apple:${a.id}`, appleAlbum(a))
-      }
-      return songs.map((s) => {
-        const t = appleTrack(s)
-        return t.album ? { ...t, album: albums.get(t.album.id) ?? t.album } : t
-      })
-    },
-    async () => {
-      const res = await deezer<{ data?: DzTrack[] }>(`/search/track?limit=25&q=${q}`)
-      return (res.data ?? []).map((t) => ({
-        id: `deezer:${t.id}`,
-        title: t.title,
-        artistName: t.artist?.name ?? '',
-        isrc: t.isrc,
-        durationMs: t.duration ? t.duration * 1000 : undefined,
-        album: t.album ? deezerAlbum(t.album, t.artist) : undefined,
-      }))
-    },
+  return firstNonEmpty<BrowseTrack[]>(
+    [
+      [
+        'Apple Music',
+        async () => {
+          const res = await apple<{ results?: { songs?: { data?: AmpSong[] } } }>(
+            `/search?types=songs&limit=25&term=${q}`,
+          )
+          const songs = res.results?.songs?.data ?? []
+          // Song results don't say whether their album is a compilation or a
+          // single; fetch those albums so the right one can be preferred.
+          const ids = [
+            ...new Set(
+              songs
+                .map((s) => s.attributes?.url?.match(/\/album\/[^/]+\/(\d+)/)?.[1])
+                .filter((x): x is string => !!x),
+            ),
+          ]
+          const albums = new Map<string, BrowseAlbum>()
+          if (ids.length > 0) {
+            const res2 = await apple<{ data?: AmpAlbum[] }>(
+              `/albums?ids=${ids.slice(0, 100).join(',')}`,
+            )
+            for (const a of res2.data ?? []) albums.set(`apple:${a.id}`, appleAlbum(a))
+          }
+          return songs.map((s) => {
+            const t = appleTrack(s)
+            return t.album ? { ...t, album: albums.get(t.album.id) ?? t.album } : t
+          })
+        },
+      ],
+      [
+        'Deezer',
+        async () => {
+          const res = await deezer<{ data?: DzTrack[] }>(`/search/track?limit=25&q=${q}`)
+          return (res.data ?? []).map((t) => ({
+            id: `deezer:${t.id}`,
+            title: t.title,
+            artistName: t.artist?.name ?? '',
+            isrc: t.isrc,
+            durationMs: t.duration ? t.duration * 1000 : undefined,
+            album: t.album ? deezerAlbum(t.album, t.artist) : undefined,
+          }))
+        },
+      ],
+      [
+        'YouTube Music',
+        async () => {
+          const res = await bridge<{ songs?: BridgeSong[] }>([
+            'search',
+            term,
+            '--kind',
+            'songs',
+            '--limit',
+            '20',
+          ])
+          return (res.songs ?? []).map((t) => ({
+            id: `youtube:${t.videoId}`,
+            title: t.title,
+            artistName: t.artists.join(', '),
+            durationMs: t.durationSeconds ? t.durationSeconds * 1000 : undefined,
+            album: t.albumId
+              ? {
+                  id: `youtube:${t.albumId}`,
+                  title: t.albumTitle ?? '',
+                  artistName: t.artists.join(', '),
+                  kind: 'album' as const,
+                  coverUrl: t.coverUrl ?? undefined,
+                }
+              : undefined,
+          }))
+        },
+      ],
+    ],
     (v) => v.length === 0,
   )
 }
@@ -325,6 +403,8 @@ export async function getArtist(
   const parsed = parseCatalogId(id)
   if (!parsed) return null
   const [provider, raw] = parsed
+  // YouTube Music artists (no discography in the bridge) aren't browsable.
+  if (provider === 'youtube') return null
   if (provider === 'apple') {
     const res = await apple<{ data?: AmpArtist[] }>(`/artists/${raw}`)
     const a = res.data?.[0]
@@ -360,6 +440,29 @@ export async function getAlbum(
     const album = appleAlbum(a)
     return { album, tracks: (a.relationships?.tracks?.data ?? []).map((s) => appleTrack(s, album)) }
   }
+  if (provider === 'youtube') {
+    const a = await bridge<BridgeAlbum>(['album', raw])
+    const album: BrowseAlbum = {
+      id,
+      title: a.title,
+      artistName: a.artists.join(', '),
+      releaseDate: a.year ?? undefined,
+      kind: LIVE.test(a.title) ? 'live' : 'album',
+      trackCount: a.tracks.length,
+      coverUrl: a.coverUrl ?? undefined,
+    }
+    return {
+      album,
+      tracks: a.tracks.map((t, i) => ({
+        id: `youtube:${t.videoId}`,
+        title: t.title,
+        artistName: t.artists.join(', ') || album.artistName,
+        durationMs: t.durationSeconds ? t.durationSeconds * 1000 : undefined,
+        trackNumber: t.trackNumber ?? i + 1,
+        album,
+      })),
+    }
+  }
   const a = await deezer<DzAlbum>(`/album/${raw}`)
   const album = deezerAlbum(a)
   return {
@@ -383,25 +486,35 @@ export async function getAlbum(
  */
 export async function findArtistByName(
   name: string,
-  opts?: BrowseOptions,
+  _opts?: BrowseOptions,
 ): Promise<BrowseArtist | null> {
   const want = normalize(name)
-  const { artists } = await searchCatalog(name, opts)
+  const { artists } = await searchCatalog(name)
   return artists.find((a) => normalize(a.name) === want) ?? null
 }
 
 /** One album by artist and title (requests made before catalog ids). */
+const VARIANT =
+  /\b(remix(es|ed)?|live|acoustic|instrumentals?|karaoke|a cappella|sped up|slowed|demos?|commentary)\b/i
+
 export async function findAlbum(
   artistName: string,
   title: string,
-  opts?: BrowseOptions,
+  _opts?: BrowseOptions,
 ): Promise<BrowseAlbum | null> {
-  const { albums } = await searchCatalog(`${artistName} ${title}`, opts)
+  const { albums } = await searchCatalog(`${artistName} ${title}`)
   const a = normalize(artistName)
   const t = normalize(cleanTitle(title))
   return (
     albums.find((x) => normalize(x.artistName) === a && normalize(x.title) === t) ??
-    albums.find((x) => normalize(x.artistName) === a && normalize(x.title).startsWith(t)) ??
+    // "Title (Deluxe Edition)" is the same record; "Title (Remixes)",
+    // "(Live)", "(Acoustic)"... are not.
+    albums.find(
+      (x) =>
+        normalize(x.artistName) === a &&
+        normalize(x.title).startsWith(t) &&
+        !VARIANT.test(x.title.slice(cleanTitle(title).length)),
+    ) ??
     null
   )
 }

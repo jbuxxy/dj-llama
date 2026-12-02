@@ -1,3 +1,4 @@
+import { isCatalogId } from '@/core/catalog/ids'
 // One path for sending an artist or album to the destination targets
 // (Lidarr today). Manual approve, bulk approve, auto-approve, requests and
 // playlist-import auto-requests all go through dispatchToTargets, so job
@@ -108,7 +109,7 @@ export async function dispatchToTargets(
   // Discover picks albums from Apple Music and keeps its catalog id where a
   // release-group MBID used to go ("apple:123"); name it as a catalog album.
   const item: DispatchItem =
-    rawItem.kind === 'album' && /^(apple|deezer):\d+$/.test(rawItem.releaseGroupMbid)
+    rawItem.kind === 'album' && isCatalogId(rawItem.releaseGroupMbid)
       ? { ...rawItem, catalogAlbumId: rawItem.releaseGroupMbid, releaseGroupMbid: '' }
       : rawItem
   const capability = item.kind === 'artist' ? 'addArtist' : 'addAlbum'

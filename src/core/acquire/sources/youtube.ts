@@ -21,7 +21,7 @@ const DURATION_TOLERANCE_S = 3
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000
 const queue = new PQueue({ concurrency: 2 })
 
-type BridgeSong = {
+export type BridgeSong = {
   videoId: string
   title: string
   artists: string[]
@@ -32,14 +32,14 @@ type BridgeSong = {
   trackNumber?: number | null
   coverUrl?: string | null
 }
-type BridgeAlbumHit = {
+export type BridgeAlbumHit = {
   browseId: string
   title: string
   artists: string[]
   type?: string
   year?: string
 }
-type BridgeAlbum = {
+export type BridgeAlbum = {
   title: string
   artists: string[]
   year?: string
@@ -47,7 +47,8 @@ type BridgeAlbum = {
   tracks: BridgeSong[]
 }
 
-function bridge<T>(args: string[]): Promise<T> {
+/** One call to the ytmusicapi bridge (also the catalog's YouTube Music fallback). */
+export function bridge<T>(args: string[]): Promise<T> {
   return queue.add(
     () =>
       new Promise<T>((resolve, reject) => {

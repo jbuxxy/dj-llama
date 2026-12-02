@@ -1,3 +1,4 @@
+import { isCatalogId } from '@/core/catalog/ids'
 import { type AudiodbClient, RateLimitedError } from '@/core/clients/audiodb'
 import { extractImages, type ImageEntry } from '@/core/clients/image-utils'
 import type {
@@ -894,7 +895,6 @@ export function mergeTrackResolutions(resolutions: ResolvedArtist[]): ResolvedAr
   return [...byKey.values()]
 }
 
-const CATALOG_ID = /^(apple|deezer):\d+$/
 const NOT_STUDIO_TITLE =
   /\blive (at|from|in|on)\b|\(live\b|\bunplugged\b|\bgreatest hits\b|\bbest of\b|\bthe essential\b|\bcollection\b|\banthology\b|\boriginal album classics\b/i
 
@@ -912,7 +912,7 @@ export async function albumsFromCatalog<T extends ResolvedArtist>(
   return Promise.all(
     resolved.map(async (r) => {
       const title = r.suggestedAlbum?.title
-      if (!title || CATALOG_ID.test(r.releaseGroupMbid ?? r.suggestedAlbum?.releaseGroupId ?? '')) {
+      if (!title || isCatalogId(r.releaseGroupMbid ?? r.suggestedAlbum?.releaseGroupId ?? '')) {
         return r
       }
       const hit = await catalog.findAlbum(r.name, title).catch(() => null)

@@ -35,7 +35,10 @@ export function createCatalog(providers: CatalogProvider[]) {
 
   function markFailed(id: CatalogProviderId, err: unknown) {
     health.set(id, { ok: false, lastError: errMsg(err), lastErrorAt: new Date() })
-    console.warn(`[catalog] ${id} failed:`, errMsg(err))
+    // Apple's rate-limit cooldown is logged once where it starts.
+    if ((err as Error)?.name !== 'AppleRateLimitedError') {
+      console.warn(`[catalog] ${id} failed:`, errMsg(err))
+    }
   }
 
   async function resolveWith(

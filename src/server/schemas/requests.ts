@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { CATALOG_ID_RE } from '@/core/catalog/ids'
 import { stripControlChars } from '@/core/text/strip-control-chars'
 import { MBID_RE } from '@/core/validation'
 import { idParamSchema } from './validator'
@@ -16,7 +17,7 @@ export const searchRequestQuerySchema = z.object({
     .pipe(z.string().min(1).max(200)),
 })
 
-const catalogIdSchema = z.string().regex(/^(apple|deezer):\d+$/)
+const catalogIdSchema = z.string().regex(CATALOG_ID_RE)
 
 // Search & Request names things by catalog id ("apple:123"); Discover picks
 // and older clients by MusicBrainz id. Either identifies the subject.

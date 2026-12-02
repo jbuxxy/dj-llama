@@ -1,8 +1,7 @@
 import { type Context, Hono } from 'hono'
 import { envConfig } from '@/config/env'
 import { albumCoverUrl } from '@/core/catalog/cover'
-
-const isCatalogId = (id: string) => /^(apple|deezer):\d+$/.test(id)
+import { isCatalogId } from '@/core/catalog/ids'
 
 import { decryptChannelSecrets, safeCompare } from '@/core/crypto'
 import { activityTracker } from '@/core/jobs/activity'

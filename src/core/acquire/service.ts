@@ -9,6 +9,7 @@ import {
 import { artistCreditMatches } from '@/core/catalog/match'
 import { createAppleCatalogProvider } from '@/core/catalog/providers/apple'
 import { createDeezerCatalogProvider } from '@/core/catalog/providers/deezer'
+import { createYoutubeCatalogProvider } from '@/core/catalog/providers/youtube'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { createPlexClient } from '@/core/clients/plex'
 import { createDownloaderTarget } from '@/core/targets/downloader'
@@ -53,14 +54,15 @@ export function createDownloaderService(deps: {
   /** Re-run an imported playlist so newly downloaded songs get added to it. */
   resyncPlaylist: (playlistId: number) => Promise<void>
 }) {
-  // Background work (downloads, follows, song requests) asks Deezer first so
-  // the free Apple Music token is kept for what people click; Apple is the
-  // backup. Song Identify, a person waiting, asks Apple first.
-  const catalog = createCatalog([createDeezerCatalogProvider(), createAppleCatalogProvider()])
-  const interactiveCatalog = createCatalog([
+  // Apple Music first (the best data); Deezer, then YouTube Music, answer
+  // whenever Apple errors, has nothing, or is sitting out a rate-limit
+  // cooldown (clients/apple-music.ts).
+  const catalog = createCatalog([
     createAppleCatalogProvider(),
     createDeezerCatalogProvider(),
+    createYoutubeCatalogProvider(),
   ])
+  const interactiveCatalog = catalog
   const sourceHealth = createSourceHealth()
 
   // Source instances hold sessions (Deezer login); rebuild only when their
@@ -299,7 +301,7 @@ export function createDownloaderService(deps: {
     // From Apple Music (Deezer when Apple has nothing): studio albums and
     // EPs; an artist with only singles (common for new acts) gets those.
     async studioAlbums(artist) {
-      const id = artist.catalogId ?? (await findArtistByName(artist.name, { prefer: 'deezer' }))?.id
+      const id = artist.catalogId ?? (await findArtistByName(artist.name))?.id
       if (!id) return []
       const releases = (await getCatalogArtist(id))?.albums ?? []
       const pick = (kinds: string[]) =>

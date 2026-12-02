@@ -116,18 +116,41 @@ type AmpPlaylistResponse = {
   errors?: Array<{ detail?: string; title?: string }>
 }
 
-// Apple's web catalog answers 429 when hit with dozens of requests at once
-// (a Discover scan checking ~200 album picks did exactly that). Every caller
-// -- scans, Search, the downloader, playlist import -- shares this gate:
-// a few requests in flight, a steady pace, and a back-off-and-retry on 429.
+// Apple doesn't publish its rate limit, and for the free web-player token
+// it's strict: a burst of a few hundred lookups got this IP refused for
+// hours (2026-12-02). So: a steady pace, and at the first 429 Apple sits
+// out a cooldown (10 min, doubling while it keeps refusing, up to 2 h)
+// instead of being retried into a longer block. While it sits out, every
+// call fails fast with AppleRateLimitedError and callers use their fallback
+// (Deezer, then YouTube Music). Shared by everything that asks Apple.
 const catalogQueue = new PQueue({ concurrency: 3, interval: 1000, intervalCap: 4 })
-const RETRIES = 4
+const COOLDOWN_START_MS = 10 * 60_000
+const COOLDOWN_MAX_MS = 2 * 60 * 60_000
+let cooldownUntil = 0
+let cooldownMs = COOLDOWN_START_MS
+
+export class AppleRateLimitedError extends Error {
+  constructor(until: number) {
+    super(
+      `Apple Music is rate-limiting requests; using fallbacks until ${new Date(until).toLocaleTimeString()}`,
+    )
+    this.name = 'AppleRateLimitedError'
+  }
+}
+
+/** When Apple Music is sitting out a rate-limit cooldown, until when (ms); else null. */
+export function appleCooldownUntil(): number | null {
+  return Date.now() < cooldownUntil ? cooldownUntil : null
+}
 
 export function fetchCatalog<T>(path: string, token: string): Promise<T> {
+  if (Date.now() < cooldownUntil) return Promise.reject(new AppleRateLimitedError(cooldownUntil))
   return catalogQueue.add(() => fetchCatalogNow<T>(path, token)) as Promise<T>
 }
 
 async function fetchCatalogNow<T>(path: string, token: string, attempt = 0): Promise<T> {
+  // Queued calls behind the 429 that started a cooldown fail fast too.
+  if (Date.now() < cooldownUntil) throw new AppleRateLimitedError(cooldownUntil)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 15_000)
   let res: Response
@@ -139,11 +162,18 @@ async function fetchCatalogNow<T>(path: string, token: string, attempt = 0): Pro
   } finally {
     clearTimeout(timer)
   }
-  if ((res.status === 429 || res.status >= 500) && attempt < RETRIES) {
-    const retryAfter = Number(res.headers.get('retry-after'))
-    const waitMs =
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt
-    await new Promise((r) => setTimeout(r, Math.min(waitMs, 15_000)))
+  if (res.status === 429) {
+    cooldownUntil = Date.now() + cooldownMs
+    console.warn(
+      `[apple-music] rate limited; using fallbacks for ${Math.round(cooldownMs / 60_000)} min`,
+    )
+    cooldownMs = Math.min(cooldownMs * 2, COOLDOWN_MAX_MS)
+    throw new AppleRateLimitedError(cooldownUntil)
+  }
+  // A passing request after a cooldown resets it.
+  cooldownMs = COOLDOWN_START_MS
+  if (res.status >= 500 && attempt < 2) {
+    await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt))
     return fetchCatalogNow<T>(path, token, attempt + 1)
   }
   if (!res.ok) {

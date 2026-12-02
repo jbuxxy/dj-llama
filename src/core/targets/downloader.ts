@@ -1,3 +1,4 @@
+import { isCatalogId } from '@/core/catalog/ids'
 import { errMsg } from '@/core/validation'
 import type { DestinationTarget, TargetAddOptions, TargetResult } from './types'
 
@@ -60,7 +61,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
         requestId: options?.requestId,
         requestedByUserId: options?.userId,
       }
-      const res = /^(apple|deezer):/.test(id)
+      const res = isCatalogId(id)
         ? await deps.planCatalogAlbum({ ...ctx, catalogAlbumId: id })
         : await deps.planAlbum({ ...ctx, artistName: artist.name, releaseGroupMbid: id })
       if (res.outcome === 'queued' || res.outcome === 'already-queued') {
