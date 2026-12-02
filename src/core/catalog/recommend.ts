@@ -5,6 +5,9 @@ import { findAlbum, findArtistByName, getArtist } from './browse'
 const EDITION =
   /\b(deluxe|extended|expanded|anniversary|remaster(ed)?|edition|bonus|reissue|super deluxe)\b/i
 
+// Scans run in the background: Deezer first, Apple Music as the backup.
+const BACKGROUND = { prefer: 'deezer' as const }
+
 /**
  * Discover's album picks from the music catalog (Apple Music first, Deezer
  * when Apple has nothing): real, downloadable releases with their covers.
@@ -12,14 +15,14 @@ const EDITION =
 export function createAlbumCatalog(): AlbumCatalog {
   return {
     async findAlbum(artistName, title) {
-      const a = await findAlbum(artistName, title)
+      const a = await findAlbum(artistName, title, BACKGROUND)
       return a ? toPick(a) : null
     },
 
     // The artist's newest studio album that's already out, preferring the
     // plain edition over deluxe/extended versions of the same record.
     async newestStudioAlbum(artistName) {
-      const artist = await findArtistByName(artistName)
+      const artist = await findArtistByName(artistName, BACKGROUND)
       if (!artist) return null
       const found = await getArtist(artist.id)
       const today = new Date().toISOString().slice(0, 10)

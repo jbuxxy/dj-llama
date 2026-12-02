@@ -28,7 +28,7 @@ const mockOwned = vi.mocked(findOwnedAlbumsByName)
 /** A downloader service whose catalog resolves songs to this original album. */
 function catalogWith(originalAlbum: Record<string, unknown> | null) {
   const resolveRecording = vi.fn(async () => (originalAlbum ? { originalAlbum } : null))
-  return { svc: { catalog: { resolveRecording } } as never, resolveRecording }
+  return { svc: { interactiveCatalog: { resolveRecording } } as never, resolveRecording }
 }
 
 const TOKEN = 'identify-test-token'

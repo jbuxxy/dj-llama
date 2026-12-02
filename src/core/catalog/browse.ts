@@ -1,5 +1,6 @@
 import { fetchCatalog, getDeveloperToken } from '@/core/clients/apple-music'
 import { normalize } from '@/core/targets/playlist-match'
+import { deezerGet } from './providers/deezer'
 
 // Browsing the music catalog for people: Search & Request, artist pages
 // (discography) and album pages. Apple Music answers first -- the most
@@ -181,13 +182,7 @@ type DzTrack = {
   album?: DzAlbum
 }
 
-async function deezer<T>(path: string): Promise<T> {
-  const res = await fetch(`https://api.deezer.com${path}`, { signal: AbortSignal.timeout(15_000) })
-  if (!res.ok) throw new Error(`Deezer returned ${res.status}`)
-  const body = (await res.json()) as T & { error?: { message?: string } }
-  if (body.error) throw new Error(`Deezer: ${body.error.message ?? 'error'}`)
-  return body
-}
+const deezer = <T>(path: string) => deezerGet<T>(path)
 
 function deezerArtist(a: DzArtist): BrowseArtist {
   return { id: `deezer:${a.id}`, name: a.name, genres: [], imageUrl: a.picture_xl ?? a.picture_big }
@@ -204,7 +199,9 @@ function deezerAlbum(a: DzAlbum, artist?: DzArtist): BrowseAlbum {
     releaseDate: a.release_date,
     kind:
       t === 'compile' ||
-      /\b(greatest hits|best of|collection|anthology|the essential)\b/i.test(a.title)
+      /^(the )?hits$|\b(greatest hits|hits collection|very best|best of|collection|anthology|the essential|retrospective|definitive)\b|\b\d+ (greatest )?hits\b/i.test(
+        a.title,
+      )
         ? 'compilation'
         : t === 'ep'
           ? 'ep'
@@ -221,23 +218,35 @@ function deezerAlbum(a: DzAlbum, artist?: DzArtist): BrowseAlbum {
 
 // --- Public API -------------------------------------------------------------
 
-/** Apple first; Deezer when Apple errors or comes back empty. */
+/**
+ * Who answers first. Apple (default) for what people click: Search and the
+ * artist/album pages. Deezer for background work (scans, downloads), so the
+ * free Apple Music token isn't worn out.
+ */
+export type BrowseOptions = { prefer?: 'apple' | 'deezer' }
+
 async function firstNonEmpty<T>(
-  primary: () => Promise<T>,
-  fallback: () => Promise<T>,
+  apple: () => Promise<T>,
+  deezer: () => Promise<T>,
   isEmpty: (v: T) => boolean,
+  opts?: BrowseOptions,
 ): Promise<T> {
+  const [first, second, names] =
+    opts?.prefer === 'deezer'
+      ? [deezer, apple, ['Deezer', 'Apple Music']]
+      : [apple, deezer, ['Apple Music', 'Deezer']]
   try {
-    const v = await primary()
+    const v = await first()
     if (!isEmpty(v)) return v
   } catch (err) {
-    console.warn('[catalog] Apple Music lookup failed, trying Deezer:', (err as Error).message)
+    console.warn(`[catalog] ${names[0]} lookup failed, trying ${names[1]}:`, (err as Error).message)
   }
-  return fallback()
+  return second()
 }
 
 export async function searchCatalog(
   term: string,
+  opts?: BrowseOptions,
 ): Promise<{ artists: BrowseArtist[]; albums: BrowseAlbum[] }> {
   const q = encodeURIComponent(term)
   return firstNonEmpty(
@@ -261,6 +270,7 @@ export async function searchCatalog(
       }
     },
     (v) => v.artists.length === 0 && v.albums.length === 0,
+    opts,
   )
 }
 
@@ -371,15 +381,22 @@ export async function getAlbum(
  * The catalog artist with exactly this name (pages linked from places that
  * only know a name or a MusicBrainz id, like Discover picks).
  */
-export async function findArtistByName(name: string): Promise<BrowseArtist | null> {
+export async function findArtistByName(
+  name: string,
+  opts?: BrowseOptions,
+): Promise<BrowseArtist | null> {
   const want = normalize(name)
-  const { artists } = await searchCatalog(name)
+  const { artists } = await searchCatalog(name, opts)
   return artists.find((a) => normalize(a.name) === want) ?? null
 }
 
 /** One album by artist and title (requests made before catalog ids). */
-export async function findAlbum(artistName: string, title: string): Promise<BrowseAlbum | null> {
-  const { albums } = await searchCatalog(`${artistName} ${title}`)
+export async function findAlbum(
+  artistName: string,
+  title: string,
+  opts?: BrowseOptions,
+): Promise<BrowseAlbum | null> {
+  const { albums } = await searchCatalog(`${artistName} ${title}`, opts)
   const a = normalize(artistName)
   const t = normalize(cleanTitle(title))
   return (

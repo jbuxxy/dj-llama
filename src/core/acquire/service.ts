@@ -8,6 +8,7 @@ import {
 } from '@/core/catalog/browse'
 import { artistCreditMatches } from '@/core/catalog/match'
 import { createAppleCatalogProvider } from '@/core/catalog/providers/apple'
+import { createDeezerCatalogProvider } from '@/core/catalog/providers/deezer'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { createPlexClient } from '@/core/clients/plex'
 import { createDownloaderTarget } from '@/core/targets/downloader'
@@ -52,7 +53,14 @@ export function createDownloaderService(deps: {
   /** Re-run an imported playlist so newly downloaded songs get added to it. */
   resyncPlaylist: (playlistId: number) => Promise<void>
 }) {
-  const catalog = createCatalog([createAppleCatalogProvider()])
+  // Background work (downloads, follows, song requests) asks Deezer first so
+  // the free Apple Music token is kept for what people click; Apple is the
+  // backup. Song Identify, a person waiting, asks Apple first.
+  const catalog = createCatalog([createDeezerCatalogProvider(), createAppleCatalogProvider()])
+  const interactiveCatalog = createCatalog([
+    createAppleCatalogProvider(),
+    createDeezerCatalogProvider(),
+  ])
   const sourceHealth = createSourceHealth()
 
   // Source instances hold sessions (Deezer login); rebuild only when their
@@ -291,7 +299,7 @@ export function createDownloaderService(deps: {
     // From Apple Music (Deezer when Apple has nothing): studio albums and
     // EPs; an artist with only singles (common for new acts) gets those.
     async studioAlbums(artist) {
-      const id = artist.catalogId ?? (await findArtistByName(artist.name))?.id
+      const id = artist.catalogId ?? (await findArtistByName(artist.name, { prefer: 'deezer' }))?.id
       if (!id) return []
       const releases = (await getCatalogArtist(id))?.albums ?? []
       const pick = (kinds: string[]) =>
@@ -392,6 +400,7 @@ export function createDownloaderService(deps: {
   return {
     downloader,
     catalog,
+    interactiveCatalog,
     /** Request target used instead of Lidarr while the downloader is on. */
     target,
 

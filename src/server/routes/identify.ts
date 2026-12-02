@@ -63,7 +63,7 @@ export function identifyRoutes(deps: AppDependencies) {
 
     // The album the song first appeared on, from Apple Music (by ISRC when
     // Shazam has one) -- the same choice the downloader makes.
-    const resolved = await deps.downloaderService?.catalog
+    const resolved = await deps.downloaderService?.interactiveCatalog
       .resolveRecording({ artistName: identified.artist, title: identified.title })
       .catch(() => null)
     const album = resolved?.originalAlbum
