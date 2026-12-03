@@ -397,8 +397,11 @@ async function cancelRequestInTargets(
     }
     const result =
       request.kind === 'artist'
-        ? await target.removeArtist?.(action.externalId, { deleteFiles: false })
-        : await target.unmonitorAlbum?.(action.externalId)
+        ? await target.removeArtist?.(action.externalId, {
+            deleteFiles: false,
+            requestId: request.id,
+          })
+        : await target.unmonitorAlbum?.(action.externalId, { requestId: request.id })
     if (!result) {
       return { success: false, error: `Target "${targetKey}" does not support cancellation` }
     }

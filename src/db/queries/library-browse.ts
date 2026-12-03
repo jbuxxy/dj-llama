@@ -128,12 +128,19 @@ export type RecentAddition = {
   completedAt: string
 }
 
-/** What the downloader recently brought in -- newest first, one card per fetch. */
-export async function recentAdditions(db: Database, limit: number): Promise<RecentAddition[]> {
+/**
+ * What the downloader recently brought in -- newest first, one card per fetch.
+ * The playlist that asked for it is named only to that playlist's owner.
+ */
+export async function recentAdditions(
+  db: Database,
+  userId: number,
+  limit: number,
+): Promise<RecentAddition[]> {
   const res = await db.execute(sql`
     SELECT d.id, d.kind, coalesce(d.album_title, d.title) AS title, d.title AS track_title, d.artist_name,
       coalesce(d.catalog->'album'->>'coverUrl', d.catalog->>'coverUrl') AS cover_url, coalesce(jsonb_array_length(d.files), 0)::int AS file_count,
-      d.source, d.quality_tier, p.name AS playlist_name, d.completed_at
+      d.source, d.quality_tier, CASE WHEN p.user_id = ${userId} THEN p.name END AS playlist_name, d.completed_at
     FROM downloads d LEFT JOIN playlists p ON p.id = d.playlist_id
     WHERE d.status = 'imported' AND coalesce(jsonb_array_length(d.files), 0) > 0
       AND d.replaces_path IS NULL -- upgrades replace music you had, they aren't new

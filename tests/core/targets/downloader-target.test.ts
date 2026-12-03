@@ -22,6 +22,7 @@ function deps() {
     unfollow: vi.fn(async () => {}),
     cancelDownload: vi.fn(async () => {}),
     cancelArtistDownloads: vi.fn(async () => 2),
+    otherArtistRequestOpen: vi.fn(async () => false),
     testConnection: vi.fn(),
   }
 }
@@ -77,15 +78,35 @@ describe('downloader request target', () => {
   it('cancels: an album by download id, an artist by unfollowing and stopping its downloads', async () => {
     const d = deps()
     const t = createDownloaderTarget(d)
-    await t.unmonitorAlbum?.(12)
-    expect(d.cancelDownload).toHaveBeenCalledWith(12)
-    await t.removeArtist?.(`artist:${MBID}|Artist`)
+    await t.unmonitorAlbum?.(12, { requestId: 5 })
+    expect(d.cancelDownload).toHaveBeenCalledWith(12, 5)
+    await t.removeArtist?.(`artist:${MBID}|Artist`, { requestId: 5 })
     expect(d.unfollow).toHaveBeenCalledWith(MBID)
-    expect(d.cancelArtistDownloads).toHaveBeenCalledWith({ mbid: MBID, name: 'Artist' })
+    expect(d.cancelArtistDownloads).toHaveBeenCalledWith({
+      mbid: MBID,
+      name: 'Artist',
+      requestId: 5,
+    })
     // An artist from Search (no MusicBrainz id).
     await t.removeArtist?.('artist:apple:657515|Radiohead')
     expect(d.unfollow).toHaveBeenCalledWith('apple:657515')
-    expect(d.cancelArtistDownloads).toHaveBeenCalledWith({ mbid: undefined, name: 'Radiohead' })
+    expect(d.cancelArtistDownloads).toHaveBeenCalledWith({
+      mbid: undefined,
+      name: 'Radiohead',
+      requestId: undefined,
+    })
+  })
+
+  it("leaves the follow and downloads alone while someone else's request wants the artist", async () => {
+    const d = deps()
+    d.otherArtistRequestOpen = vi.fn(async () => true)
+    const res = await createDownloaderTarget(d).removeArtist?.(`artist:${MBID}|Artist`, {
+      requestId: 5,
+    })
+    expect(res?.success).toBe(true)
+    expect(d.otherArtistRequestOpen).toHaveBeenCalledWith('Artist', 5)
+    expect(d.unfollow).not.toHaveBeenCalled()
+    expect(d.cancelArtistDownloads).not.toHaveBeenCalled()
   })
 })
 

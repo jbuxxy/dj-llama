@@ -41,7 +41,7 @@ export function libraryBrowseRoutes(deps: AppDependencies) {
   router.get('/api/v1/library/browse/recent', zQuery(recentQuery), async (c) => {
     const userId = c.get('userId')
     if (!userId) return notAuthenticated(c)
-    return c.json(await recentAdditions(deps.db, c.req.valid('query').limit))
+    return c.json(await recentAdditions(deps.db, userId, c.req.valid('query').limit))
   })
 
   return router

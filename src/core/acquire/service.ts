@@ -17,13 +17,14 @@ import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
 import {
   cancelArtistDownloads,
-  cancelDownload,
+  cancelDownloadForRequest,
   type DownloadRow,
   followArtist,
   listFollowedArtists,
   listUpgradeCandidates,
   markFollowChecked,
   markUpgradeChecked,
+  otherArtistRequestOpen,
   unfollowArtist,
 } from '@/db/queries/downloads'
 import { getSettings } from '@/db/queries/settings'
@@ -313,8 +314,9 @@ export function createDownloaderService(deps: {
     },
     follow: (artist, userId) => followArtist(deps.db, artist, userId),
     unfollow: (key) => unfollowArtist(deps.db, key),
-    cancelDownload: (id) => cancelDownload(deps.db, id),
+    cancelDownload: (id, requestId) => cancelDownloadForRequest(deps.db, id, requestId),
     cancelArtistDownloads: (artist) => cancelArtistDownloads(deps.db, artist),
+    otherArtistRequestOpen: (name, requestId) => otherArtistRequestOpen(deps.db, name, requestId),
     async testConnection() {
       const results = Object.values(await testSourcesNow())
       const ok = results.filter((r) => r.success).length

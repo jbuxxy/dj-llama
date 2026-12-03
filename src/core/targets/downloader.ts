@@ -35,9 +35,18 @@ export type DownloaderTargetDeps = {
   studioAlbums: (artist: ArtistRef) => Promise<Array<{ catalogAlbumId: string; title: string }>>
   follow: (artist: ArtistRef, userId?: number) => Promise<void>
   unfollow: (key: string) => Promise<void>
-  /** Stop downloads: one by id, or every pending one for an artist. */
-  cancelDownload: (id: number) => Promise<void>
-  cancelArtistDownloads: (artist: { mbid?: string; name: string }) => Promise<number>
+  /**
+   * A request was cancelled: stop its download(s). Anything another open
+   * request still wants keeps going (one user can't cancel another's).
+   */
+  cancelDownload: (id: number, requestId?: number) => Promise<unknown>
+  cancelArtistDownloads: (artist: {
+    mbid?: string
+    name: string
+    requestId?: number
+  }) => Promise<number>
+  /** Another open whole-artist request for this artist exists. */
+  otherArtistRequestOpen: (name: string, requestId?: number) => Promise<boolean>
   testConnection: () => Promise<{ success: boolean; message: string }>
 }
 
@@ -154,16 +163,22 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
       }
     },
 
-    async removeArtist(externalId) {
+    async removeArtist(externalId, options) {
       // "artist:<mbid, catalog id or name>|<name>" (older rows: "artist:<mbid>").
       const [key = '', name = ''] = String(externalId)
         .replace(/^artist:/, '')
         .split('|')
       const isMbid = /^[0-9a-f-]{36}$/i.test(key)
+      const requestId = options?.requestId
+      // Someone else still wants this artist: leave the follow and downloads alone.
+      if (await deps.otherArtistRequestOpen(name || key, requestId)) {
+        return { success: true, targetType: 'downloader', targetId: 0 }
+      }
       await deps.unfollow(isMbid || key.includes(':') ? key : `name:${key.toLowerCase()}`)
       const n = await deps.cancelArtistDownloads({
         mbid: isMbid ? key : undefined,
         name: name || key,
+        requestId,
       })
       return {
         success: true,
@@ -173,9 +188,9 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
       }
     },
 
-    async unmonitorAlbum(externalId) {
+    async unmonitorAlbum(externalId, options) {
       const id = Number(externalId)
-      if (Number.isFinite(id)) await deps.cancelDownload(id)
+      if (Number.isFinite(id)) await deps.cancelDownload(id, options?.requestId)
       return { success: true, targetType: 'downloader', targetId: 0 }
     },
 

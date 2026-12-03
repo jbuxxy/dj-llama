@@ -92,7 +92,17 @@ export function probe(path: string): Promise<ProbeResult> {
   return new Promise((resolve, reject) => {
     execFile(
       'ffprobe',
-      ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', path],
+      [
+        '-v',
+        'error',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        '-protocol_whitelist',
+        'file',
+        path,
+      ],
       { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 },
       (err, stdout) => {
         if (err) {
@@ -228,6 +238,12 @@ function runFfmpeg(args: string[]): Promise<void> {
   })
 }
 
+/**
+ * A downloaded file as ffmpeg input, read as a local file only: a "song" that
+ * is really a playlist (HLS, concat) can't make ffmpeg open other files or URLs.
+ */
+const localInput = (path: string) => ['-protocol_whitelist', 'file', '-i', path]
+
 /** Tag `src` (stream copy, no re-encode) into `dest`, embedding cover art when available. */
 export async function writeTagged(
   src: string,
@@ -240,10 +256,8 @@ export async function writeTagged(
   const canEmbed = cover && ['.mp3', '.flac', '.m4a'].includes(ext)
   const args = canEmbed
     ? [
-        '-i',
-        src,
-        '-i',
-        cover,
+        ...localInput(src),
+        ...localInput(cover),
         '-map',
         '0:a',
         '-map',
@@ -253,7 +267,7 @@ export async function writeTagged(
         '-disposition:v',
         'attached_pic',
       ]
-    : ['-i', src, '-map', '0:a', '-c', 'copy']
+    : [...localInput(src), '-map', '0:a', '-c', 'copy']
   if (ext === '.mp3') args.push('-id3v2_version', '3')
   // MP4 can only take custom keys by switching every tag to mdta atoms,
   // which players read poorly; its MusicBrainz ids live in library_tracks.
@@ -289,9 +303,13 @@ export function decodesCleanly(
   path: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
-    const proc = spawn('ffmpeg', ['-v', 'error', '-xerror', '-i', path, '-f', 'null', '-'], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-    })
+    const proc = spawn(
+      'ffmpeg',
+      ['-v', 'error', '-xerror', ...localInput(path), '-f', 'null', '-'],
+      {
+        stdio: ['ignore', 'ignore', 'pipe'],
+      },
+    )
     let stderr = ''
     proc.stderr.on('data', (d) => {
       stderr += String(d)
@@ -326,8 +344,7 @@ function bandLevel(path: string, hz: number): Promise<number | null> {
         '30',
         '-t',
         '20',
-        '-i',
-        path,
+        ...localInput(path),
         '-af',
         `${bp},${bp},volumedetect`,
         '-f',

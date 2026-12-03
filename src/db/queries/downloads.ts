@@ -295,7 +295,7 @@ function toActivityRow(raw: Record<string, unknown>): ActivityRow {
   return out as ActivityRow
 }
 
-/** Stop retrying a download (the Cancel button and request cancellation). */
+/** Stop retrying a download (the Cancel button). */
 export async function cancelDownload(db: Database, id: number): Promise<void> {
   await db
     .update(downloads)
@@ -303,14 +303,47 @@ export async function cancelDownload(db: Database, id: number): Promise<void> {
     .where(eq(downloads.id, id))
 }
 
-/** Cancel every not-yet-finished album download for an artist (artist request cancelled). */
+/**
+ * True when an open request other than `requestId` still needs this download:
+ * the one that queued it, or one that found it already queued and points at it.
+ */
+const wantedElsewhere = (requestId: number | undefined) => sql`EXISTS (
+  SELECT 1 FROM requests r
+  WHERE r.id <> ${requestId ?? -1}
+    AND r.dismissed_at IS NULL AND r.library_confirmed_at IS NULL
+    AND r.status IN ('pending', 'dispatched')
+    AND (r.id = ${downloads.requestId}
+      OR r.target_actions->'downloader-builtin'->>'externalId' = ${downloads.id}::text)
+)`
+
+/** A request was cancelled: stop its download unless someone else's open request still wants it. */
+export async function cancelDownloadForRequest(
+  db: Database,
+  id: number,
+  requestId?: number,
+): Promise<boolean> {
+  const rows = await db
+    .update(downloads)
+    .set({ status: 'failed', error: 'Cancelled', nextAttemptAt: null, updatedAt: new Date() })
+    .where(and(eq(downloads.id, id), sql`NOT ${wantedElsewhere(requestId)}`))
+    .returning({ id: downloads.id })
+  return rows.length > 0
+}
+
+/**
+ * An artist request was cancelled: stop the album downloads it queued
+ * (`requestId`; older rows without one match by artist), leaving any that
+ * another open request still wants.
+ */
 export async function cancelArtistDownloads(
   db: Database,
-  artist: { mbid?: string; name: string },
+  artist: { mbid?: string; name: string; requestId?: number },
 ): Promise<number> {
-  const who = artist.mbid
-    ? sql`(${downloads.catalog}->'musicbrainz'->>'artistId' = ${artist.mbid} OR lower(${downloads.artistName}) = lower(${artist.name}))`
-    : sql`lower(${downloads.artistName}) = lower(${artist.name})`
+  const who = artist.requestId
+    ? eq(downloads.requestId, artist.requestId)
+    : artist.mbid
+      ? sql`(${downloads.catalog}->'musicbrainz'->>'artistId' = ${artist.mbid} OR lower(${downloads.artistName}) = lower(${artist.name}))`
+      : sql`lower(${downloads.artistName}) = lower(${artist.name})`
   const rows = await db
     .update(downloads)
     .set({ status: 'failed', error: 'Cancelled', nextAttemptAt: null, updatedAt: new Date() })
@@ -320,10 +353,27 @@ export async function cancelArtistDownloads(
         eq(downloads.kind, 'album'),
         inArray(downloads.status, [...ACTIVE, 'not_found', 'failed']),
         sql`coalesce(${downloads.error}, '') <> 'Cancelled'`,
+        sql`NOT ${wantedElsewhere(artist.requestId)}`,
       ),
     )
     .returning({ id: downloads.id })
   return rows.length
+}
+
+/** Another open whole-artist request for the same artist (keeps the follow and its downloads). */
+export async function otherArtistRequestOpen(
+  db: Database,
+  name: string,
+  requestId?: number,
+): Promise<boolean> {
+  const res = await db.execute(sql`
+    SELECT 1 FROM requests
+    WHERE kind = 'artist' AND id <> ${requestId ?? -1}
+      AND lower(artist_name) = lower(${name})
+      AND dismissed_at IS NULL AND status IN ('pending', 'dispatched')
+    LIMIT 1
+  `)
+  return res.rows.length > 0
 }
 
 // ---------------------------------------------------------------------------

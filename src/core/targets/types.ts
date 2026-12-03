@@ -83,11 +83,14 @@ export interface DestinationTarget {
   /** Cancel a whole-discography request: removes the artist entirely (keeps files by default). */
   removeArtist?(
     externalId: number | string,
-    options?: { deleteFiles?: boolean },
+    options?: { deleteFiles?: boolean; requestId?: number },
   ): Promise<TargetResult>
 
   /** Cancel a single-album request: stops Lidarr searching for it without touching the artist. */
-  unmonitorAlbum?(externalId: number | string): Promise<TargetResult>
+  unmonitorAlbum?(
+    externalId: number | string,
+    options?: { requestId?: number },
+  ): Promise<TargetResult>
 
   createPlaylist?(
     name: string,
