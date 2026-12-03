@@ -460,7 +460,10 @@ async function catalogAlbumCoverage(artistMbid: string, artistName: string) {
 
 const downloaderService = createDownloaderService({
   db,
-  resyncPlaylist: (playlistId) => generatePlaylistNow(playlistId),
+  // Through the same one-at-a-time queue as scheduled runs: playlists
+  // generated in parallel overload Plex.
+  resyncPlaylist: (playlistId) => executePlaylistGeneration(playlistId),
+  playlistsBusy: () => playlistQueueDepth > 0,
 })
 
 const providerRegistry = createDefaultRegistry()

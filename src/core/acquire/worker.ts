@@ -72,6 +72,8 @@ export type DownloaderDeps = {
    */
   paths: () => Promise<{ musicRoot: string; workRoot: string } | null>
   concurrency?: number
+  /** True = don't start new downloads for now (in-flight ones finish). */
+  hold?: () => boolean
   /** Files landed in the library: trigger a Plex scan / playlist re-push. */
   onImported?: (row: DownloadRow, files: string[]) => Promise<void>
   /** Any status/progress change (realtime UI). */
@@ -876,7 +878,7 @@ export function createDownloader(deps: DownloaderDeps) {
       let row: DownloadRow | null = null
       try {
         // Don't claim work while disabled -- queued rows simply wait.
-        if (!(await deps.paths())) {
+        if (deps.hold?.() || !(await deps.paths())) {
           await new Promise((r) => setTimeout(r, POLL_IDLE_MS * 6))
           continue
         }

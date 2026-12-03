@@ -1,6 +1,7 @@
 // @vitest-environment node
 /* biome-ignore-all lint/style/noNonNullAssertion: captured in a mock factory */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RESYNC_SETTLE_MS, SCAN_BATCH_MS } from '@/core/acquire/plex-pacing'
 import type { Database } from '@/db'
 import { followArtist, listFollowedArtists, upsertLibraryTrack } from '@/db/queries/downloads'
 import { updateSettings } from '@/db/queries/settings'
@@ -87,6 +88,7 @@ let userId: number
 let n = 0
 let svc: ReturnType<typeof createDownloaderService>
 const resync = vi.fn(async () => {})
+let busy = false
 
 beforeAll(async () => {
   const t = await makeTestDb()
@@ -109,7 +111,8 @@ beforeEach(async () => {
   userId = u!.id
   await db.delete(schema.settings)
   await updateSettings(db, { downloaderEnabled: true, musicRootPath: '/music' } as never)
-  svc = createDownloaderService({ db, resyncPlaylist: resync })
+  busy = false
+  svc = createDownloaderService({ db, resyncPlaylist: resync, playlistsBusy: () => busy })
 })
 afterEach(async () => {
   vi.useRealTimers()
@@ -222,12 +225,21 @@ describe('Plex folder', () => {
     await svc.plexFolder()
     expect(h.detect).toHaveBeenCalledTimes(1)
 
+    // Scans go out in batches, after a ping shows Plex is answering.
+    vi.useFakeTimers()
+    const ping = vi.fn(async (_url: string) => new Response('{}'))
+    vi.stubGlobal('fetch', ping)
     await h.workerDeps!.onImported!(
       { playlistId: null } as never,
       ['/music/Blur/Parklife/01.flac', '/music/Blur/Parklife/02.flac'] as never,
     )
-    expect(h.plex.refreshSectionPath).toHaveBeenCalledTimes(1)
+    expect(h.plex.refreshSectionPath).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(SCAN_BATCH_MS)
+    // The ping reads settings from the DB: real I/O, so wait for it.
+    await vi.waitFor(() => expect(h.plex.refreshSectionPath).toHaveBeenCalledTimes(1))
+    expect(String(ping.mock.calls[0]?.[0])).toBe('http://plex/identity')
     expect(h.plex.refreshSectionPath).toHaveBeenCalledWith('4', '/data/music/Blur/Parklife')
+    vi.unstubAllGlobals()
   })
 
   it('explains a folder Plex does not list, and Plex errors', async () => {
@@ -243,9 +255,15 @@ describe('Plex folder', () => {
     vi.useFakeTimers()
     await h.workerDeps!.onImported!({ playlistId: 7 } as never, [] as never)
     await h.workerDeps!.onImported!({ playlistId: 7 } as never, [] as never)
-    await vi.advanceTimersByTimeAsync(91_000)
-    expect(resync).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(RESYNC_SETTLE_MS)
+    await vi.waitFor(() => expect(resync).toHaveBeenCalledTimes(1))
     expect(resync).toHaveBeenCalledWith(7)
+  })
+
+  it('holds new downloads while playlists are running', () => {
+    expect(h.workerDeps!.hold!()).toBe(false)
+    busy = true
+    expect(h.workerDeps!.hold!()).toBe(true)
   })
 })
 

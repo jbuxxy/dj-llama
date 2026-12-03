@@ -31,6 +31,7 @@ import { getSettings } from '@/db/queries/settings'
 import { getOwnerUserId } from '@/db/queries/users'
 import { isNewMusic } from './new-releases'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
+import { createPlexPacing } from './plex-pacing'
 import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './quality'
 import { createSourceHealth } from './resilience'
 import { createDeezerSource } from './sources/deezer'
@@ -45,16 +46,21 @@ import { createDownloader } from './worker'
 // worker re-reads these per job, so toggling it in Settings or pasting a new
 // Deezer ARL takes effect without a restart.
 
-type Settings = NonNullable<Awaited<ReturnType<typeof getSettings>>>
+// A healthy Plex answers /identity in milliseconds; on the bad morning it took
+// 10-20 s or timed out.
+const PLEX_PING_TIMEOUT_MS = 5_000
 
-// Imports for one playlist arrive in bursts (a 12-track album lands as 12
-// files); wait for Plex to index them, then re-sync the playlist once.
-const PLAYLIST_RESYNC_DELAY_MS = 90_000
+type Settings = NonNullable<Awaited<ReturnType<typeof getSettings>>>
 
 export function createDownloaderService(deps: {
   db: Database
   /** Re-run an imported playlist so newly downloaded songs get added to it. */
   resyncPlaylist: (playlistId: number) => Promise<void>
+  /**
+   * True while scheduled or manual playlist runs are working through Plex.
+   * New downloads wait so their imports don't add to that load.
+   */
+  playlistsBusy?: () => boolean
 }) {
   // Apple Music first (the best data); Deezer, then YouTube Music, answer
   // whenever Apple errors, has nothing, or is sitting out a rate-limit
@@ -121,22 +127,25 @@ export function createDownloaderService(deps: {
     return (await getSettings(deps.db)) ?? null
   }
 
-  const pendingResync = new Map<number, ReturnType<typeof setTimeout>>()
-  function scheduleResync(playlistId: number) {
-    const existing = pendingResync.get(playlistId)
-    if (existing) clearTimeout(existing)
-    pendingResync.set(
-      playlistId,
-      setTimeout(() => {
-        pendingResync.delete(playlistId)
-        deps
-          .resyncPlaylist(playlistId)
-          .catch((err) =>
-            console.error(`[downloader] playlist ${playlistId} resync failed:`, errMsg(err)),
-          )
-      }, PLAYLIST_RESYNC_DELAY_MS),
-    )
-  }
+  // Scans and re-syncs are batched and spaced out so a burst of imports
+  // can't swamp Plex (plex-pacing.ts).
+  const pacing = createPlexPacing({
+    async scan(section, folder) {
+      const s = await settings()
+      if (!s?.plexAdminUrl || !s.plexAdminToken) return
+      await createPlexClient(s.plexAdminUrl, s.plexAdminToken).refreshSectionPath(section, folder)
+    },
+    resync: (playlistId) => deps.resyncPlaylist(playlistId),
+    async healthy() {
+      const s = await settings()
+      if (!s?.plexAdminUrl || !s.plexAdminToken) return true
+      const res = await fetch(`${s.plexAdminUrl.replace(/\/+$/, '')}/identity`, {
+        headers: { 'X-Plex-Token': s.plexAdminToken, Accept: 'application/json' },
+        signal: AbortSignal.timeout(PLEX_PING_TIMEOUT_MS),
+      })
+      return res.ok
+    },
+  })
 
   // Where Plex sees DJ Llama's music folder: the admin's override if set,
   // otherwise detected by matching artist folders (plex-folder.ts). Cached;
@@ -207,19 +216,14 @@ export function createDownloaderService(deps: {
 
   async function scanInPlex(s: Settings, files: string[]) {
     const target = await plexFolder(s)
-    if (!target.plexPath || !s.musicRootPath || !s.plexAdminUrl || !s.plexAdminToken) return
-    const plex = createPlexClient(s.plexAdminUrl, s.plexAdminToken)
+    if (!target.plexPath || !s.musicRootPath) return
     const folders = new Set(
       files.map((f) =>
         toPlexPath(dirname(f), s.musicRootPath as string, target.plexPath as string),
       ),
     )
     for (const folder of folders) {
-      for (const section of target.sectionKeys) {
-        await plex
-          .refreshSectionPath(section, folder)
-          .catch((err) => console.warn(`[downloader] Plex scan of ${folder} failed:`, errMsg(err)))
-      }
+      for (const section of target.sectionKeys) pacing.queueScan(section, folder)
     }
   }
 
@@ -228,6 +232,7 @@ export function createDownloaderService(deps: {
     catalog,
     sourceHealth,
     concurrency: 2,
+    hold: () => deps.playlistsBusy?.() ?? false,
     async sources() {
       const s = await settings()
       if (!s) return []
@@ -257,7 +262,7 @@ export function createDownloaderService(deps: {
     async onImported(row: DownloadRow, files: string[]) {
       const s = await settings()
       if (s) await scanInPlex(s, files)
-      if (row.playlistId) scheduleResync(row.playlistId)
+      if (row.playlistId) pacing.scheduleResync(row.playlistId)
     },
   })
 
@@ -482,8 +487,7 @@ export function createDownloaderService(deps: {
     stop() {
       if (followTimer) clearInterval(followTimer)
       followTimer = null
-      for (const t of pendingResync.values()) clearTimeout(t)
-      pendingResync.clear()
+      pacing.stop()
       // A slot can be mid-download for minutes; don't hold shutdown for it --
       // interrupted rows are requeued on the next boot.
       return Promise.race([downloader.stop(), new Promise<void>((r) => setTimeout(r, 3_000))])
