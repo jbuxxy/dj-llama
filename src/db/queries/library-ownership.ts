@@ -6,7 +6,7 @@ import { libraryAlbums, libraryArtists } from '@/db/schema'
 /**
  * Which of these catalog albums are already in the library, matched by
  * artist name and album title against every synced source (Plex, the music
- * folder, Lidarr). Returns their ids.
+ * folder). Returns their ids.
  */
 export async function findOwnedAlbumsByName(
   db: Database,

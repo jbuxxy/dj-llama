@@ -20,8 +20,8 @@ export type ArtistInsert = {
   endYear?: number | null
 }
 
-// Only an address a browser can load. Lidarr hands out its own local paths
-// ("/config/MediaCover/...") that nothing outside Lidarr can serve.
+// Only an address a browser can load (older rows held local file paths that
+// nothing can serve).
 const loadableUrl = (url: string | null | undefined) =>
   url && /^https?:\/\//i.test(url) ? url : url === undefined ? undefined : null
 
@@ -91,9 +91,8 @@ export async function getArtistGenreCacheByMbids(
 }
 
 /**
- * Cached artist photos, keyed by mbid -- used as a fallback for
- * Lidarr-backed artist search results, since Lidarr's own MusicBrainz-sourced
- * artist lookups return no image data at all (only album/release covers do).
+ * Cached artist photos, keyed by mbid -- a fallback for artist results whose
+ * source returned no image.
  * Only covers artists DJ Llama has already resolved an image for via the
  * pipeline's own fanart.tv/AudioDB/musicinfo chain; a never-seen-before
  * artist still falls back to the generic placeholder icon client-side.
@@ -314,8 +313,8 @@ export async function findKnownArtistByMbid(db: Database, mbid: string) {
 }
 
 /**
- * ...or by name: the artists table, else the library (tagged files and
- * Lidarr carry real MusicBrainz ids). Only an unambiguous name counts.
+ * ...or by name: the artists table, else the library (tagged files
+ * carry real MusicBrainz ids). Only an unambiguous name counts.
  */
 export async function findKnownArtistByName(db: Database, name: string) {
   const known = await db

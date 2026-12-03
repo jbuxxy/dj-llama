@@ -7,7 +7,7 @@ import { createLibrarySyncStore } from '@/core/library/store'
 import { createSyncOrchestrator } from '@/core/library/sync'
 
 const RADIOHEAD_MBID = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
-const LIDARR_SOURCE_ID = 'lidarr-sync-flow'
+const FOLDER_SOURCE_ID = 'folder-sync-flow'
 const PLEX_SOURCE_ID = 'plex-sync-flow'
 const GLOBAL_ANCHOR_NAME = 'DJ Llama Sync Flow Anchor'
 const EXACT_MATCH_NAME = 'DJ Llama Sync Flow Exact'
@@ -58,16 +58,16 @@ beforeEach(async () => {
   await db
     .delete(libraryArtists)
     .where(
-      or(eq(libraryArtists.source, LIDARR_SOURCE_ID), eq(libraryArtists.source, PLEX_SOURCE_ID)),
+      or(eq(libraryArtists.source, FOLDER_SOURCE_ID), eq(libraryArtists.source, PLEX_SOURCE_ID)),
     )
   await db
     .delete(libraryAlbums)
-    .where(or(eq(libraryAlbums.source, LIDARR_SOURCE_ID), eq(libraryAlbums.source, PLEX_SOURCE_ID)))
+    .where(or(eq(libraryAlbums.source, FOLDER_SOURCE_ID), eq(libraryAlbums.source, PLEX_SOURCE_ID)))
   await db
     .delete(librarySyncState)
     .where(
       or(
-        eq(librarySyncState.source, LIDARR_SOURCE_ID),
+        eq(librarySyncState.source, FOLDER_SOURCE_ID),
         eq(librarySyncState.source, PLEX_SOURCE_ID),
       ),
     )
@@ -85,16 +85,16 @@ afterEach(async () => {
   await db
     .delete(libraryArtists)
     .where(
-      or(eq(libraryArtists.source, LIDARR_SOURCE_ID), eq(libraryArtists.source, PLEX_SOURCE_ID)),
+      or(eq(libraryArtists.source, FOLDER_SOURCE_ID), eq(libraryArtists.source, PLEX_SOURCE_ID)),
     )
   await db
     .delete(libraryAlbums)
-    .where(or(eq(libraryAlbums.source, LIDARR_SOURCE_ID), eq(libraryAlbums.source, PLEX_SOURCE_ID)))
+    .where(or(eq(libraryAlbums.source, FOLDER_SOURCE_ID), eq(libraryAlbums.source, PLEX_SOURCE_ID)))
   await db
     .delete(librarySyncState)
     .where(
       or(
-        eq(librarySyncState.source, LIDARR_SOURCE_ID),
+        eq(librarySyncState.source, FOLDER_SOURCE_ID),
         eq(librarySyncState.source, PLEX_SOURCE_ID),
       ),
     )
@@ -102,9 +102,9 @@ afterEach(async () => {
 })
 
 describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
-  it('syncs global Lidarr and per-user Plex end-to-end into library_artists', async () => {
+  it('syncs global music folder and per-user Plex end-to-end into library_artists', async () => {
     const store = createLibrarySyncStore(db)
-    const lidarr = makeSource(LIDARR_SOURCE_ID, null, 'high', [
+    const folder = makeSource(FOLDER_SOURCE_ID, null, 'high', [
       { sourceArtistId: '1', name: GLOBAL_ANCHOR_NAME, mbid: RADIOHEAD_MBID },
     ])
     const plex = makeSource(PLEX_SOURCE_ID, userId, 'low', [
@@ -115,7 +115,7 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
       store,
       recorder,
       buildPerUserSources: async () => [plex],
-      buildGlobalSources: async () => [lidarr],
+      buildGlobalSources: async () => [folder],
       staleHours: 6,
     })
 
@@ -123,20 +123,20 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     await orchestrator.syncForUser(userId, { force: true })
 
     const rows = await db.select().from(libraryArtists)
-    const lidarrRow = rows.find((row) => row.source === LIDARR_SOURCE_ID)
+    const folderRow = rows.find((row) => row.source === FOLDER_SOURCE_ID)
     const plexRow = rows.find((row) => row.source === PLEX_SOURCE_ID)
 
-    expect(lidarrRow?.userId).toBeNull()
-    expect(lidarrRow?.mbid).toBe(RADIOHEAD_MBID)
+    expect(folderRow?.userId).toBeNull()
+    expect(folderRow?.mbid).toBe(RADIOHEAD_MBID)
     expect(plexRow?.userId).toBe(userId)
     // No MusicBrainz lookups: an artist with no id anywhere stays without one.
     expect(plexRow?.mbid).toBeNull()
     expect(plexRow?.matchMethod).toBeNull()
   })
 
-  it('uses the cache short-circuit for Plex after Lidarr seeded the same artist', async () => {
+  it('uses the cache short-circuit for Plex after the music folder seeded the same artist', async () => {
     const store = createLibrarySyncStore(db)
-    const lidarr = makeSource(LIDARR_SOURCE_ID, null, 'high', [
+    const folder = makeSource(FOLDER_SOURCE_ID, null, 'high', [
       { sourceArtistId: '1', name: GLOBAL_ANCHOR_NAME, mbid: RADIOHEAD_MBID },
     ])
     const plex = makeSource(PLEX_SOURCE_ID, userId, 'low', [
@@ -147,7 +147,7 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
       store,
       recorder,
       buildPerUserSources: async () => [plex],
-      buildGlobalSources: async () => [lidarr],
+      buildGlobalSources: async () => [folder],
       staleHours: 6,
     })
 
@@ -170,9 +170,9 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
 
   it('writes library_albums rows for matched artists during sync', async () => {
     const store = createLibrarySyncStore(db)
-    const lidarr = {
-      id: LIDARR_SOURCE_ID,
-      name: 'lidarr',
+    const folder = {
+      id: FOLDER_SOURCE_ID,
+      name: 'filesystem',
       capabilities: ['listArtists', 'listAlbums'],
       userId: null,
       mbidQuality: 'high' as const,
@@ -195,7 +195,7 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
       store,
       recorder,
       buildPerUserSources: async () => [],
-      buildGlobalSources: async () => [lidarr],
+      buildGlobalSources: async () => [folder],
       staleHours: 6,
     })
 
@@ -204,7 +204,7 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     const rows = await db
       .select()
       .from(libraryAlbums)
-      .where(eq(libraryAlbums.source, LIDARR_SOURCE_ID))
+      .where(eq(libraryAlbums.source, FOLDER_SOURCE_ID))
     expect(rows).toHaveLength(1)
     expect(rows[0]?.title).toBe('OK Computer')
     expect(rows[0]?.albumMbid).toBe('11111111-1111-1111-1111-111111111111')
@@ -215,9 +215,9 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     // per-artist listAlbums() call is logged and counted, but does not
     // abort the overall source sync or drop already-reconciled artist rows.
     const store = createLibrarySyncStore(db)
-    const lidarr = {
-      id: LIDARR_SOURCE_ID,
-      name: 'lidarr',
+    const folder = {
+      id: FOLDER_SOURCE_ID,
+      name: 'filesystem',
       capabilities: ['listArtists', 'listAlbums'],
       userId: null,
       mbidQuality: 'high' as const,
@@ -234,7 +234,7 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
       store,
       recorder,
       buildPerUserSources: async () => [],
-      buildGlobalSources: async () => [lidarr],
+      buildGlobalSources: async () => [folder],
       staleHours: 6,
     })
 
@@ -244,13 +244,13 @@ describe.skipIf(!SHOULD_RUN)('library sync flow integration', () => {
     const artistRows = await db
       .select()
       .from(libraryArtists)
-      .where(eq(libraryArtists.source, LIDARR_SOURCE_ID))
+      .where(eq(libraryArtists.source, FOLDER_SOURCE_ID))
     expect(artistRows).toHaveLength(1)
     expect(artistRows[0]?.mbid).toBe(RADIOHEAD_MBID)
     const albumRows = await db
       .select()
       .from(libraryAlbums)
-      .where(eq(libraryAlbums.source, LIDARR_SOURCE_ID))
+      .where(eq(libraryAlbums.source, FOLDER_SOURCE_ID))
     expect(albumRows).toHaveLength(0)
   })
 })

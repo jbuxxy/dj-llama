@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { getUserPreferences, updateUserPreferences } from '@/web/lib/api'
-import { useLidarrActive } from '../hooks/use-lidarr-active'
 
 type Capability = {
   serviceKey: string
@@ -15,8 +14,8 @@ type Capability = {
 }
 
 // Ordered by importance: how central the integration is to the app actually
-// working, not alphabetically. Plex and the download engine (the built-in
-// downloader, or Lidarr) are the core integrations; the AI provider drives discovery. The streaming
+// working, not alphabetically. Plex and the built-in downloader are the core
+// integrations; the AI provider drives discovery. The streaming
 // services below them need no account at all -- Spotify's OAuth is blocked for
 // this app's credentials as of Feb 2026 (see core/clients/spotify.ts) and
 // Deezer app registration is closed, so they're only used through their
@@ -32,16 +31,6 @@ const INTEGRATIONS: Capability[] = [
     playlists: 'Export, Track matching',
     requests: null,
     other: 'Sign-in',
-  },
-  {
-    serviceKey: 'lidarr',
-    serviceLabel: 'Lidarr',
-    librarySync: 'Artists, Albums',
-    listeningHistory: null,
-    discovery: null,
-    playlists: null,
-    requests: 'Artists, Albums',
-    other: 'Artwork',
   },
   {
     serviceKey: 'downloader',
@@ -184,7 +173,6 @@ export function IntegrationCapabilities() {
 }
 
 function IntegrationCapabilitiesTable() {
-  const lidarrActive = useLidarrActive()
   return (
     <div className="mt-3 overflow-x-auto">
       <table className="w-full text-sm border-collapse">
@@ -200,13 +188,7 @@ function IntegrationCapabilitiesTable() {
           </tr>
         </thead>
         <tbody>
-          {INTEGRATIONS.filter((row) =>
-            row.serviceKey === 'lidarr'
-              ? lidarrActive
-              : row.serviceKey === 'downloader'
-                ? !lidarrActive
-                : true,
-          ).map((row) => (
+          {INTEGRATIONS.map((row) => (
             <tr key={row.serviceKey} className="border-b border-border/50">
               <td className="py-2 pr-3 font-medium text-text">{row.serviceLabel}</td>
               <td className="py-2 px-3 text-muted">

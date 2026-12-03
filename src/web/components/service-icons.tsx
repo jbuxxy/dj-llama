@@ -16,10 +16,6 @@ function ServiceLogo({ src, alt }: { src: string; alt: string }) {
   return <img src={src} alt={alt} className="w-6 h-6 rounded" onError={() => setFailed(true)} />
 }
 
-export function LidarrIcon() {
-  return <ServiceLogo src="/icons/lidarr.png" alt="Lidarr" />
-}
-
 export function AiProviderIcon({ provider }: { provider?: string }) {
   const icons: Record<string, { src: string; alt: string }> = {
     anthropic: { src: '/icons/anthropic.png', alt: 'Anthropic' },

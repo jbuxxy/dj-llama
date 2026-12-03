@@ -139,10 +139,10 @@ describe('fitWeights', () => {
 describe('toTrainingSamples', () => {
   it('maps outcomes and rejections to targets', () => {
     const s = toTrainingSamples([
-      { sources: { similarity: 0.9 }, outcome: 'keeper', status: 'added_to_lidarr' },
-      { sources: { similarity: 0.5 }, outcome: 'tried', status: 'added_to_lidarr' },
+      { sources: { similarity: 0.9 }, outcome: 'keeper', status: 'added' },
+      { sources: { similarity: 0.5 }, outcome: 'tried', status: 'added' },
       { sources: { similarity: 0.1 }, outcome: null, status: 'rejected' },
-      { sources: null, outcome: 'keeper', status: 'added_to_lidarr' },
+      { sources: null, outcome: 'keeper', status: 'added' },
     ])
     expect(s.map((x) => x.target)).toEqual([1, 0.5, 0])
   })

@@ -56,7 +56,6 @@ vi.mock('@/web/lib/api', () => ({
     .mockResolvedValue({ available: true, spotify: true, lastfm: false }),
   deletePlaylistApi: vi.fn(),
   generatePlaylistApi: vi.fn(),
-  listTargets: vi.fn().mockResolvedValue([]),
   getTopArtists: vi.fn(),
   getRecentTracks: vi.fn(),
   getDashboardTaste: vi.fn(),
@@ -112,7 +111,6 @@ import {
   getRecentTracks,
   getRecommendations,
   getTopArtists,
-  listTargets,
 } from '@/web/lib/api'
 import { Dashboard } from '@/web/pages/dashboard'
 
@@ -124,7 +122,6 @@ const mockGetDashboardTaste = vi.mocked(getDashboardTaste)
 const mockGetDashboardGenreCoverage = vi.mocked(getDashboardGenreCoverage)
 const mockGetDashboardActivity = vi.mocked(getDashboardActivity)
 const mockGetPipelineStatus = vi.mocked(getPipelineStatus)
-const mockListTargets = vi.mocked(listTargets)
 
 // ---------------------------------------------------------------------------
 // Mock data
@@ -228,7 +225,6 @@ function setupMocks() {
   ])
 
   mockGetPipelineStatus.mockResolvedValue({ running: false })
-  mockListTargets.mockResolvedValue([])
 }
 
 // ---------------------------------------------------------------------------
@@ -363,7 +359,7 @@ describe('Dashboard', () => {
       if (p?.status === 'pending') {
         return Promise.resolve({ items: [pendingRec], total: 1 })
       }
-      if (p?.status === 'added_to_lidarr,add_failed,approved') {
+      if (p?.status === 'added,add_failed,approved') {
         return Promise.resolve({ items: [addFailedRec], total: 1 })
       }
       return Promise.resolve({ items: [], total: 0 })

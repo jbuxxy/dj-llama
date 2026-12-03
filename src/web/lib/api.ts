@@ -123,13 +123,8 @@ export type AuthStatus = {
   // True until the very first (owner) Plex login completes bootstrap -- the
   // sign-in screen shows different copy while this is true. See auth-gate.tsx.
   bootstrapRequired?: boolean
-  // True only when Lidarr is the chosen download engine but has no
-  // connection; gates the app behind fixing it. See App.tsx.
-  lidarrRequired?: boolean
-  /** Lidarr is switched on and connected; when false every Lidarr mention is hidden. */
-  lidarrActive?: boolean
   // Live check -- true whenever settings.aiProvider/aiModel are unset.
-  // Unlike lidarrRequired this only gates the Recommendations feature (see
+  // This only gates the Recommendations feature (see
   // AiRequiredRoute in App.tsx), not the whole app.
   aiRequired?: boolean
   // version is auth-gated on /auth/meta - do NOT re-add it here without
@@ -307,7 +302,7 @@ export type ApprovalResponse = {
   status: string
   targetActions?: Record<string, unknown>
   targetSummary?: ApprovalTargetSummary
-  lidarrError?: string | null
+  dispatchError?: string | null
   /** The download became a request an admin has to approve first. */
   awaitingApproval?: boolean
   requestId?: number
@@ -363,16 +358,6 @@ export const getFeedbackSummary = () =>
       rate: number
     }>
   }>('/recommendations/feedback-summary')
-
-// Albums
-export type ReleaseGroup = {
-  id: string
-  title: string
-  type: string
-  firstReleaseDate?: string
-}
-export const getAlbums = (mbid: string) =>
-  fetchApi<ReleaseGroup[]>(`/albums/${encodeURIComponent(mbid)}`)
 
 export type ArtistEnrichment = {
   description: string | null
@@ -472,21 +457,12 @@ export type ApprovalTrend = {
 }
 export const getApprovalTrend = () => fetchApi<ApprovalTrend[]>('/analytics/trend')
 
-// Lidarr
-export const getLidarrProfiles = () =>
-  fetchApi<Array<{ id: number; name: string }>>('/lidarr/profiles')
-export const getLidarrMetadataProfiles = () =>
-  fetchApi<Array<{ id: number; name: string }>>('/lidarr/metadataprofiles')
-export const getLidarrRootFolders = () =>
-  fetchApi<Array<{ id: number; path: string; freeSpace?: number }>>('/lidarr/rootfolders')
-
 // Library Health
 export type HealthCheckItem = {
   artistId: number
   artistName: string
   mbid: string
   detail: string
-  albumId?: number
   downloadId?: number
   trackId?: number
 }
@@ -510,7 +486,6 @@ export type HealthCheckResponse = {
 export type LibraryStats = {
   totalArtists: number
   totalAlbums: number
-  monitoredArtists: number
   genreDistribution: Array<{ genre: string; count: number }>
   rootFolders: Array<{ path: string; freeSpace: number }>
 }
@@ -549,9 +524,6 @@ export const getGenreArtists = (slug: string, view: string, limit = 20) =>
     `/genres/${encodeURIComponent(slug)}/artists?view=${encodeURIComponent(view)}&limit=${limit}`,
   )
 
-// Library warm status
-export const getWarmStatuses = (mbids: string) =>
-  fetchApi<{ statuses: Record<string, string> }>(`/library/warm/status?mbids=${mbids}`)
 // Library sync
 // LibrarySyncCounts mirrors src/db/schema.ts - redeclared here to avoid pulling drizzle into the web bundle
 export type LibrarySyncCounts = {
@@ -676,17 +648,6 @@ export type PlexUserSyncResult = { added: number; updated: number; revoked: numb
 export const syncPlexUsers = () =>
   fetchApi<PlexUserSyncResult>('/users/sync-plex', { method: 'POST' })
 
-// Targets available to approve/dispatch to (read-only -- Lidarr is a
-// global connection configured in Settings, not a per-user manual target)
-export type TargetInfo = {
-  id: number
-  type: string
-  name: string
-  enabled: boolean
-  owned: boolean
-}
-export const listTargets = () => fetchApi<TargetInfo[]>('/targets')
-
 // Target-aware approve
 export async function approveToTarget(
   recId: number,
@@ -741,8 +702,8 @@ function getDownloadFilename(contentDisposition: string | null, fallbackFilename
   return match?.[1] ?? fallbackFilename
 }
 
-// Requests -- user-submitted, admin-approved artist/album requests dispatched
-// to Lidarr. Distinct from Recommendations (AI-curated, self-approve).
+// Requests -- user-submitted, admin-approved artist/album/song requests the
+// downloader fetches. Distinct from Recommendations (AI-curated, self-approve).
 /** Catalog id: "apple:123" (or "deezer:456" when Apple had nothing). */
 export type CatalogId = string
 export type ReleaseKind = 'album' | 'ep' | 'single' | 'compilation' | 'live'
@@ -897,11 +858,11 @@ export const retryRequest = (id: number) =>
 export const retryFailedRequests = () =>
   fetchApi<{ retrying: number }>('/requests/retry-failed', { method: 'POST' })
 
-export const getLidarrLeftovers = () =>
-  fetchApi<{ count: number; handingOver: boolean }>('/requests/lidarr-leftovers')
+export const getStrandedRequests = () =>
+  fetchApi<{ count: number; handingOver: boolean }>('/requests/stranded')
 
-export const handOverLidarrLeftovers = () =>
-  fetchApi<{ handingOver: number }>('/requests/lidarr-leftovers/handover', { method: 'POST' })
+export const handOverStrandedRequests = () =>
+  fetchApi<{ handingOver: number }>('/requests/stranded/handover', { method: 'POST' })
 
 export const dismissRequest = (id: number) =>
   fetchApi<void>(`/requests/${id}/dismiss`, { method: 'POST' })
@@ -1164,10 +1125,9 @@ export type PlaylistMissingTrack = {
   trackName: string
   // The source playlist's own tag (Spotify/Apple Music/etc.) -- often a
   // deluxe reissue, compilation, or otherwise-wrong bundle, NOT what DJ Llama
-  // actually searches Lidarr for. See resolvedAlbumTitle below for that.
+  // actually searches for. See resolvedAlbumTitle below for that.
   albumTitle: string | null
-  // The album DJ Llama actually resolved and is requesting from Lidarr for
-  // this track (MusicBrainz or AI). Null when nothing has resolved yet.
+  // The album DJ Llama resolved for this track (MusicBrainz or AI). Null when nothing has resolved yet.
   resolvedAlbumTitle: string | null
   // The source playlist's album art for this track.
   coverUrl: string | null

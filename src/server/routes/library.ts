@@ -2,7 +2,6 @@ import { Hono } from 'hono'
 import { activityTracker } from '@/core/jobs/activity'
 import type { LibraryHealthService } from '@/core/library/health'
 import { reconcileFulfillment } from '@/core/library/reconcile-fulfillment'
-import type { SkyHookWarmer } from '@/core/library/skyhook-warmer'
 import type { LibrarySyncStore } from '@/core/library/store'
 import { SOURCE_NOT_CONFIGURED_ERROR, type SyncOrchestrator } from '@/core/library/sync'
 import type { HealthCheckId } from '@/core/library/types'
@@ -15,7 +14,6 @@ import {
   libraryAlbumOverrideSchema,
   libraryOverrideSchema,
   librarySyncSchema,
-  libraryWarmSchema,
 } from '@/server/schemas/library'
 import { zJson } from '@/server/schemas/validator'
 import type { HonoEnv } from '@/server/types'
@@ -24,21 +22,14 @@ const VALID_CHECK_IDS: Set<string> = new Set([
   'missing-albums',
   'failed-downloads',
   'fake-lossless',
-  'genre-gaps',
-  'unsearched-requests',
 ])
 
 type LibraryRouteDeps = {
   db: Database
   libraryHealth: LibraryHealthService
-  skyhookWarmer?: SkyHookWarmer | null
   librarySync: SyncOrchestrator
   librarySyncStore: LibrarySyncStore
-  getSettings: () => Promise<{
-    librarySyncIntervalHours?: number
-    lidarrUrl?: string | null
-    lidarrApiKey?: string | null
-  } | null>
+  getSettings: () => Promise<{ librarySyncIntervalHours?: number } | null>
   getUserById: (id: number) => Promise<{ isAdmin: boolean } | null>
 }
 
@@ -91,45 +82,12 @@ export function libraryRoutes(deps: LibraryRouteDeps) {
     return c.json(stats)
   })
 
-  app.post('/api/v1/library/warm', zJson(libraryWarmSchema), async (c) => {
-    const auth = await adminGate(c)
-    if (!auth.ok) return auth.response
-    if (!deps.skyhookWarmer) {
-      return apiError(c, 400, 'SkyHook warming not available (Lidarr not configured)')
-    }
-    const { mbids } = c.req.valid('json')
-    const batch = mbids.slice(0, 50) // Runtime cap; schema allows up to 200 for future use.
-    for (const mbid of batch) {
-      deps.skyhookWarmer.warmInBackground(mbid)
-    }
-    return c.json({ queued: batch.length }, 202)
-  })
-
-  app.get('/api/v1/library/warm/status', async (c) => {
-    const auth = await adminGate(c)
-    if (!auth.ok) return auth.response
-    if (!deps.skyhookWarmer) {
-      return c.json({ statuses: {} })
-    }
-    const mbidsParam = c.req.query('mbids') ?? ''
-    const mbids = mbidsParam.split(',').filter(Boolean).slice(0, 100)
-    const statuses: Record<string, string> = {}
-    for (const mbid of mbids) {
-      statuses[mbid] = deps.skyhookWarmer.getStatus(mbid)
-    }
-    return c.json({ statuses })
-  })
-
   // Per-source sync state for current user + global rows.
   app.get('/api/v1/library/sources', async (c) => {
     const auth = requireSessionUser(c)
     if (!auth.ok) return auth.response
     const all = await deps.librarySyncStore.listSyncStateForUser(auth.userId)
-    // Lidarr's last sync stays on file; it's only a source while it's switched on.
-    const settings = await deps.getSettings()
-    const lidarrOn = !!(settings?.lidarrUrl && settings.lidarrApiKey)
-    const sources = all.filter((s) => s.source !== 'lidarr' || lidarrOn)
-    return c.json({ sources })
+    return c.json({ sources: all })
   })
 
   app.use('/api/v1/library/sync', rateLimiter({ windowMs: 60_000, max: 5, keyPrefix: 'libsync' }))
@@ -165,9 +123,8 @@ export function libraryRoutes(deps: LibraryRouteDeps) {
           result = await deps.librarySync.syncSpecificSource(null, source, syncOptions)
         }
         // Manual "Sync now" is also the fastest way for an admin to correct a
-        // request/recommendation that got mislabeled "failed" by a client
-        // timeout when Lidarr actually finished the add moments later (see
-        // reconcileFulfillment) -- otherwise that only self-corrects on the
+        // request/recommendation that got mislabeled "failed" when the music
+        // actually arrived (see reconcileFulfillment) -- otherwise that only self-corrects on the
         // next scheduled library sync or Plex webhook, which can be hours
         // away. Best-effort: a reconcile failure shouldn't fail the sync response.
         await reconcileFulfillment(deps.db, auth.userId).catch((err) =>

@@ -170,8 +170,6 @@ const adminHeaders = {
 
 describe('POST /api/v1/setup/complete', () => {
   const validBody = {
-    lidarrUrl: 'http://lidarr:8686',
-    lidarrApiKey: 'abc123',
     aiProvider: 'ollama',
     aiModel: 'llama3',
   }
@@ -243,28 +241,6 @@ describe('POST /api/v1/setup/complete', () => {
     expect(completeSetup).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects missing lidarrUrl with 400', async () => {
-    const app = createApp(makeDeps())
-    const { lidarrUrl: _, ...body } = validBody
-    const res = await app.request('/api/v1/setup/complete', {
-      method: 'POST',
-      headers: adminHeaders,
-      body: JSON.stringify(body),
-    })
-    expect(res.status).toBe(400)
-  })
-
-  it('rejects missing lidarrApiKey with 400', async () => {
-    const app = createApp(makeDeps())
-    const { lidarrApiKey: _, ...body } = validBody
-    const res = await app.request('/api/v1/setup/complete', {
-      method: 'POST',
-      headers: adminHeaders,
-      body: JSON.stringify(body),
-    })
-    expect(res.status).toBe(400)
-  })
-
   it('rejects missing aiProvider with 400', async () => {
     const app = createApp(makeDeps())
     const { aiProvider: _, ...body } = validBody
@@ -287,7 +263,7 @@ describe('POST /api/v1/setup/complete', () => {
     expect(res.status).toBe(400)
   })
 
-  it('accepts setup with only the required Lidarr and AI fields', async () => {
+  it('accepts setup with only the AI fields', async () => {
     const app = createApp(makeDeps())
     const res = await app.request('/api/v1/setup/complete', {
       method: 'POST',
@@ -314,24 +290,21 @@ describe('POST /api/v1/setup/complete', () => {
     })
     expect(res.status).toBe(204)
     expect(completeSetup).toHaveBeenCalledWith({
-      lidarrUrl: 'http://lidarr:8686',
-      lidarrApiKey: 'abc123',
       aiProvider: 'ollama',
       aiModel: 'llama3',
-      lidarrEnabled: true,
-      downloaderEnabled: false,
+      downloaderEnabled: true,
     })
   })
 
-  it('sets up the built-in downloader without any Lidarr details', async () => {
+  it('turns the built-in downloader on with nothing else configured', async () => {
     const completeSetup = vi.fn(async () => ({ id: 1, setupComplete: true }))
     const app = createApp(makeDeps({ completeSetup }))
     const res = await app.request('/api/v1/setup/complete', {
       method: 'POST',
       headers: adminHeaders,
-      body: JSON.stringify({ downloadEngine: 'builtin' }),
+      body: JSON.stringify({}),
     })
     expect(res.status).toBe(204)
-    expect(completeSetup).toHaveBeenCalledWith({ lidarrEnabled: false, downloaderEnabled: true })
+    expect(completeSetup).toHaveBeenCalledWith({ downloaderEnabled: true })
   })
 })

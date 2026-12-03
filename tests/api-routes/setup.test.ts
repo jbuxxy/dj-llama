@@ -52,8 +52,6 @@ describe('API routes: setup', () => {
       method: 'POST',
       headers: adminHeaders,
       body: JSON.stringify({
-        lidarrUrl: 'http://lidarr:8686',
-        lidarrApiKey: 'secret',
         aiProvider: 'openai',
         aiModel: 'gpt-4o',
       }),
@@ -62,7 +60,7 @@ describe('API routes: setup', () => {
     expect(completeSetup).toHaveBeenCalled()
   })
 
-  it('returns 400 for missing required fields', async () => {
+  it('returns 400 when AI is only half configured', async () => {
     const { app } = createTestApp({
       isSetupComplete: vi.fn(async () => false),
       getUserCount: vi.fn(async () => 0),
@@ -71,7 +69,7 @@ describe('API routes: setup', () => {
     const res = await app.request('/api/v1/setup/complete', {
       method: 'POST',
       headers: adminHeaders,
-      body: JSON.stringify({ mode: 'discover' }),
+      body: JSON.stringify({ aiProvider: 'openai' }),
     })
     expect(res.status).toBe(400)
     const body = await res.json()
@@ -90,8 +88,6 @@ describe('API routes: setup', () => {
       method: 'POST',
       headers: adminHeaders,
       body: JSON.stringify({
-        lidarrUrl: 'http://lidarr:8686',
-        lidarrApiKey: 'secret',
         aiProvider: 'gemini',
         aiModel: 'gemini-pro',
         aiBaseUrl: null,
@@ -119,8 +115,6 @@ describe('API routes: setup', () => {
       method: 'POST',
       headers: adminHeaders,
       body: JSON.stringify({
-        lidarrUrl: 'http://lidarr:8686',
-        lidarrApiKey: 'secret',
         aiProvider: 'openai',
         aiModel: 'gpt-4o',
         listenbrainzUsername: 'legacy-lb',

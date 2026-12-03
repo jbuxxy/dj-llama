@@ -36,7 +36,6 @@ vi.mock('@/web/lib/api', () => ({
   approveRecommendation: vi.fn().mockResolvedValue({}),
   approveToTarget: vi.fn().mockResolvedValue({}),
   getPopularAlbumsAvailability: vi.fn().mockResolvedValue({ available: true, spotify: true }),
-  listTargets: vi.fn().mockResolvedValue([]),
   getTopArtists: vi.fn(async () => ({
     tracks: [],
     total: 0,

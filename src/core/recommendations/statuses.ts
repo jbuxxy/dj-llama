@@ -2,7 +2,7 @@ export const VALID_STATUSES = [
   'pending',
   'approved',
   'rejected',
-  'added_to_lidarr',
+  'added',
   'add_failed',
   'duplicate',
   'queued',

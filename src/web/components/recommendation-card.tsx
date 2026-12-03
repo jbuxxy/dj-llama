@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { Check, ChevronDown, Loader2, Music, Pause, Play, X } from 'lucide-react'
+import { Check, Loader2, Music, Pause, Play, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { albumCoverUrl as albumCoverUrl_ } from '@/core/catalog/cover'
-import { useClickOutside } from '../hooks/use-click-outside'
 import { getAlbumPreview, getArtistTopTracks } from '../lib/api'
 import { GENRE_COLORS } from '../lib/constants'
 import { usePreviewContext } from '../lib/preview-context'
@@ -22,7 +21,7 @@ export type Recommendation = {
   status: string
   aiReasoning: string | null
   sources: Record<string, number> | null
-  lidarrError: string | null
+  dispatchError: string | null
   targetActions?: Record<string, { status?: string; error?: string } | null> | null
   recommendedReleaseGroupId: string | null
   recommendedReleaseGroupTitle: string | null
@@ -55,25 +54,22 @@ type RecommendationCardProps = {
   bulkMode?: boolean
   isChecked?: boolean
   onToggleSelect?: (id: number) => void
-  warmStatus?: 'warm' | 'warming' | 'unknown'
   approveNode?: React.ReactNode
-  targets?: Array<{ id: number; type: string; name: string }>
-  onApproveToTarget?: (recId: number, targetId: string) => void
   // 'row' renders a single-line compact row (small thumb, name, score,
   // approve/reject) instead of the full tile while collapsed -- used by
   // Discover's List view so it's actually visually distinct from Grid
   // instead of just being the same card forced to one column. Once
   // expanded, row and card look identical (both show the full detail view).
   layout?: 'card' | 'row'
-  // Approve/reject/retry all dispatch to Lidarr and can take several
-  // seconds -- true while this recommendation has an action in flight, so
+  // Approve/reject/retry look the album up and queue it, which can take
+  // several seconds -- true while this recommendation has an action in flight, so
   // ActionButtons/StatusBadge can show a spinner instead of going silent.
   loading?: boolean
 }
 
 function StatusBadge({
   status,
-  lidarrError,
+  dispatchError,
   targetActions,
   onRetry,
   onRetryFailed,
@@ -82,7 +78,7 @@ function StatusBadge({
   retrying,
 }: {
   status: string
-  lidarrError: string | null
+  dispatchError: string | null
   targetActions?: Record<string, { status?: string; error?: string } | null> | null
   onRetry?: (id: number) => void
   onRetryFailed?: (id: number, failedTargetIds: string[]) => void
@@ -98,14 +94,10 @@ function StatusBadge({
       action?.status === 'failed' && typeof action.error === 'string' && action.error.length > 0,
   )?.error
 
-  if (status === 'added_to_lidarr') {
+  if (status === 'added') {
     return (
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs text-approve font-medium">
-          {Object.keys(targetActions ?? {}).some((k) => k.startsWith('downloader-'))
-            ? 'Sent to Downloader'
-            : 'Added to Lidarr'}
-        </span>
+        <span className="text-xs text-approve font-medium">Sent to Downloader</span>
         {libraryConfirmedAt && (
           <span className="text-xs font-medium px-1.5 py-0.5 rounded-full bg-approve/15 text-approve">
             In Library
@@ -140,7 +132,7 @@ function StatusBadge({
     return <span className="text-xs text-reject font-medium">Rejected</span>
   }
   if (status === 'add_failed') {
-    const errorMessage = lidarrError ?? failedTargetError
+    const errorMessage = dispatchError ?? failedTargetError
     return (
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-xs text-reject font-medium">Add Failed</span>
@@ -202,86 +194,6 @@ function GenrePills({
   )
 }
 
-import { canApproveArtistToTarget, TargetIcon, targetActionLabel } from './target-utils'
-
-function ApproveDropdown({
-  recId,
-  targets,
-  onApprove,
-  onApproveToTarget,
-  fullWidth,
-}: {
-  recId: number
-  targets: Array<{ id: number; type: string; name: string }>
-  onApprove: (id: number) => void
-  onApproveToTarget?: (recId: number, targetId: string) => void
-  fullWidth?: boolean
-}) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  useClickOutside(ref, () => setOpen(false), open)
-  const actionableTargets = targets.filter((target) => canApproveArtistToTarget(target.type))
-
-  return (
-    <div ref={ref} className={cn('relative', fullWidth && 'w-full')}>
-      <div className="flex">
-        <Button
-          size="sm"
-          variant="outline"
-          className={cn(
-            'text-approve border-approve/40 hover:bg-approve/10 hover:text-approve rounded-r-none',
-            fullWidth && 'flex-1',
-          )}
-          onClick={(e) => {
-            e.stopPropagation()
-            onApprove(recId)
-          }}
-        >
-          Approve
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          className="text-approve border-approve/40 hover:bg-approve/10 hover:text-approve rounded-l-none border-l-0 px-1.5"
-          onClick={(e) => {
-            e.stopPropagation()
-            setOpen(!open)
-          }}
-          aria-label="More approve options"
-          title="More approve options"
-          aria-expanded={open}
-          aria-haspopup="menu"
-        >
-          <ChevronDown size={14} aria-hidden="true" />
-        </Button>
-      </div>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 bottom-full mb-1 z-10 rounded-lg border border-border bg-surface shadow-lg py-1 min-w-[180px]"
-        >
-          {actionableTargets.map((target) => (
-            <button
-              key={target.id}
-              type="button"
-              role="menuitem"
-              onClick={(e) => {
-                e.stopPropagation()
-                onApproveToTarget?.(recId, `${target.type}-${target.id}`)
-                setOpen(false)
-              }}
-              className="w-full text-left px-3 py-1.5 text-sm text-text hover:bg-accent/10 flex items-center gap-2"
-            >
-              <TargetIcon type={target.type} />
-              {targetActionLabel(target.type, target.name)}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function ActionButtons({
   rec,
   bulkMode,
@@ -290,8 +202,6 @@ function ActionButtons({
   onApprove,
   onReject,
   approveNode,
-  targets,
-  onApproveToTarget,
   loading,
   fullWidth,
 }: {
@@ -302,14 +212,13 @@ function ActionButtons({
   onApprove: (id: number) => void
   onReject: (id: number) => void
   approveNode?: React.ReactNode
-  targets?: Array<{ id: number; type: string; name: string }>
-  onApproveToTarget?: (recId: number, targetId: string) => void
   loading?: boolean
   /** Stretch the row and its buttons to fill the available width (collapsed card layout only). */
   fullWidth?: boolean
 }) {
   if (bulkMode) return null
-  // Approve/reject dispatch to Lidarr and can take several seconds -- without
+  // Approve/reject look the album up and queue it, which can take several
+  // seconds -- without
   // this, onApprove/onReject just get swapped for no-ops while acting (see
   // discover.tsx), so a click during that window looked identical to a click
   // that did nothing at all. Short-circuit every status branch below with a
@@ -322,9 +231,6 @@ function ActionButtons({
       </div>
     )
   }
-  const actionableTargets = (targets ?? []).filter((target) =>
-    canApproveArtistToTarget(target.type),
-  )
   function stop(e: React.MouseEvent | React.KeyboardEvent) {
     e.stopPropagation()
   }
@@ -346,31 +252,22 @@ function ActionButtons({
         >
           Reject
         </Button>
-        {approveNode ??
-          (actionableTargets.length > 1 ? (
-            <ApproveDropdown
-              recId={rec.id}
-              targets={actionableTargets}
-              onApprove={onApprove}
-              onApproveToTarget={onApproveToTarget}
-              fullWidth={fullWidth}
-            />
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              className={cn(
-                'text-approve border-approve/40 hover:bg-approve/10 hover:text-approve',
-                fullWidth && 'w-full',
-              )}
-              onClick={(e) => {
-                stop(e)
-                onApprove(rec.id)
-              }}
-            >
-              Approve
-            </Button>
-          ))}
+        {approveNode ?? (
+          <Button
+            size="sm"
+            variant="outline"
+            className={cn(
+              'text-approve border-approve/40 hover:bg-approve/10 hover:text-approve',
+              fullWidth && 'w-full',
+            )}
+            onClick={(e) => {
+              stop(e)
+              onApprove(rec.id)
+            }}
+          >
+            Approve
+          </Button>
+        )}
       </div>
     )
   }
@@ -630,10 +527,7 @@ export function RecommendationCard({
   bulkMode = false,
   isChecked = false,
   onToggleSelect,
-  warmStatus,
   approveNode,
-  targets,
-  onApproveToTarget,
   layout = 'card',
   loading,
 }: RecommendationCardProps) {
@@ -643,7 +537,7 @@ export function RecommendationCard({
   const isPending = rec.status === 'pending' || (rec.status === 'approved' && !awaitingAdmin)
   const isActed = rec.status !== 'pending'
   const isApproved =
-    rec.status === 'added_to_lidarr' || rec.status === 'add_failed' || rec.status === 'approved'
+    rec.status === 'added' || rec.status === 'add_failed' || rec.status === 'approved'
   // Album-kind recs are a specific release-group pick -- show its actual
   // cover art rather than the artist photo, falling back to the artist photo
   // (then ArtistThumb's letter placeholder) if Cover Art Archive has nothing
@@ -774,7 +668,7 @@ export function RecommendationCard({
               {isActed && (
                 <StatusBadge
                   status={rec.status}
-                  lidarrError={rec.lidarrError}
+                  dispatchError={rec.dispatchError}
                   targetActions={rec.targetActions}
                   onRetry={onRetry}
                   onRetryFailed={onRetryFailed}
@@ -798,8 +692,6 @@ export function RecommendationCard({
                 onApprove={onApprove}
                 onReject={onReject}
                 approveNode={approveNode}
-                targets={targets}
-                onApproveToTarget={onApproveToTarget}
                 loading={loading}
               />
             </div>
@@ -817,23 +709,6 @@ export function RecommendationCard({
                   : rec.artist.name
               }
               subtitle={rec.kind === 'album' ? rec.artist.name : rec.artist.disambiguation}
-              topLeft={
-                warmStatus === 'warm' ? (
-                  <span
-                    className="block w-2 h-2 rounded-full bg-approve"
-                    title="Metadata cached"
-                    role="img"
-                    aria-label="Metadata cached"
-                  />
-                ) : warmStatus === 'warming' ? (
-                  <span
-                    className="block w-2 h-2 rounded-full bg-warning animate-pulse"
-                    title="Warming cache..."
-                    role="img"
-                    aria-label="Warming cache..."
-                  />
-                ) : null
-              }
               topRight={
                 <WhyRecommendedButton
                   reasoning={rec.aiReasoning}
@@ -872,7 +747,7 @@ export function RecommendationCard({
               {isActed && (
                 <StatusBadge
                   status={rec.status}
-                  lidarrError={rec.lidarrError}
+                  dispatchError={rec.dispatchError}
                   targetActions={rec.targetActions}
                   onRetry={onRetry}
                   onRetryFailed={onRetryFailed}
@@ -892,8 +767,6 @@ export function RecommendationCard({
                   onApprove={onApprove}
                   onReject={onReject}
                   approveNode={approveNode}
-                  targets={targets}
-                  onApproveToTarget={onApproveToTarget}
                   loading={loading}
                   fullWidth
                 />
@@ -964,7 +837,7 @@ export function RecommendationCard({
             {isActed && (
               <StatusBadge
                 status={rec.status}
-                lidarrError={rec.lidarrError}
+                dispatchError={rec.dispatchError}
                 targetActions={rec.targetActions}
                 onRetry={onRetry}
                 onRetryFailed={onRetryFailed}
@@ -984,8 +857,6 @@ export function RecommendationCard({
                 onApprove={onApprove}
                 onReject={onReject}
                 approveNode={approveNode}
-                targets={targets}
-                onApproveToTarget={onApproveToTarget}
                 loading={loading}
                 fullWidth
               />

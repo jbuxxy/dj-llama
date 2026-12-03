@@ -58,7 +58,7 @@ describe('getKeyFingerprint', () => {
 describe('createBackup', () => {
   it('returns a valid BackupFile with version and timestamp', async () => {
     const db = makeMockDb({
-      settings: [{ id: 1, lidarrUrl: 'http://lidarr:8686' }],
+      settings: [{ id: 1, aiProvider: 'ollama' }],
       users: [{ id: 1, username: 'admin' }],
     })
     const result = await createBackup(db, { includeCaches: false })
@@ -132,10 +132,9 @@ function makeBackupFile(overrides: Partial<BackupFile> = {}): BackupFile {
     encryptionKeyHash: null,
     includesCaches: false,
     data: {
-      settings: [{ id: 1, lidarrUrl: 'http://lidarr:8686' }],
+      settings: [{ id: 1, aiProvider: 'ollama' }],
       users: [{ id: 1, username: 'admin', passwordHash: 'hash' }],
       oauthTokens: [],
-      targets: [],
       subscriptions: [],
       jobRuns: [],
       recommendationBatches: [],
@@ -256,17 +255,27 @@ describe('restoreBackup', () => {
   it('restores tables in FK dependency order', async () => {
     const db = makeMockUpsertDb()
     const backup = makeBackupFile()
-    backup.data.targets = [{ id: 1, type: 'lidarr', userId: 1 }]
+    backup.data.subscriptions = [{ id: 1, userId: 1, name: 'sub' }]
     await restoreBackup(db, backup)
 
     const tableOrder = Object.keys(db.insertCalls)
     const settingsIdx = tableOrder.indexOf('settings')
     const usersIdx = tableOrder.indexOf('users')
-    const targetsIdx = tableOrder.indexOf('targets')
+    const subsIdx = tableOrder.indexOf('subscriptions')
 
-    // settings and users must come before targets
-    expect(settingsIdx).toBeLessThan(targetsIdx)
-    expect(usersIdx).toBeLessThan(targetsIdx)
+    // settings and users must come before tables that reference users
+    expect(settingsIdx).toBeLessThan(subsIdx)
+    expect(usersIdx).toBeLessThan(subsIdx)
+  })
+
+  it('ignores the retired targets table in older backups', async () => {
+    const db = makeMockUpsertDb()
+    const backup = makeBackupFile()
+    backup.data.targets = [{ id: 1, type: 'lidarr', userId: null }]
+    const result = await restoreBackup(db, backup)
+
+    expect(db.insertCalls).not.toHaveProperty('targets')
+    expect(result.tablesRestored).not.toHaveProperty('targets')
   })
 
   it('returns count of restored rows per table', async () => {
@@ -285,11 +294,10 @@ describe('restoreBackup', () => {
   it('skips empty tables without error', async () => {
     const db = makeMockUpsertDb()
     const backup = makeBackupFile()
-    backup.data.targets = []
     backup.data.subscriptions = []
     const result = await restoreBackup(db, backup)
 
-    expect(result.tablesRestored.targets).toBeUndefined()
+    expect(result.tablesRestored.subscriptions).toBeUndefined()
     expect(result.warnings).toHaveLength(0)
   })
 
@@ -332,11 +340,11 @@ describe('restoreBackup', () => {
   it('clears included tables before restoring to avoid stale rows surviving', async () => {
     const db = makeMockUpsertDb()
     const backup = makeBackupFile()
-    backup.data.targets = []
+    backup.data.subscriptions = []
 
     await restoreBackup(db, backup)
 
-    expect(db.deleteCalls).toContain('targets')
+    expect(db.deleteCalls).toContain('subscriptions')
     expect(db.deleteCalls).toContain('users')
   })
 

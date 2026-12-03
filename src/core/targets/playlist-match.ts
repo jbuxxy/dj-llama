@@ -155,9 +155,9 @@ export function uncensoredWords(trackName: string): string {
 }
 
 // Exported (unlike the rest of this module's normalization helpers) so
-// callers outside Plex matching -- e.g. checking whether Lidarr already has
-// a *plain* studio file for a track, not just one whose parenthetical-
-// stripped title happens to match (see index.ts's createExistingTrackFileChecker) --
+// callers outside Plex matching -- e.g. checking whether the library already
+// has a *plain* studio file for a track, not just one whose parenthetical-
+// stripped title happens to match --
 // can use the same "exact modulo diacritics/case/punctuation-style" strictness.
 // Deliberately does NOT strip parentheticals the way normalizeTrackTitle
 // (core/library/normalize.ts) does: a remix/instrumental/live qualifier
@@ -210,8 +210,8 @@ export function normalize(value: string): string {
 // (built for *track title* comparison, where stripping a leading "The"
 // could wrongly conflate two different songs) never strips a leading
 // article the way artist-name comparison should. normalizeArtistName
-// already handles this correctly elsewhere in the codebase (Lidarr artist
-// lookups) -- reusing it here keeps the two artist-matching paths
+// already handles this correctly elsewhere in the codebase (library artist
+// matching) -- reusing it here keeps the two artist-matching paths
 // consistent instead of maintaining separate, drifting rules.
 // Whitespace-insensitive on top of that, e.g. a source playlist's
 // "Homegrown" vs. Plex's own "Home Grown" tag for the same real band --
@@ -247,8 +247,8 @@ export function pickBestTrackMatch(
 
   // Every exact-title match is itself a live/acoustic/demo release -- reject
   // rather than silently importing one. Returning null reports the track as
-  // missing so autoRequestMissingPlaylistTracks (src/index.ts) requests the
-  // real studio album from Lidarr instead of settling for what's on hand.
+  // missing so autoRequestMissingPlaylistTracks (src/index.ts) fetches the
+  // real studio version instead of settling for what's on hand.
   if (exactMatches.length > 0) return null
 
   const fuzzyStudioMatch = items.find((item) => !isAlternateVersionCandidate(item))

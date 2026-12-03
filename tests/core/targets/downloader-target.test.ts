@@ -78,9 +78,9 @@ describe('downloader request target', () => {
   it('cancels: an album by download id, an artist by unfollowing and stopping its downloads', async () => {
     const d = deps()
     const t = createDownloaderTarget(d)
-    await t.unmonitorAlbum?.(12, { requestId: 5 })
+    await t.cancelAlbum?.(12, { requestId: 5 })
     expect(d.cancelDownload).toHaveBeenCalledWith(12, 5)
-    await t.removeArtist?.(`artist:${MBID}|Artist`, { requestId: 5 })
+    await t.cancelArtist?.(`artist:${MBID}|Artist`, { requestId: 5 })
     expect(d.unfollow).toHaveBeenCalledWith(MBID)
     expect(d.cancelArtistDownloads).toHaveBeenCalledWith({
       mbid: MBID,
@@ -88,7 +88,7 @@ describe('downloader request target', () => {
       requestId: 5,
     })
     // An artist from Search (no MusicBrainz id).
-    await t.removeArtist?.('artist:apple:657515|Radiohead')
+    await t.cancelArtist?.('artist:apple:657515|Radiohead')
     expect(d.unfollow).toHaveBeenCalledWith('apple:657515')
     expect(d.cancelArtistDownloads).toHaveBeenCalledWith({
       mbid: undefined,
@@ -100,7 +100,7 @@ describe('downloader request target', () => {
   it("leaves the follow and downloads alone while someone else's request wants the artist", async () => {
     const d = deps()
     d.otherArtistRequestOpen = vi.fn(async () => true)
-    const res = await createDownloaderTarget(d).removeArtist?.(`artist:${MBID}|Artist`, {
+    const res = await createDownloaderTarget(d).cancelArtist?.(`artist:${MBID}|Artist`, {
       requestId: 5,
     })
     expect(res?.success).toBe(true)

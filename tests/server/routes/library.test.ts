@@ -9,12 +9,6 @@ import type { AppDependencies } from '@/server'
 import { createApp } from '@/server'
 import type { HonoEnv } from '@/server/types'
 
-vi.mock('@/core/clients/lidarr', () => ({
-  createLidarrClient: vi.fn(),
-}))
-
-import { createLidarrClient } from '@/core/clients/lidarr'
-
 function makeMockOrchestrator() {
   const emitter = new EventEmitter()
   return Object.assign(emitter, {
@@ -25,7 +19,7 @@ function makeMockOrchestrator() {
 
 const mockChecks = [
   {
-    id: 'genre-gaps',
+    id: 'failed-downloads',
     name: 'Missing Genres',
     description: 'Artists with no genres.',
     severity: 'warning',
@@ -38,13 +32,12 @@ const mockChecks = [
 const mockStats = {
   totalArtists: 10,
   totalAlbums: 0,
-  monitoredArtists: 8,
   genreDistribution: [{ genre: 'Rock', count: 5 }],
   rootFolders: [{ path: '/music', freeSpace: 1000000 }],
 }
 
 const mockFixProgress = {
-  checkId: 'missing-albums',
+  checkId: 'fake-lossless',
   total: 2,
   completed: 2,
   failed: 0,
@@ -132,10 +125,8 @@ function makeDeps(overrides: Partial<AppDependencies> = {}): AppDependencies {
       async () =>
         ({
           id: 1,
-          lidarrUrl: 'http://lidarr:8686',
-          lidarrApiKey: 'key',
-          preferences: { qualityProfileId: 1, rootFolderId: 1 },
-        }) as SettingsRow,
+          preferences: {},
+        }) as unknown as SettingsRow,
     ),
     updateSettings: vi.fn(async () => {}),
     completeSetup: vi.fn(async () => ({ id: 1, setupComplete: true })),
@@ -252,36 +243,8 @@ async function authedRequest(
   })
 }
 
-const mockLidarrClient = {
-  addArtist: vi.fn(),
-  getQualityProfiles: vi.fn(async () => []),
-  getMetadataProfiles: vi.fn(async () => []),
-  getRootFolders: vi.fn(async () => []),
-  getArtists: vi.fn(async () => []),
-  lookupArtist: vi.fn(async () => []),
-  lookupAlbum: vi.fn(async () => []),
-  getAlbums: vi.fn(async () => []),
-  getAlbum: vi.fn(async () => null),
-  getAlbumByForeignId: vi.fn(async () => null),
-  addAlbumByMbid: vi.fn(async () => null),
-  getTracks: vi.fn(async () => []),
-  getWantedMissing: vi.fn(async () => []),
-  setArtistsMonitored: vi.fn(async () => []),
-  setAlbumsMonitored: vi.fn(async () => []),
-  deleteArtist: vi.fn(async () => undefined),
-  triggerCommand: vi.fn(async () => ({ id: 0, name: '', status: '' })),
-  getCommands: vi.fn(async () => []),
-  testConnection: vi.fn(async () => ({ success: true, message: 'ok' })),
-}
-
 beforeEach(() => {
-  vi.mocked(createLidarrClient).mockReturnValue(
-    mockLidarrClient as ReturnType<typeof createLidarrClient>,
-  )
   vi.clearAllMocks()
-  vi.mocked(createLidarrClient).mockReturnValue(
-    mockLidarrClient as ReturnType<typeof createLidarrClient>,
-  )
 })
 
 afterEach(async () => {
@@ -310,7 +273,7 @@ describe('GET /api/v1/library/health', () => {
     const body = await res.json()
     expect(body.scanning).toBe(false)
     expect(body.checks).toHaveLength(1)
-    expect(body.checks[0].id).toBe('genre-gaps')
+    expect(body.checks[0].id).toBe('failed-downloads')
     expect(body.lastStartedAt).toBe('2026-04-13T10:00:00.000Z')
     expect(body.lastCompletedAt).toBe('2026-04-13T10:05:00.000Z')
     expect(body.syncIntervalHours).toBe(6)
@@ -329,7 +292,7 @@ describe('GET /api/v1/library/health', () => {
     const app = createApp(makeDeps({ libraryHealth }))
     const res = await authedRequest(app, '/api/v1/library/health')
     const body = await res.json()
-    expect(body.checks.map((c: { id: string }) => c.id)).toEqual(['genre-gaps'])
+    expect(body.checks.map((c: { id: string }) => c.id)).toEqual(['failed-downloads'])
   })
 
   it('returns empty checks when no cache', async () => {
@@ -363,16 +326,16 @@ describe('POST /api/v1/library/health/:checkId/fix', () => {
   it('triggers fix for a valid check ID', async () => {
     const libraryHealth = makeMockLibraryHealth() as unknown as AppDependencies['libraryHealth']
     const app = createApp(makeDeps({ libraryHealth }))
-    const res = await authedRequest(app, '/api/v1/library/health/missing-albums/fix', {
+    const res = await authedRequest(app, '/api/v1/library/health/fake-lossless/fix', {
       method: 'POST',
     })
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.checkId).toBe('missing-albums')
+    expect(body.checkId).toBe('fake-lossless')
     expect(body.status).toBe('completed')
     const fixCalls = (libraryHealth.fixCheck as ReturnType<typeof vi.fn>).mock.calls
     expect(fixCalls).toHaveLength(1)
-    expect(fixCalls[0]?.[0]).toBe('missing-albums')
+    expect(fixCalls[0]?.[0]).toBe('fake-lossless')
   })
 
   it('returns 400 for invalid check ID', async () => {
@@ -389,11 +352,11 @@ describe('POST /api/v1/library/health/:checkId/fix', () => {
     const libraryHealth = {
       ...makeMockLibraryHealth(),
       fixCheck: vi.fn(async () => {
-        throw new Error('Lidarr not configured')
+        throw new Error('Music folder not set')
       }),
     } as unknown as AppDependencies['libraryHealth']
     const app = createApp(makeDeps({ libraryHealth }))
-    const res = await authedRequest(app, '/api/v1/library/health/genre-gaps/fix', {
+    const res = await authedRequest(app, '/api/v1/library/health/failed-downloads/fix', {
       method: 'POST',
     })
     expect(res.status).toBe(400)
@@ -417,124 +380,8 @@ describe('GET /api/v1/library/stats', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.totalArtists).toBe(10)
-    expect(body.monitoredArtists).toBe(8)
     expect(body.genreDistribution).toHaveLength(1)
     expect(body.rootFolders).toHaveLength(1)
-  })
-})
-
-function makeMockWarmer() {
-  return {
-    warmInBackground: vi.fn(),
-    getStatus: vi.fn((mbid: string) => (mbid === 'mbid-1' ? 'warm' : 'unknown')),
-    isWarm: vi.fn(),
-    warm: vi.fn(),
-    warmBatch: vi.fn(),
-  }
-}
-
-describe('POST /api/v1/library/warm', () => {
-  it('queues background warming and returns 202', async () => {
-    const mockWarmer = makeMockWarmer()
-    const app = createApp(
-      makeDeps({ skyhookWarmer: mockWarmer as unknown as AppDependencies['skyhookWarmer'] }),
-    )
-    const res = await authedRequest(app, '/api/v1/library/warm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mbids: ['mbid-1', 'mbid-2'] }),
-    })
-    expect(res.status).toBe(202)
-    const body = await res.json()
-    expect(body.queued).toBe(2)
-    const warmCalls = mockWarmer.warmInBackground.mock.calls
-    expect(warmCalls).toHaveLength(2)
-    expect(warmCalls[0]?.[0]).toBe('mbid-1')
-    expect(warmCalls[1]?.[0]).toBe('mbid-2')
-  })
-
-  it('returns 400 when warmer not available', async () => {
-    const app = createApp(makeDeps({ skyhookWarmer: null }))
-    const res = await authedRequest(app, '/api/v1/library/warm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mbids: ['mbid-1'] }),
-    })
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.title).toMatch(/not available/i)
-  })
-
-  it('returns 400 for missing mbids', async () => {
-    const skyhookWarmer = makeMockWarmer() as unknown as AppDependencies['skyhookWarmer']
-    const app = createApp(makeDeps({ skyhookWarmer }))
-    const res = await authedRequest(app, '/api/v1/library/warm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    })
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.title.toLowerCase()).toContain('mbids')
-  })
-
-  it('returns 400 for empty mbids array', async () => {
-    const skyhookWarmer = makeMockWarmer() as unknown as AppDependencies['skyhookWarmer']
-    const app = createApp(makeDeps({ skyhookWarmer }))
-    const res = await authedRequest(app, '/api/v1/library/warm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mbids: [] }),
-    })
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.title.toLowerCase()).toContain('mbids')
-  })
-
-  it('limits batch to 50 MBIDs', async () => {
-    const mockWarmer = makeMockWarmer()
-    const app = createApp(
-      makeDeps({ skyhookWarmer: mockWarmer as unknown as AppDependencies['skyhookWarmer'] }),
-    )
-    const mbids = Array.from({ length: 60 }, (_, i) => `mbid-${i}`)
-    const res = await authedRequest(app, '/api/v1/library/warm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mbids }),
-    })
-    expect(res.status).toBe(202)
-    const body = await res.json()
-    expect(body.queued).toBe(50)
-    expect(mockWarmer.warmInBackground.mock.calls).toHaveLength(50)
-  })
-})
-
-describe('GET /api/v1/library/warm/status', () => {
-  it('returns statuses for requested MBIDs', async () => {
-    const skyhookWarmer = makeMockWarmer() as unknown as AppDependencies['skyhookWarmer']
-    const app = createApp(makeDeps({ skyhookWarmer }))
-    const res = await authedRequest(app, '/api/v1/library/warm/status?mbids=mbid-1,mbid-2')
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.statuses['mbid-1']).toBe('warm')
-    expect(body.statuses['mbid-2']).toBe('unknown')
-  })
-
-  it('returns empty statuses object when warmer not available', async () => {
-    const app = createApp(makeDeps({ skyhookWarmer: null }))
-    const res = await authedRequest(app, '/api/v1/library/warm/status?mbids=mbid-1')
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.statuses).toEqual({})
-  })
-
-  it('returns empty statuses when no mbids param', async () => {
-    const skyhookWarmer = makeMockWarmer() as unknown as AppDependencies['skyhookWarmer']
-    const app = createApp(makeDeps({ skyhookWarmer }))
-    const res = await authedRequest(app, '/api/v1/library/warm/status')
-    expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.statuses).toEqual({})
   })
 })
 
@@ -576,7 +423,6 @@ function makeSyncApp(
   const routeDeps = {
     db: { execute: vi.fn(async () => []) } as unknown as AppDependencies['db'],
     libraryHealth: makeMockLibraryHealth() as unknown as AppDependencies['libraryHealth'],
-    skyhookWarmer: null,
     librarySync,
     librarySyncStore,
     getSettings: vi.fn(async () => ({ librarySyncIntervalHours: 6 })),
@@ -609,7 +455,7 @@ describe('GET /api/v1/library/sources', () => {
       },
       {
         userId: null,
-        source: 'lidarr',
+        source: 'filesystem',
         lastSyncStartedAt: null,
         lastSyncCompletedAt: null,
         lastSyncStatus: null,
@@ -623,10 +469,7 @@ describe('GET /api/v1/library/sources', () => {
     const res = await authedRequest(app, '/api/v1/library/sources')
     expect(res.status).toBe(200)
     const body = await res.json()
-    // Lidarr isn't configured/switched on in these settings, so its last
-    // sync row stays hidden.
-    expect(body.sources).toHaveLength(1)
-    expect(body.sources[0].source).toBe('plex')
+    expect(body.sources.map((r: { source: string }) => r.source)).toEqual(['plex', 'filesystem'])
     expect(
       (librarySyncStore.listSyncStateForUser as ReturnType<typeof vi.fn>).mock.calls[0]?.[0],
     ).toBe(42)

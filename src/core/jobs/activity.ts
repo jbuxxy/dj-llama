@@ -17,7 +17,7 @@ export type ActivityKind =
   | 'library_sync'
   | 'artist_rescan'
   | 'playlist'
-  | 'lidarr_dispatch'
+  | 'request_dispatch'
   | 'retry_failed'
   | 'bulk_action'
   | 'taste_profile'

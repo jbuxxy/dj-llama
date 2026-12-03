@@ -61,14 +61,13 @@ Your data stays on your server: one container, an embedded database by default, 
 - **Previews** from Spotify, YouTube, Apple Music, and Deezer on every card.
 
 **Library and requests**
-- **Built-in downloader.** Missing songs, album requests and approved recommendations are fetched directly from Deezer, Soulseek (slskd), Usenet (Prowlarr + SABnzbd) or YouTube, with no Lidarr needed. Members' requests, Discover approvals and playlist downloads wait for an admin unless the admin marks them Auto-Approve; whole discographies and new-release follows always need an admin's confirmed OK. A missing song brings the album it first appeared on, or just the single when that's all there is; an artist approval brings their albums, or follows them and fetches each new release the day it's out. Every file is checked (real quality, length, full decode, and "lossless" files that are really MP3s), tagged with MusicBrainz ids, filed with your existing folder layout and scanned into Plex, and duplicates of songs you already own are never downloaded.
+- **Built-in downloader.** Missing songs, album requests and approved recommendations are fetched directly from Deezer, Soulseek (slskd), Usenet (Prowlarr + SABnzbd) or YouTube. Members' requests, Discover approvals and playlist downloads wait for an admin unless the admin marks them Auto-Approve; whole discographies and new-release follows always need an admin's confirmed OK. A missing song brings the album it first appeared on, or just the single when that's all there is; an artist approval brings their albums, or follows them and fetches each new release the day it's out. Every file is checked (real quality, length, full decode, and "lossless" files that are really MP3s), tagged with MusicBrainz ids, filed with your existing folder layout and scanned into Plex, and duplicates of songs you already own are never downloaded.
 - **Quality you choose.** A three-handle slider sets the minimum, preferred and maximum quality (Standard, High, Lossless, Hi-Res); each song is fetched as close to preferred as any source allows, never below the minimum, and songs below preferred are upgraded automatically when a better copy turns up.
 - **Failures fix themselves.** Rejected copies are never retried, incomplete albums fetch their missing songs as singles, a broken source (expired login, unreachable server) is set aside while the others keep working, and anything not available yet is checked again automatically. The Requests page shows what's in progress, waiting, done or needs you, in plain words.
 - **Search and request** any artist or album from MusicBrainz, and track it until it lands.
 - **Library page.** Every artist and album you own, A-Z, with what was recently added and the quality of downloaded songs.
 - **Identify song.** Tap the mic, let it hear what's playing, and DJ Llama (via Shazam) finds the track and offers to request the album.
 - **Library sync and health.** Your music folder itself is the record of what you own (read from the files' tags, re-read only when a file changes); Plex syncs per user. Health checks cover downloads that gave up and "lossless" files that are really MP3s, each with a one-click fix.
-- **Lidarr, optionally.** Prefer Lidarr? Switch it on under Settings > Connections and it handles downloads instead of the built-in downloader (one engine at a time). Switched off, it's hidden everywhere and its connection is kept for later.
 
 **Playlists, pushed to Plex**
 - **Daily Mixes** split your liked, recent, and popular tracks into genre mixes, refreshed every day from your own library.
@@ -76,7 +75,7 @@ Your data stays on your server: one container, an embedded database by default, 
 - **Curated playlists** (Weekly Digest, Genre Focus, Mood Mix, Rediscover) on their own schedules.
 - **Seasonal playlists** (Halloween, Christmas, Summer, and more) appear when the season starts and retire when it ends.
 - **Discover Mix**: describe a vibe and the AI picks albums from your library and approved recommendations.
-- **Import a playlist** from Spotify, Deezer, YouTube Music, or Apple Music; songs Plex already has are added in the source's order, and the rest are listed as missing. Missing songs are traced to the album they first appeared on (Apple Music's catalog, keyed by ISRC) and downloaded (or requested from Lidarr, if that's your engine), and they fill in on the playlist automatically. Matching copes with featured-artist credits and censored titles.
+- **Import a playlist** from Spotify, Deezer, YouTube Music, or Apple Music; songs Plex already has are added in the source's order, and the rest are listed as missing. Missing songs are traced to the album they first appeared on (Apple Music's catalog, keyed by ISRC) and downloaded, and they fill in on the playlist automatically. Matching copes with featured-artist credits and censored titles.
 
 **Running it**
 - **Multi-user through Plex.** Anyone with access to your Plex server signs in with their Plex account and gets their own queue, weights, and playlists. Their album requests wait for an admin's approval unless you mark them trusted.
@@ -98,7 +97,7 @@ curl -fsSLO https://raw.githubusercontent.com/jbuxxy/dj-llama/main/deploy/docker
 docker compose -f docker-compose.pglite.yml up -d
 ```
 
-Open `http://localhost:3000` and sign in with Plex. The first account to sign in becomes the admin, and the setup wizard asks how to download music (the built-in downloader, or Lidarr) and walks you through your AI provider. Database migrations run automatically on every start.
+Open `http://localhost:3000` and sign in with Plex. The first account to sign in becomes the admin, and the setup wizard walks you through your AI provider; download sources and your music folder are set under Settings > Downloader. Database migrations run automatically on every start.
 
 **External PostgreSQL** instead of the embedded database:
 
@@ -113,6 +112,10 @@ docker compose up -d
 ```
 
 To move an embedded install to PostgreSQL later, use **Settings → Administration → Move to PostgreSQL**. It copies everything to the target and leaves the embedded database untouched.
+
+**Downloads** need your music library mounted into the container (read-write) and a scratch folder for downloads in progress; uncomment the `/music` and `/downloads` lines in the compose file, then pick sources under Settings > Downloader.
+
+**Coming from a Lidarr setup?** Lidarr is no longer used. Mount your music folder as above and turn on the sources you want. The first library scan reads every file once (roughly 15 files a second). Requests Lidarr never finished show up on the Requests page with a **Hand to Downloader** button.
 
 **Build from source** instead of pulling the image: add `-f docker-compose.dev.yml` to either command above, plus `--build`.
 
@@ -130,9 +133,8 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 | --- | --- | --- |
 | **Plex** | Yes | Sign-in, listening history, library sync, playlist export. Plex Pass sonic analysis improves playlist ordering when present |
 | **AI provider** | Yes | Anthropic, OpenAI, Gemini, Ollama, or any OpenAI-compatible endpoint |
-| **Lidarr** | Optional | An alternative download engine to the built-in downloader |
 | **slskd** | Optional | Soulseek source for the built-in downloader |
-| **Prowlarr + SABnzbd** | Optional | Usenet source for the built-in downloader (whole albums). Give DJ Llama addresses each one accepts: an IP, or a host in Prowlarr's Allowed Hosts / SABnzbd's whitelist. Downloads use their own SABnzbd category (`djllama`) so Lidarr never picks them up |
+| **Prowlarr + SABnzbd** | Optional | Usenet source for the built-in downloader (whole albums). Give DJ Llama addresses each one accepts: an IP, or a host in Prowlarr's Allowed Hosts / SABnzbd's whitelist. Downloads use their own SABnzbd category (`djllama`) so nothing else picks them up |
 | **Database** | Built in | Embedded PGlite by default, or external PostgreSQL via `DATABASE_URL` / `DB_*` |
 
 ### Integrations
@@ -149,7 +151,7 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 
 ## How it works
 
-1. **Collect** what you own (your music folder, or Lidarr's library when it's the engine).
+1. **Collect** what you own (your music folder).
 2. **Analyze** your Plex listening history into a taste profile.
 3. **Discover** candidates from the AI, ListenBrainz, YouTube Music, and your own library.
 4. **Resolve** each one against MusicBrainz, with images and genre-aware disambiguation.

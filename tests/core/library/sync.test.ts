@@ -113,10 +113,10 @@ afterEach(() => {
 describe('createSyncOrchestrator', () => {
   it('runs sources in mbidQuality order (high first)', async () => {
     const order: string[] = []
-    const lidarr = source('lidarr', 'high')
+    const folder = source('filesystem', 'high')
     const plex = source('plex', 'low')
-    lidarr.listArtists = vi.fn(async () => {
-      order.push('lidarr')
+    folder.listArtists = vi.fn(async () => {
+      order.push('filesystem')
       return []
     })
     plex.listArtists = vi.fn(async () => {
@@ -128,7 +128,7 @@ describe('createSyncOrchestrator', () => {
       store,
       recorder,
       buildPerUserSources: async () => [plex],
-      buildGlobalSources: async () => [lidarr],
+      buildGlobalSources: async () => [folder],
       staleHours: 6,
     })
     await sync.syncForUser(1)
@@ -252,7 +252,7 @@ describe('createSyncOrchestrator', () => {
       albumsSynced: 1,
     }))
     const a = sourceWithAlbums(
-      'lidarr',
+      'filesystem',
       [{ sourceArtistId: '1', name: 'Radiohead', mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711' }],
       {
         '1': [{ sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' }],
@@ -383,9 +383,13 @@ describe('createSyncOrchestrator', () => {
   })
 
   it('lists albums for artists without an MBID too (ownership is by name)', async () => {
-    const a = sourceWithAlbums('lidarr', [{ sourceArtistId: '1', name: 'Radiohead', mbid: null }], {
-      '1': [{ sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' }],
-    })
+    const a = sourceWithAlbums(
+      'filesystem',
+      [{ sourceArtistId: '1', name: 'Radiohead', mbid: null }],
+      {
+        '1': [{ sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' }],
+      },
+    )
 
     const sync = createSyncOrchestrator({
       store,
@@ -399,14 +403,14 @@ describe('createSyncOrchestrator', () => {
 
     expect(summary.results[0]?.status).toBe('completed')
     expect(a.listAlbums).toHaveBeenCalledWith('1')
-    expect(store.replaceLibrarySnapshot).toHaveBeenCalledWith(1, 'lidarr', expect.any(Array), [
+    expect(store.replaceLibrarySnapshot).toHaveBeenCalledWith(1, 'filesystem', expect.any(Array), [
       expect.objectContaining({ sourceAlbumId: 'alb-1', artistMbid: null, albumMbid: null }),
     ])
   })
 
   it('completes the sync and counts a failure when listing albums throws', async () => {
     const a = sourceWithAlbums(
-      'lidarr',
+      'filesystem',
       [{ sourceArtistId: '1', name: 'Radiohead', mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711' }],
       {
         '1': [{ sourceAlbumId: 'alb-1', sourceArtistId: '1', title: 'OK Computer' }],
@@ -439,8 +443,8 @@ describe('createSyncOrchestrator', () => {
     const albumTaskSettled: string[] = []
     const albumTaskStarted: string[] = []
     const a: LibrarySource = {
-      id: 'lidarr',
-      name: 'lidarr',
+      id: 'filesystem',
+      name: 'filesystem',
       capabilities: ['listArtists', 'listAlbums'],
       userId: null,
       mbidQuality: 'high',

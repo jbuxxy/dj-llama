@@ -62,7 +62,7 @@ const makeRec = (overrides: Partial<Recommendation> = {}): Recommendation => ({
   status: 'pending',
   aiReasoning: 'Great match for your indie taste.',
   sources: { musicbrainz: 0.9, ai: 0.7 },
-  lidarrError: null,
+  dispatchError: null,
   recommendedReleaseGroupId: null,
   recommendedReleaseGroupTitle: null,
   recommendedCoverUrl: null,
@@ -275,7 +275,7 @@ describe('RecommendationCard', () => {
   it('shows Add Failed status with error message', () => {
     withPreview(
       <RecommendationCard
-        recommendation={makeRec({ status: 'add_failed', lidarrError: 'Artist not found in MB' })}
+        recommendation={makeRec({ status: 'add_failed', dispatchError: 'Artist not found in MB' })}
         onApprove={onApprove}
         onReject={onReject}
       />,
@@ -284,14 +284,14 @@ describe('RecommendationCard', () => {
     expect(screen.getByText('Artist not found in MB')).toBeInTheDocument()
   })
 
-  it('shows failed target action errors when Lidarr succeeded but another target failed', () => {
+  it('shows failed target action errors when one target succeeded but another failed', () => {
     withPreview(
       <RecommendationCard
         recommendation={makeRec({
-          status: 'added_to_lidarr',
+          status: 'added',
           targetActions: {
-            'lidarr-1': { status: 'added' },
-            'lidarr-2': { status: 'failed', error: 'lidarr add failed' },
+            'downloader-builtin': { status: 'added' },
+            'downloader-2': { status: 'failed', error: 'second target failed' },
           },
         })}
         onApprove={onApprove}
@@ -299,27 +299,8 @@ describe('RecommendationCard', () => {
       />,
     )
 
-    expect(screen.getByText('Added to Lidarr')).toBeInTheDocument()
-    expect(screen.getByText('lidarr add failed')).toBeInTheDocument()
-  })
-
-  it('hides playlist-only targets from the approve dropdown', () => {
-    withPreview(
-      <RecommendationCard
-        recommendation={makeRec()}
-        onApprove={onApprove}
-        onReject={onReject}
-        targets={[
-          { id: 1, type: 'lidarr', name: 'Main Lidarr' },
-          { id: 2, type: 'spotify-playlist', name: 'Spotify Mixes' },
-        ]}
-        onApproveToTarget={vi.fn()}
-      />,
-    )
-
-    expect(screen.queryByRole('button', { name: '' })).not.toBeInTheDocument()
-    expect(screen.getByText('Approve')).toBeInTheDocument()
-    expect(screen.queryByText('Add to Spotify playlist')).not.toBeInTheDocument()
+    expect(screen.getByText('Sent to Downloader')).toBeInTheDocument()
+    expect(screen.getByText('second target failed')).toBeInTheDocument()
   })
 
   it('plays top tracks through the cookie-authenticated proxy without a token query', async () => {

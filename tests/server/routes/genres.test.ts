@@ -7,12 +7,6 @@ import type { SettingsRow } from '@/db/queries/settings'
 import type { AppDependencies } from '@/server'
 import { createApp } from '@/server'
 
-vi.mock('@/core/clients/lidarr', () => ({
-  createLidarrClient: vi.fn(() => ({
-    getArtists: vi.fn(async () => []),
-  })),
-}))
-
 vi.mock('@/db/queries/artists', () => ({
   getGenreEnrichments: vi.fn(async () => {
     const m = new Map()
@@ -98,8 +92,6 @@ function makeDeps(overrides: Partial<AppDependencies> = {}): AppDependencies {
       async () =>
         ({
           id: 1,
-          lidarrUrl: 'http://lidarr:8686',
-          lidarrApiKey: 'key',
           preferences: {},
         }) as SettingsRow,
     ),
@@ -285,21 +277,11 @@ describe('GET /api/v1/genres/:slug', () => {
 })
 
 describe('POST /api/v1/genres/seed', () => {
-  it('returns 202 when Lidarr is configured', async () => {
+  it('starts seeding genres from the library and returns 202', async () => {
     const app = createApp(makeDeps())
     const res = await authedRequest(app, '/api/v1/genres/seed', { method: 'POST' })
     expect(res.status).toBe(202)
     const body = await res.json()
     expect(body.message).toBeDefined()
-  })
-
-  it('returns 400 when Lidarr is not configured', async () => {
-    const app = createApp(
-      makeDeps({
-        getSettings: vi.fn(async () => ({ id: 1 }) as SettingsRow),
-      }),
-    )
-    const res = await authedRequest(app, '/api/v1/genres/seed', { method: 'POST' })
-    expect(res.status).toBe(400)
   })
 })

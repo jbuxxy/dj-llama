@@ -147,20 +147,20 @@ describe('backup full-fidelity', () => {
       })
       await db.insert(schema.libraryArtists).values({
         userId: user.id,
-        source: 'lidarr',
+        source: 'filesystem',
         sourceArtistId: 'src-001',
         name: 'Test Artist',
         nameNormalized: 'test artist',
       })
       await db.insert(schema.libraryMatchOverrides).values({
         userId: user.id,
-        source: 'lidarr',
+        source: 'filesystem',
         sourceArtistId: 'src-001',
         correctMbid: '00000000-0000-0000-0000-000000000001',
       })
       await db.insert(schema.libraryAlbums).values({
         userId: user.id,
-        source: 'lidarr',
+        source: 'filesystem',
         sourceAlbumId: 'alb-001',
         sourceArtistId: 'src-001',
         title: 'Test Album',
@@ -168,13 +168,13 @@ describe('backup full-fidelity', () => {
       })
       await db.insert(schema.libraryAlbumMatchOverrides).values({
         userId: user.id,
-        source: 'lidarr',
+        source: 'filesystem',
         sourceAlbumId: 'alb-001',
         correctAlbumMbid: '00000000-0000-0000-0000-000000000003',
       })
       await db.insert(schema.librarySyncState).values({
         userId: user.id,
-        source: 'lidarr',
+        source: 'filesystem',
         lastSyncStatus: 'completed',
       })
       await db.insert(schema.recordingArtistCache).values({
@@ -221,14 +221,14 @@ describe('backup full-fidelity', () => {
     })
     await db.insert(schema.libraryArtists).values({
       userId: user.id,
-      source: 'lidarr',
+      source: 'filesystem',
       sourceArtistId: 'fid-art-1',
       name: 'Fidelity Artist',
       nameNormalized: 'fidelity artist',
     })
     await db.insert(schema.libraryAlbums).values({
       userId: user.id,
-      source: 'lidarr',
+      source: 'filesystem',
       sourceAlbumId: 'fid-alb-1',
       sourceArtistId: 'fid-art-1',
       title: 'Fidelity Album',
@@ -236,25 +236,25 @@ describe('backup full-fidelity', () => {
     })
     await db.insert(schema.librarySyncState).values({
       userId: user.id,
-      source: 'lidarr',
+      source: 'filesystem',
       lastSyncStatus: 'completed',
     })
     await db.insert(schema.libraryMatchOverrides).values({
       userId: user.id,
-      source: 'lidarr',
+      source: 'filesystem',
       sourceArtistId: 'fid-art-1',
       correctMbid: '00000000-0000-0000-0000-0000000000a1',
     })
     await db.insert(schema.libraryAlbumMatchOverrides).values({
       userId: user.id,
-      source: 'lidarr',
+      source: 'filesystem',
       sourceAlbumId: 'fid-alb-1',
       correctAlbumMbid: '00000000-0000-0000-0000-0000000000c1',
     })
     await db.insert(schema.libraryHealthState).values({
       checks: [
         {
-          id: 'genre-gaps',
+          id: 'failed-downloads',
           name: 'Missing Genres',
           description: 'probe',
           severity: 'info',
@@ -302,7 +302,7 @@ describe('backup full-fidelity', () => {
 
       const [lhs] = await db2.select().from(schema.libraryHealthState)
       expect(lhs?.checks).toHaveLength(1)
-      expect(lhs?.checks?.[0]).toMatchObject({ id: 'genre-gaps', description: 'probe' })
+      expect(lhs?.checks?.[0]).toMatchObject({ id: 'failed-downloads', description: 'probe' })
 
       const [rac] = await db2.select().from(schema.recordingArtistCache)
       expect(rac).toMatchObject({
@@ -338,7 +338,7 @@ describe('backup full-fidelity', () => {
       })
       await db2.insert(schema.libraryArtists).values({
         userId: u2.id,
-        source: 'lidarr',
+        source: 'filesystem',
         sourceArtistId: 'stale-art',
         name: 'Stale Artist',
         nameNormalized: 'stale artist',
@@ -373,7 +373,7 @@ describe('backup full-fidelity', () => {
       if (!survivor) throw new Error('survivor insert failed')
       await db.insert(schema.libraryArtists).values({
         userId: survivor.id,
-        source: 'lidarr',
+        source: 'filesystem',
         sourceArtistId: 'survivor-art',
         name: 'Survivor Artist',
         nameNormalized: 'survivor artist',
@@ -389,7 +389,7 @@ describe('backup full-fidelity', () => {
         {
           id: 1,
           userId: 987654, // no such user -> FK violation
-          source: 'lidarr',
+          source: 'filesystem',
           sourceAlbumId: 'rollback-alb',
           correctAlbumMbid: null,
         },

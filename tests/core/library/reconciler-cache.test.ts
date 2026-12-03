@@ -52,7 +52,7 @@ describe.skipIf(!SHOULD_RUN)('reconciler cache short-circuit performance', () =>
       unreconciledReason: undefined,
     }))
 
-    await store.replaceLibraryArtists(userId, 'lidarr', seed)
+    await store.replaceLibraryArtists(userId, 'filesystem', seed)
 
     const ctx: ReconcilerContext = {
       overrides: new Map(),

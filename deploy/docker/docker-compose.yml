@@ -51,6 +51,11 @@ services:
     read_only: true
     volumes:
       - backups:/app/backups
+      # The built-in downloader: your music library (read-write; set the same
+      # path as the Music Folder in Settings > Downloader) and a scratch folder
+      # for downloads in progress.
+      # - /path/to/music:/music
+      # - /path/to/downloads:/downloads
     tmpfs:
       - /tmp
     security_opt:

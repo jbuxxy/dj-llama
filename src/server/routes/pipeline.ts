@@ -1,6 +1,5 @@
 import { Hono } from 'hono'
 import { envConfig } from '@/config/env'
-import { getSharedLidarrClient } from '@/core/clients/lidarr'
 import { activityTracker } from '@/core/jobs/activity'
 import { recordFailureSafely } from '@/core/jobs/record-failure-safely'
 import { effectiveWeights } from '@/core/listening/learn-weights'
@@ -154,18 +153,7 @@ export function pipelineRoutes(deps: AppDependencies) {
         }
       }
       try {
-        const lidarrUrl = settings.lidarrUrl as string | null
-        const lidarrApiKey = settings.lidarrApiKey as string | null
-        const lidarr =
-          lidarrUrl && lidarrApiKey
-            ? getSharedLidarrClient(
-                lidarrUrl,
-                lidarrApiKey,
-                (settings.skipTlsVerify as boolean) ?? false,
-              )
-            : null
-
-        // Add the seed artist directly (bypasses dedup, no Lidarr dependency)
+        // Add the seed artist directly (bypasses dedup)
         try {
           const existingMbids =
             await deps.storeDb.getExistingRecommendationMbids(quickDiscoverUserId)
@@ -215,16 +203,12 @@ export function pipelineRoutes(deps: AppDependencies) {
         // Get library MBIDs. Quick-discover prioritizes speed over freshness:
         // we read from the cache without triggering a sync. The background scheduler
         // keeps the cache fresh; an empty cache means no dedup (matches the old behavior).
-        let libraryMbids: Set<string>
+        let libraryMbids = new Set<string>()
         if (typeof deps.storeDb.getLibraryArtistsForUser === 'function' && quickDiscoverUserId) {
           const cached = await deps.storeDb.getLibraryArtistsForUser(quickDiscoverUserId, {
             onlyReconciled: true,
           })
           libraryMbids = new Set(cached.map((a) => a.mbid).filter((m): m is string => m !== null))
-        } else {
-          libraryMbids = lidarr
-            ? new Set((await lidarr.getArtists()).map((a) => a.foreignArtistId))
-            : new Set<string>()
         }
 
         // Find similar artists via AI
@@ -393,7 +377,6 @@ export function pipelineRoutes(deps: AppDependencies) {
       )
       const {
         audiodbClient: audiodb,
-        lidarrClient: lidarr,
         fanartClient: fanart,
         musicinfoClient: musicinfo,
       } = createArtistImageClients({
@@ -402,7 +385,7 @@ export function pipelineRoutes(deps: AppDependencies) {
         tryConsumeRateLimit: deps.storeDb.tryConsumeRateLimit,
       })
 
-      if (!audiodb && !lidarr && !fanart && !musicinfo) {
+      if (!audiodb && !fanart && !musicinfo) {
         return apiError(c, 400, 'No artist image sources configured')
       }
       const hasUserScopedImageSources = Boolean(fanart || musicinfo)
@@ -447,7 +430,7 @@ export function pipelineRoutes(deps: AppDependencies) {
         activity?.update({ current: attempted, message: `Looking up ${artist.name as string}` })
         const name = artist.name as string
         const [imageOutcome, metadataOutcome] = await Promise.allSettled([
-          fetchArtistImage(mbid, name, audiodb, lidarr, fanart, musicinfo),
+          fetchArtistImage(mbid, name, audiodb, fanart, musicinfo),
           // Descriptions came from MusicBrainz; no longer looked up.
           Promise.resolve(null as { disambiguation?: string } | null),
         ])

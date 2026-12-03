@@ -6,12 +6,12 @@ export type LibrarySchedulerDeps = {
   intervalHours: number
   orchestrator: SyncOrchestrator
   listUserIds: () => Promise<number[]>
-  // Re-checks this user's pending/dispatched requests and added_to_lidarr
+  // Re-checks this user's pending/dispatched requests and added
   // recommendations against the library rows the sync above just refreshed,
   // stamping libraryConfirmedAt on anything that's now actually present.
   // Previously this only ever ran from the Plex webhook path (which needs
   // Plex Pass), so an admin without it -- or whose library grew via a plain
-  // Lidarr download rather than a Plex scan -- never got "in library"
+  // download rather than a Plex scan -- never got "in library"
   // reflected on their requests page. Optional so tests/callers that don't
   // care about fulfillment tracking don't need to stub it.
   reconcileFulfillment?: (userId: number) => Promise<void>
@@ -35,7 +35,7 @@ function buildCronPattern(intervalHours: number): string {
  * (pipeline, subscription, playlist, stuck detector) in src/index.ts.
  *
  * Each tick:
- *  1. syncGlobal() once (handles Lidarr)
+ *  1. syncGlobal() once (the music folder)
  *  2. syncForUser(uid) for each user (handles Plex/Jellyfin)
  *
  * Per-source coalescing in the orchestrator gracefully skips fresh sources,

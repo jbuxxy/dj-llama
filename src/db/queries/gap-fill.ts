@@ -10,7 +10,7 @@ export type GapFillArtist = { id: number; mbid: string; name: string }
  * advances through the library so the live MusicBrainz coverage calls stay bounded.
  *
  * Scoping mirrors `getLibraryArtistsForUser`: per-user rows plus the global
- * (NULL `userId`) Lidarr rows, so gap-fill sees the same library the pipeline does.
+ * (NULL `userId`) music-folder rows, so gap-fill sees the same library the pipeline does.
  */
 export async function getArtistsForGapFill(
   db: Database,

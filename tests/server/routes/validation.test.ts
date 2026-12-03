@@ -150,12 +150,12 @@ describe('validation: settings PATCH', () => {
     expect(body.code).toBe('validation_failed')
   })
 
-  it('rejects skipTlsVerify with wrong type', async () => {
+  it('rejects downloaderEnabled with wrong type', async () => {
     const { app, headers } = await authedApp()
     const res = await app.request('/api/v1/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify({ skipTlsVerify: 'true' }),
+      body: JSON.stringify({ downloaderEnabled: 'true' }),
     })
     expect(res.status).toBe(400)
   })

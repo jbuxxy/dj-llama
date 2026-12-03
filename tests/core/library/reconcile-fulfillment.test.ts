@@ -65,16 +65,16 @@ afterEach(async () => {
 })
 
 describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
-  it('confirms a request against a Lidarr-global (userId=null) library row', async () => {
-    // Lidarr is one global instance for the whole install (userId=null),
-    // distinct from Plex's per-user rows -- a request is fulfilled the
-    // moment Lidarr has actually downloaded it, which can precede Plex ever
+  it('confirms a request against a music-folder (userId=null) library row', async () => {
+    // The music folder is one global source for the whole install
+    // (userId=null), distinct from Plex's per-user rows -- a request is
+    // fulfilled the moment its files are in the folder, which can precede Plex ever
     // rescanning and picking up the same mbid for this specific user.
     await db.insert(libraryAlbums).values({
       userId: null,
       source: SOURCE,
-      sourceAlbumId: 'lidarr-album-1',
-      sourceArtistId: 'lidarr-artist-1',
+      sourceAlbumId: 'folder-album-1',
+      sourceArtistId: 'folder-artist-1',
       title: 'Test Album',
       titleNormalized: 'test album',
       albumMbid: ALBUM_MBID,
@@ -106,8 +106,8 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
     await db.insert(libraryAlbums).values({
       userId: null,
       source: SOURCE,
-      sourceAlbumId: 'lidarr-album-1',
-      sourceArtistId: 'lidarr-artist-1',
+      sourceAlbumId: 'folder-album-1',
+      sourceArtistId: 'folder-artist-1',
       title: 'Test Album',
       titleNormalized: 'test album',
       albumMbid: ALBUM_MBID,
@@ -136,11 +136,11 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
     expect(updated?.status).toBe('rejected')
   })
 
-  it('confirms an artist-kind request against a Lidarr-global library_artists row', async () => {
+  it('confirms an artist-kind request against a music-folder library_artists row', async () => {
     await db.insert(libraryArtists).values({
       userId: null,
       source: SOURCE,
-      sourceArtistId: 'lidarr-artist-2',
+      sourceArtistId: 'folder-artist-2',
       name: 'Test Artist',
       nameNormalized: 'test artist',
       mbid: ARTIST_MBID,
@@ -163,7 +163,7 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
     expect(result.confirmedRequestIds).toEqual([request.id])
   })
 
-  it('confirms a recommendation against a Lidarr-global library_albums row', async () => {
+  it('confirms a recommendation against a music-folder library_albums row', async () => {
     const [artist] = await db
       .insert(artists)
       .values({ mbid: ARTIST_MBID, name: 'Test Artist' })
@@ -175,8 +175,8 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
     await db.insert(libraryAlbums).values({
       userId: null,
       source: SOURCE,
-      sourceAlbumId: 'lidarr-album-3',
-      sourceArtistId: 'lidarr-artist-3',
+      sourceAlbumId: 'folder-album-3',
+      sourceArtistId: 'folder-artist-3',
       title: 'Test Album',
       titleNormalized: 'test album',
       albumMbid: ALBUM_MBID,
@@ -190,7 +190,7 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
         artistId: artist.id,
         batchId: batch.id,
         score: 1,
-        status: 'added_to_lidarr',
+        status: 'added',
         kind: 'album',
         recommendedReleaseGroupId: ALBUM_MBID,
       })
@@ -217,8 +217,8 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
     await db.insert(libraryAlbums).values({
       userId: null,
       source: SOURCE,
-      sourceAlbumId: 'lidarr-album-4',
-      sourceArtistId: 'lidarr-artist-4',
+      sourceAlbumId: 'folder-album-4',
+      sourceArtistId: 'folder-artist-4',
       title: 'Test Album',
       titleNormalized: 'test album',
       albumMbid: ALBUM_MBID,
@@ -263,8 +263,8 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
     await db.insert(libraryAlbums).values({
       userId: null,
       source: SOURCE,
-      sourceAlbumId: 'lidarr-album-5',
-      sourceArtistId: 'lidarr-artist-5',
+      sourceAlbumId: 'folder-album-5',
+      sourceArtistId: 'folder-artist-5',
       title: 'Other Album',
       titleNormalized: 'other album',
       albumMbid: '33333333-3333-3333-3333-333333333333',

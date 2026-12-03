@@ -13,7 +13,7 @@ import type { StoreDb } from './store'
 // Bounded per tick so a single run can't starve the shared AudioDB rate-limit
 // bucket (30 tokens/min, see image-clients.ts) that the interactive rescan
 // endpoint and the main discovery pipeline also draw from. Overflow falls
-// through to Lidarr/fanart/musicinfo per fetchArtistImage's own fallback chain.
+// through to fanart/musicinfo per fetchArtistImage's own fallback chain.
 export const IMAGE_BACKFILL_LIMIT = 40
 
 export type ArtistImageBackfillDeps = {
@@ -55,14 +55,12 @@ export async function runArtistImageBackfill(
     if (!settings) return skippedResult
 
     const preferences = mergePreferences(settings.preferences)
-    const { audiodbClient, lidarrClient, fanartClient, musicinfoClient } = createArtistImageClients(
-      {
-        settings,
-        preferences,
-        tryConsumeRateLimit: deps.tryConsumeRateLimit,
-      },
-    )
-    if (!audiodbClient && !lidarrClient && !fanartClient && !musicinfoClient) return skippedResult
+    const { audiodbClient, fanartClient, musicinfoClient } = createArtistImageClients({
+      settings,
+      preferences,
+      tryConsumeRateLimit: deps.tryConsumeRateLimit,
+    })
+    if (!audiodbClient && !fanartClient && !musicinfoClient) return skippedResult
 
     const candidates = await getArtistsNeedingImageBackfill(deps.db, limit)
 
@@ -81,7 +79,6 @@ export async function runArtistImageBackfill(
           candidate.mbid,
           candidate.name,
           audiodbClient,
-          lidarrClient,
           fanartClient,
           musicinfoClient,
         )

@@ -24,7 +24,6 @@ import { MoodPromptBar } from '../components/mood-prompt-bar'
 import { type Recommendation, RecommendationCard } from '../components/recommendation-card'
 import { RejectionPicker } from '../components/rejection-picker'
 import { SwipeCard } from '../components/swipe-card'
-import { canApproveArtistToTarget } from '../components/target-utils'
 import { Button } from '../components/ui/button'
 import { Segmented } from '../components/ui/segmented'
 import { Skeleton } from '../components/ui/skeleton'
@@ -42,8 +41,6 @@ import {
   getAuthStatus,
   getFeedbackSummary,
   getRecommendations,
-  getWarmStatuses,
-  listTargets,
   rescanArtists,
   updateRecommendation,
 } from '../lib/api'
@@ -83,7 +80,7 @@ function getStoredViewMode(): ViewMode {
 const STATUS_PARAM: Record<FilterTab, string | undefined> = {
   all: undefined,
   pending: 'pending',
-  approved: 'added_to_lidarr,add_failed,approved',
+  approved: 'added,add_failed,approved',
   rejected: 'rejected',
 }
 
@@ -584,9 +581,9 @@ export function DiscoverPage() {
   // Flips a recommendation's status in every cached recommendation list
   // (Discover pages and the Dashboard widgets) the instant Approve is
   // clicked, so the card's buttons disappear right away instead of sitting
-  // disabled for the full round trip to Lidarr (which can take a few
+  // disabled for the full round trip to the downloader (which can take a few
   // seconds -- see core/targets/dispatch.ts). refetch() below reconciles with the
-  // real outcome (added_to_lidarr/add_failed) once the request actually
+  // real outcome (added/add_failed) once the request actually
   // finishes; returns a rollback to call if the request fails.
   const optimisticallyMarkStatus = useCallback(
     (id: number, status: string): (() => void) => {
@@ -672,58 +669,9 @@ export function DiscoverPage() {
     rejected: 'Rejected',
   }
 
-  const mbids = items
-    .map((r) => r.artist.mbid)
-    .filter(Boolean)
-    .join(',')
-
-  const { data: warmData } = useQuery({
-    queryKey: ['warm-status', mbids],
-    queryFn: () => getWarmStatuses(mbids),
-    enabled: !!mbids,
-    // Only keep polling while something is actually warming up.
-    refetchInterval: (query) =>
-      Object.values(query.state.data?.statuses ?? {}).some((st) => st === 'warming') ? 5000 : false,
-    staleTime: 2000,
-  })
-
-  const warmStatuses = warmData?.statuses ?? {}
-
-  const { data: targetsData } = useQuery({
-    queryKey: ['targets'],
-    queryFn: listTargets,
-    staleTime: 60_000,
-  })
-
-  const targets = targetsData ?? []
-  const approveTargets = targets.filter(
-    (target) => target.enabled && target.owned && canApproveArtistToTarget(target.type),
-  )
-  const hasMultipleTargets = approveTargets.length > 1
-
   const existingArtistNames = useMemo(
     () => new Set(items.map((r) => r.artist.name.toLowerCase())),
     [items],
-  )
-
-  const handleApproveToTarget = useCallback(
-    async (recId: number, targetId: string) => {
-      setActingIds((prev) => new Set([...prev, recId]))
-      try {
-        await approveToTarget(recId, targetId)
-        refetch()
-        toast.success('Sent to target')
-      } catch {
-        toast.error('Failed to approve')
-      } finally {
-        setActingIds((prev) => {
-          const next = new Set(prev)
-          next.delete(recId)
-          return next
-        })
-      }
-    },
-    [refetch],
   )
 
   type UndoEntry = { id: number; prevStatus: string; action?: 'Approved' | 'Rejected' }
@@ -761,8 +709,7 @@ export function DiscoverPage() {
   })
   const { data: approvedCountData } = useQuery({
     queryKey: queryKeys.recommendations.count('approved'),
-    queryFn: () =>
-      getRecommendations({ status: 'added_to_lidarr,add_failed,approved', limit: '1' }),
+    queryFn: () => getRecommendations({ status: 'added,add_failed,approved', limit: '1' }),
   })
   const { data: rejectedCountData } = useQuery({
     queryKey: queryKeys.recommendations.count('rejected'),
@@ -929,9 +876,9 @@ export function DiscoverPage() {
         stillFailed.push(...(res.targetSummary?.failures ?? []).map((f) => f.name))
       }
       if (stillFailed.length === 0) {
-        toast.success('Failed targets added successfully')
+        toast.success('Queued for download')
       } else {
-        toast.error(`Could not add to any target. Failed: ${stillFailed.join(', ')}`)
+        toast.error("Still couldn't queue it for download")
       }
       refetch()
     } catch {
@@ -1024,8 +971,8 @@ export function DiscoverPage() {
     try {
       const ids = [...checkedIds]
       // Multi-item batches return immediately and run in the background
-      // with a live per-item toast ("Sending 3/12 to Lidarr") that resolves
-      // to "N sent to Lidarr"; cards update as each one lands.
+      // with a live per-item toast ("Sending 3/12") that resolves to
+      // "N sent"; cards update as each one lands.
       if (ids.length > 1) watchJob('bulk_action')
       // Show them as approved right away; the background job's refreshes
       // replace this with each item's real outcome.
@@ -1378,19 +1325,8 @@ export function DiscoverPage() {
                         isChecked={checkedIds.has(rec.id)}
                         onToggleSelect={handleToggleSelect}
                         loading={isActing}
-                        warmStatus={
-                          warmStatuses[rec.artist.mbid] as
-                            | 'warm'
-                            | 'warming'
-                            | 'unknown'
-                            | undefined
-                        }
-                        targets={approveTargets.length > 0 ? approveTargets : undefined}
-                        onApproveToTarget={
-                          approveTargets.length > 0 ? handleApproveToTarget : undefined
-                        }
                         approveNode={
-                          !isActing && !bulkMode && !hasMultipleTargets ? (
+                          !isActing && !bulkMode ? (
                             rec.kind === 'album' ? (
                               <AlbumApprove
                                 artistMbid={rec.artist.mbid}
@@ -1460,15 +1396,8 @@ export function DiscoverPage() {
                       isChecked={checkedIds.has(rec.id)}
                       onToggleSelect={handleToggleSelect}
                       loading={isActing}
-                      warmStatus={
-                        warmStatuses[rec.artist.mbid] as 'warm' | 'warming' | 'unknown' | undefined
-                      }
-                      targets={approveTargets.length > 0 ? approveTargets : undefined}
-                      onApproveToTarget={
-                        approveTargets.length > 0 ? handleApproveToTarget : undefined
-                      }
                       approveNode={
-                        !isActing && !bulkMode && !hasMultipleTargets ? (
+                        !isActing && !bulkMode ? (
                           rec.kind === 'album' ? (
                             <AlbumApprove
                               artistMbid={rec.artist.mbid}

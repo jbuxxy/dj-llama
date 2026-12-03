@@ -1,6 +1,6 @@
 /**
  * Small in-process TTL + size-bounded cache for slow external lookups
- * (MusicBrainz release groups, Lidarr metadata search, Plex history). Stores
+ * (MusicBrainz release groups, Plex history). Stores
  * the in-flight promise, so concurrent callers for the same key share one
  * upstream request; failed loads are evicted so they're retried next time.
  */

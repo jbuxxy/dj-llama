@@ -8,7 +8,7 @@ export function makeRecommendation(overrides: Record<string, unknown> = {}) {
     status: 'pending',
     sources: { lastfm: 0.8 },
     aiReasoning: null,
-    lidarrError: null,
+    dispatchError: null,
     artist: {
       id: nextId++,
       name: `Artist ${id}`,

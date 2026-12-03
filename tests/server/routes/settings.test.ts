@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { lookup } from 'node:dns/promises'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { clearAllSessions, createSession } from '@/core/sessions'
 import type { SettingsRow } from '@/db/queries/settings'
 import type { UserConnections } from '@/db/queries/users'
@@ -47,22 +47,10 @@ vi.mock('@/core/notifications', () => ({
   dispatch: vi.fn(),
 }))
 
-const { mockUpsertSystemTarget, mockDisableSystemTarget } = vi.hoisted(() => ({
-  mockUpsertSystemTarget: vi.fn(async () => ({ id: 1 })),
-  mockDisableSystemTarget: vi.fn(async () => {}),
-}))
-
-vi.mock('@/db/queries/targets', () => ({
-  upsertSystemTarget: mockUpsertSystemTarget,
-  disableSystemTarget: mockDisableSystemTarget,
-}))
-
 const mockSettings = {
   id: 1,
-  lidarrUrl: 'http://lidarr:8686',
-  lidarrApiKey: 'secret-key',
   aiProvider: 'ollama',
-  aiApiKey: null,
+  aiApiKey: 'secret-ai-key',
   aiModel: 'llama3',
   aiBaseUrl: 'http://ollama:11434',
   preferences: null,
@@ -231,14 +219,19 @@ describe('GET /api/v1/settings', () => {
     const res = await authedRequest(app, '/api/v1/settings')
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.lidarrUrl).toBe('http://lidarr:8686')
-    expect(body.lidarrApiKey).toBe('***')
-    expect(body.aiApiKey).toBeNull()
+    expect(body.aiModel).toBe('llama3')
+    expect(body.aiApiKey).toBe('***')
   })
 
   it('preserves null secret fields instead of pretending they were saved', async () => {
     mockGetUserConnections.mockResolvedValueOnce(defaultUserConnections)
-    const app = createApp(makeDeps())
+    const app = createApp(
+      makeDeps({
+        getSettings: vi.fn(
+          async () => ({ ...mockSettings, aiApiKey: null }) as unknown as SettingsRow,
+        ),
+      }),
+    )
     const res = await authedRequest(app, '/api/v1/settings')
     expect(res.status).toBe(200)
     const body = await res.json()
@@ -259,78 +252,21 @@ describe('GET /api/v1/settings', () => {
 })
 
 describe('PATCH /api/v1/settings', () => {
-  beforeEach(() => {
-    mockUpsertSystemTarget.mockClear()
-    mockDisableSystemTarget.mockClear()
-  })
-
   it('calls updateSettings and returns updated settings', async () => {
     const updateSettings = vi.fn(async () => {})
-    const updatedSettings = { ...mockSettings, lidarrUrl: 'http://new:8686' }
+    const updatedSettings = { ...mockSettings, aiModel: 'llama4' }
     const getSettings = vi.fn(async () => updatedSettings as unknown as SettingsRow)
     const app = createApp(makeDeps({ updateSettings, getSettings }))
 
     const res = await authedRequest(app, '/api/v1/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lidarrUrl: 'http://new:8686' }),
+      body: JSON.stringify({ aiModel: 'llama4' }),
     })
     expect(res.status).toBe(200)
     expect(updateSettings).toHaveBeenCalledTimes(1)
     const body = await res.json()
-    expect(body.lidarrUrl).toBe('http://new:8686')
-  })
-
-  it('re-syncs the system Lidarr target when lidarrUrl changes', async () => {
-    const updatedSettings = {
-      ...mockSettings,
-      lidarrUrl: 'http://new:8686',
-      lidarrApiKey: 'secret-key',
-    }
-    const getSettings = vi.fn(async () => updatedSettings as unknown as SettingsRow)
-    const app = createApp(makeDeps({ getSettings }))
-
-    await authedRequest(app, '/api/v1/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lidarrUrl: 'http://new:8686' }),
-    })
-
-    expect(mockUpsertSystemTarget).toHaveBeenCalledWith(
-      expect.anything(),
-      'lidarr',
-      'Lidarr',
-      expect.objectContaining({ url: 'http://new:8686', apiKey: 'secret-key' }),
-    )
-    expect(mockDisableSystemTarget).not.toHaveBeenCalled()
-  })
-
-  it('disables the system Lidarr target when the API key is cleared', async () => {
-    const updatedSettings = { ...mockSettings, lidarrApiKey: '' }
-    const getSettings = vi.fn(async () => updatedSettings as unknown as SettingsRow)
-    const app = createApp(makeDeps({ getSettings }))
-
-    await authedRequest(app, '/api/v1/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lidarrApiKey: '' }),
-    })
-
-    expect(mockDisableSystemTarget).toHaveBeenCalledWith(expect.anything(), 'lidarr')
-    expect(mockUpsertSystemTarget).not.toHaveBeenCalled()
-  })
-
-  it('does not touch the system Lidarr target for unrelated field changes', async () => {
-    const app = createApp(makeDeps())
-
-    await authedRequest(app, '/api/v1/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aiProvider: 'openai', aiModel: 'gpt-5' }),
-    })
-
-    expect(mockUpsertSystemTarget).not.toHaveBeenCalled()
-    expect(mockDisableSystemTarget).not.toHaveBeenCalled()
+    expect(body.aiModel).toBe('llama4')
   })
 
   it('restarts scheduler when cron is updated', async () => {
@@ -462,7 +398,7 @@ describe('PATCH /api/v1/settings', () => {
     const res = await authedRequest(app, '/api/v1/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lidarrUrl: 'http://new:8686' }),
+      body: JSON.stringify({ aiModel: 'llama4' }),
     })
     expect(res.status).toBe(200)
     expect(restartScheduler).not.toHaveBeenCalled()
@@ -558,7 +494,7 @@ describe('PATCH /api/v1/settings', () => {
     const res = await authedRequest(app, '/api/v1/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lidarrUrl: 'http://new:8686' }),
+      body: JSON.stringify({ aiModel: 'llama4' }),
     })
     expect(res.status).toBe(403)
   })
@@ -594,7 +530,7 @@ describe('POST /api/v1/settings/test/:service', () => {
       }),
     )
 
-    const services = ['lidarr', 'ai', 'plex', 'spotify', 'oidc']
+    const services = ['ai', 'plex', 'spotify', 'oidc']
 
     for (const service of services) {
       const res = await app.request(`/api/v1/settings/test/${service}`, {
@@ -701,20 +637,6 @@ describe('POST /api/v1/settings/test/:service', () => {
     expect(body.detail).toBe('Unknown error')
   })
 
-  it('tests lidarr and returns 200 or 502 with problem+json', async () => {
-    const app = createApp(makeDeps())
-    // Client will fail to connect - 502 problem+json, not a 200 with success:false
-    const res = await authedRequest(app, '/api/v1/settings/test/lidarr', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: 'http://invalid-lidarr:9999', apiKey: 'key' }),
-    })
-    expect([200, 502]).toContain(res.status)
-    const body = await res.json()
-    if (res.status === 200) expect(typeof body.message).toBe('string')
-    else expect(body.type).toBe('/problems/probe-failed')
-  })
-
   it('tests ai provider and returns 200 or 502 with problem+json', async () => {
     vi.mocked(lookup).mockResolvedValue({ address: '93.184.216.34', family: 4 })
     const app = createApp(makeDeps())
@@ -779,10 +701,10 @@ describe('POST /api/v1/settings/test/:service', () => {
 
   it('blocks test endpoints until setup is complete', async () => {
     const app = createApp(makeDeps({ isSetupComplete: async () => false }))
-    const res = await authedRequest(app, '/api/v1/settings/test/lidarr', {
+    const res = await authedRequest(app, '/api/v1/settings/test/ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: 'http://lidarr:8686', apiKey: 'key' }),
+      body: JSON.stringify({ provider: 'ollama', model: 'llama3' }),
     })
     expect(res.status).toBe(403)
   })
@@ -805,9 +727,7 @@ describe('per-user listening source connections', () => {
     const res = await app.request('/api/v1/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        lidarrUrl: 'http://lidarr:8686',
-      }),
+      body: JSON.stringify({}),
     })
     expect(res.status).toBe(401)
     expect(updateSettings).not.toHaveBeenCalled()

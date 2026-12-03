@@ -45,44 +45,6 @@ function decryptForRotation(value: string): string {
   return plain
 }
 
-// `targets.config` is a jsonb with variable shape. Each row may have any
-// combination of encrypted-looking keys (apiKey/password/token/secret). Handle
-// it by walking the blob and re-encrypting any string value that starts with
-// the `enc:v1:` prefix.
-async function rotateTargetsConfig(): Promise<RotationResult> {
-  const rows = (await db.execute(sql`SELECT id, config FROM targets`)).rows as Array<{
-    id: number
-    config: Record<string, unknown> | null
-  }>
-  let rewritten = 0
-  let failures = 0
-  for (const row of rows) {
-    if (!row.config || typeof row.config !== 'object') continue
-    let changed = false
-    const next: Record<string, unknown> = { ...row.config }
-    for (const [k, v] of Object.entries(row.config)) {
-      if (typeof v === 'string' && v.startsWith('enc:v1:')) {
-        try {
-          const plain = decryptForRotation(v)
-          const re = encryptField(plain)
-          if (re !== v) {
-            next[k] = re
-            changed = true
-          }
-        } catch (err) {
-          failures++
-          console.error(`  skip targets.config id=${row.id} key=${k}: ${(err as Error).message}`)
-        }
-      }
-    }
-    if (changed) {
-      await db.execute(sql`UPDATE targets SET config = ${next} WHERE id = ${row.id}`)
-      rewritten++
-    }
-  }
-  return { scanned: rows.length, rewritten, failures }
-}
-
 async function rotateColumn(site: RotationSite): Promise<RotationResult> {
   const rows = (
     await db.execute(
@@ -187,13 +149,6 @@ async function main(): Promise<void> {
     totalRewritten += rewritten
     totalFailures += failures
   }
-  process.stdout.write('targets.config ... ')
-  const { scanned, rewritten, failures } = await rotateTargetsConfig()
-  console.log(`${scanned} scanned, ${rewritten} rewritten`)
-  totalScanned += scanned
-  totalRewritten += rewritten
-  totalFailures += failures
-
   if (totalFailures > 0) {
     throw new Error(`rotation incomplete: ${totalFailures} encrypted values could not be rewritten`)
   }

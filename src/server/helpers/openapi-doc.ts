@@ -149,8 +149,6 @@ export const openapiDoc = {
           hasUsers: { type: 'boolean' },
           hasMusicAccess: { type: 'boolean' },
           bootstrapRequired: { type: 'boolean' },
-          lidarrRequired: { type: 'boolean' },
-          lidarrActive: { type: 'boolean' },
           aiRequired: { type: 'boolean' },
           registrationOpen: { type: 'boolean' },
         },
@@ -215,7 +213,7 @@ export const openapiDoc = {
         properties: {
           status: { type: 'string' },
           targetActions: { type: 'object', additionalProperties: true },
-          lidarrError: { type: 'string' },
+          dispatchError: { type: 'string' },
         },
         additionalProperties: true,
       },

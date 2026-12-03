@@ -55,7 +55,7 @@ describe('reconcileArtist - Step 0 (override)', () => {
 describe('reconcileArtist - Step 1 (source-provided MBID)', () => {
   it('trusts source MBID when present and valid', async () => {
     const artist: LibraryArtist = { sourceArtistId: 'lid-1', name: 'Radiohead', mbid: VALID_MBID }
-    const result = await reconcileArtist(artist, 'lidarr', makeCtx())
+    const result = await reconcileArtist(artist, 'filesystem', makeCtx())
     expect(result.mbid).toBe(VALID_MBID)
     expect(result.matchMethod).toBe('mbid')
     expect(result.matchConfidence).toBe(1.0)
@@ -63,7 +63,7 @@ describe('reconcileArtist - Step 1 (source-provided MBID)', () => {
 
   it('ignores invalid MBIDs', async () => {
     const artist: LibraryArtist = { sourceArtistId: 'lid-1', name: 'Bogus', mbid: 'not-a-uuid' }
-    const result = await reconcileArtist(artist, 'lidarr', makeCtx())
+    const result = await reconcileArtist(artist, 'filesystem', makeCtx())
     expect(result.mbid).toBeNull()
     expect(result.matchMethod).toBeNull()
   })
@@ -74,7 +74,7 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
     const ctx = makeCtx({
       cacheLookup: vi
         .fn()
-        .mockResolvedValue([{ mbid: VALID_MBID, name: 'Bush', source: 'lidarr' }]),
+        .mockResolvedValue([{ mbid: VALID_MBID, name: 'Bush', source: 'filesystem' }]),
     })
     const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
     const result = await reconcileArtist(artist, 'plex', ctx)
@@ -84,11 +84,11 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
     expect(ctx.counts.cacheHits).toBe(1)
   })
 
-  it('uses the cache when several rows agree on one MBID (own snapshot + Lidarr)', async () => {
+  it('uses the cache when several rows agree on one MBID (own snapshot + music folder)', async () => {
     const ctx = makeCtx({
       cacheLookup: vi.fn().mockResolvedValue([
         { mbid: VALID_MBID, name: 'Bush', source: 'plex' },
-        { mbid: VALID_MBID, name: 'Bush', source: 'lidarr' },
+        { mbid: VALID_MBID, name: 'Bush', source: 'filesystem' },
       ]),
     })
     const artist: LibraryArtist = { sourceArtistId: 'rk-1', name: 'Bush' }
@@ -100,7 +100,7 @@ describe('reconcileArtist - Step 2 (cache short-circuit)', () => {
   it('takes no id when same-name rows disagree on the MBID (ambiguous)', async () => {
     const ctx = makeCtx({
       cacheLookup: vi.fn().mockResolvedValue([
-        { mbid: VALID_MBID, name: 'Bush', source: 'lidarr' },
+        { mbid: VALID_MBID, name: 'Bush', source: 'filesystem' },
         { mbid: OTHER_MBID, name: 'Bush', source: 'jellyfin' },
       ]),
     })

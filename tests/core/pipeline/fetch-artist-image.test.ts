@@ -9,13 +9,11 @@ describe('fetchArtistImage with AudioDB', () => {
       getArtistImages: vi.fn(async () => ({ url: 'adb://thumb' })),
       searchArtistByName: vi.fn(async () => ({})),
     }
-    const lidarr = { lookupArtist: vi.fn() }
     const fanart = { getArtistImages: vi.fn() }
     const musicinfo = { lookupArtistImages: vi.fn() }
-    const result = await fetchArtistImage('mbid-1', 'Artist', audiodb, lidarr, fanart, musicinfo)
+    const result = await fetchArtistImage('mbid-1', 'Artist', audiodb, fanart, musicinfo)
     expect(result.url).toBe('adb://thumb')
     expect(result.failed).toBe(false)
-    expect(lidarr.lookupArtist).not.toHaveBeenCalled()
     expect(fanart.getArtistImages).not.toHaveBeenCalled()
   })
 
@@ -24,26 +22,22 @@ describe('fetchArtistImage with AudioDB', () => {
       getArtistImages: vi.fn(async () => ({})),
       searchArtistByName: vi.fn(async () => ({ url: 'adb://name' })),
     }
-    const result = await fetchArtistImage('mbid-2', 'Niche Artist', audiodb, null, null, null)
+    const result = await fetchArtistImage('mbid-2', 'Niche Artist', audiodb, null, null)
     expect(result.url).toBe('adb://name')
     expect(audiodb.searchArtistByName).toHaveBeenCalledWith('Niche Artist')
   })
 
-  it('cascades to Lidarr on RateLimitedError and skips name search', async () => {
+  it('cascades to fanart on RateLimitedError and skips name search', async () => {
     const audiodb = {
       getArtistImages: vi.fn(async () => {
         throw new RateLimitedError()
       }),
       searchArtistByName: vi.fn(),
     }
-    const lidarr = {
-      lookupArtist: vi.fn(async () => [
-        { images: [{ coverType: 'poster', remoteUrl: 'lidarr://x' }] },
-      ]),
-    }
-    const result = await fetchArtistImage('mbid-3', 'Name', audiodb, lidarr, null, null)
+    const fanart = { getArtistImages: vi.fn(async () => ({ url: 'fanart://x' })) }
+    const result = await fetchArtistImage('mbid-3', 'Name', audiodb, fanart, null)
     expect(audiodb.searchArtistByName).not.toHaveBeenCalled()
-    expect(result.url).toBe('lidarr://x')
+    expect(result.url).toBe('fanart://x')
   })
 
   it('does not cache an AudioDB rate limit as a completed miss', async () => {
@@ -54,15 +48,14 @@ describe('fetchArtistImage with AudioDB', () => {
       searchArtistByName: vi.fn(),
     }
 
-    const result = await fetchArtistImage('mbid-rate-limited', 'Name', audiodb, null, null, null)
+    const result = await fetchArtistImage('mbid-rate-limited', 'Name', audiodb, null, null)
 
     expect(result).toEqual({ failed: false })
   })
 
-  it('cascades through Lidarr -> fanart -> musicinfo when no AudioDB', async () => {
-    const lidarr = { lookupArtist: vi.fn(async () => []) }
+  it('cascades through fanart -> musicinfo when no AudioDB', async () => {
     const fanart = { getArtistImages: vi.fn(async () => ({ url: 'fanart://y' })) }
-    const result = await fetchArtistImage('mbid-4', 'Y', null, lidarr, fanart, null)
+    const result = await fetchArtistImage('mbid-4', 'Y', null, fanart, null)
     expect(result.url).toBe('fanart://y')
   })
 })

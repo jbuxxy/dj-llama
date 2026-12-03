@@ -98,7 +98,7 @@ function completeV1Backup() {
       albumBlocks: [{ id: 1, releaseGroupMbid: 'release-group' }],
       libraryArtists: [{ id: 1, sourceArtistId: 'artist-source' }],
       libraryAlbums: [{ id: 1, sourceAlbumId: 'album-source' }],
-      librarySyncState: [{ id: 1, source: 'lidarr' }],
+      librarySyncState: [{ id: 1, source: 'filesystem' }],
       libraryMatchOverrides: [{ id: 1, sourceArtistId: 'artist-source' }],
       libraryAlbumMatchOverrides: [{ id: 1, sourceAlbumId: 'album-source' }],
       libraryHealthState: [{ id: 1, checks: [] }],

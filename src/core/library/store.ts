@@ -12,10 +12,10 @@ import type { ReconciledArtist, ReconcilerOverride } from './reconciler'
 
 // Sources the app can actually build today (see buildPerUserLibrarySources /
 // buildGlobalLibrarySources in src/index.ts). Removed integrations (Jellyfin,
-// Emby, Subsonic) can leave orphaned rows behind in library_sync_state that
+// Emby, Subsonic, Lidarr) can leave orphaned rows behind in library_sync_state that
 // can never sync again -- filtering by this list keeps a permanently-"failed"
 // zombie source from resurfacing in the UI after its integration is gone.
-const KNOWN_LIBRARY_SOURCE_IDS = new Set(['plex', 'lidarr', 'filesystem'])
+const KNOWN_LIBRARY_SOURCE_IDS = new Set(['plex', 'filesystem'])
 
 type Db = import('@/db').Database
 type ChunkInsertExecutor = Pick<Db, 'insert'>
@@ -189,7 +189,7 @@ export function createLibrarySyncStore(database: Db): LibrarySyncStore {
   // gap-fill rotation cursor) on every sync. Now it diffs against what's
   // stored: insert new rows, update only rows whose data changed, delete
   // rows that disappeared. A key-based upsert can't do this because
-  // user_id is NULL for shared Lidarr rows and NULLs never conflict.
+  // user_id is NULL for shared music-folder rows and NULLs never conflict.
   type ArtistData = {
     name: string
     nameNormalized: string
@@ -657,10 +657,9 @@ export function createLibrarySyncStore(database: Db): LibrarySyncStore {
     async listOwnedAlbumsForArtist(userId, artistMbid) {
       // Strictly this user's own synced library (e.g. their personal Plex
       // account) -- deliberately NOT falling back to isNull(userId) rows.
-      // Those belong to global sources like Lidarr, which is a shared,
-      // ownerless household collection: including it here would count an
-      // album as "owned" by every user just because someone else's Lidarr
-      // request downloaded it, which is wrong for a per-user "you own this"
+      // Those belong to the music folder, a shared, ownerless household
+      // collection: including it here would count an album as "owned" by
+      // every user just because someone else's request downloaded it, which is wrong for a per-user "you own this"
       // signal.
       const rows = await database
         .select({

@@ -105,7 +105,9 @@ export function formatDiscordPayload(payload: WebhookPayload): Record<string, un
         embeds: [
           {
             title:
-              payload.status === 'failed' ? 'Recommendation Approval Failed' : 'Sent to Lidarr',
+              payload.status === 'failed'
+                ? 'Recommendation Approval Failed'
+                : 'Queued for Download',
             description: payload.message,
             color: payload.status === 'failed' ? 0xdc2626 : accent,
             image: payload.imageUrl ? { url: payload.imageUrl } : undefined,

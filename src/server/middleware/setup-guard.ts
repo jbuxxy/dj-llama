@@ -5,7 +5,6 @@ import { apiError } from '@/server/helpers/problem'
 const SETUP_EXEMPT = new Set([
   '/api/v1/setup',
   '/api/v1/setup/status',
-  '/api/v1/setup/lidarr',
   '/api/v1/setup/discover',
   '/api/v1/setup/complete',
   '/health',

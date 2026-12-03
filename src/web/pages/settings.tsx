@@ -28,7 +28,7 @@ import { Hint } from '../components/hint'
 import { IntegrationCapabilities } from '../components/integration-capabilities'
 import { PlexAdminControls } from '../components/plex-admin-controls'
 import { ServiceCard } from '../components/service-card'
-import { AiProviderIcon, LidarrIcon, PlexIcon, WebhookIcon } from '../components/service-icons'
+import { AiProviderIcon, PlexIcon, WebhookIcon } from '../components/service-icons'
 import { SettingsNav, type SettingsNavGroup } from '../components/settings-nav'
 import { SystemHealthCard } from '../components/system-health-card'
 import { Toggle } from '../components/toggle'
@@ -44,9 +44,6 @@ import {
   ApiError,
   getCurrentUser,
   getDashboardOutcomes,
-  getLidarrMetadataProfiles,
-  getLidarrProfiles,
-  getLidarrRootFolders,
   getPlexServerName,
   getSettings,
   getUserPreferences,
@@ -72,11 +69,6 @@ const UserManagementPage = lazy(() =>
 )
 
 type Settings = {
-  lidarrUrl?: string
-  /** Lidarr is the download engine (exclusive with the built-in downloader). */
-  lidarrEnabled?: boolean
-  lidarrApiKey?: string
-  skipTlsVerify?: boolean
   aiProvider?: string
   aiApiKey?: string
   aiModel?: string
@@ -316,7 +308,7 @@ function secretKey(channelId: string, field: string): string {
 }
 
 // The API returns set secrets masked as '***'. Strip them to empty inputs (like the
-// sibling connection fields do for lidarrApiKey etc.) and remember which were set.
+// sibling connection fields do for aiApiKey etc.) and remember which were set.
 function stripSecrets(channels: NotificationChannel[]): NotificationChannel[] {
   return channels.map((channel) => {
     const copy = { ...channel } as Record<string, unknown>
@@ -921,11 +913,7 @@ function ArtworkCardInner({
     <CollapsibleCard
       defaultCollapsed
       title="Artwork & Metadata"
-      subtitle={
-        settings.lidarrEnabled !== false && settings.lidarrUrl
-          ? 'Artist images come from TheAudioDB first, then Lidarr, fanart.tv, and an optional self-hosted metadata server.'
-          : 'Artist images come from TheAudioDB first, then fanart.tv, and an optional self-hosted metadata server.'
-      }
+      subtitle="Artist images come from TheAudioDB first, then fanart.tv, and an optional self-hosted metadata server."
     >
       <div className="space-y-3">
         {isAdmin && (
@@ -1002,74 +990,10 @@ function ArtworkCardInner({
 }
 
 function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: () => void }) {
-  const queryClient = useQueryClient()
+  const _queryClient = useQueryClient()
   const { data: currentUser } = useQuery({ queryKey: ['currentUser'], queryFn: getCurrentUser })
   const isAdmin = currentUser?.isAdmin ?? false
-  const prefs = settings.preferences ?? {}
-  const [lidarrUrl, setLidarrUrl] = useState(settings.lidarrUrl ?? '')
-  const [lidarrPublicUrl, setLidarrPublicUrl] = useState(prefs.lidarrPublicUrl ?? '')
-  const [lidarrApiKey, setLidarrApiKey] = useState(
-    settings.lidarrApiKey === '***' ? '' : (settings.lidarrApiKey ?? ''),
-  )
-  const [skipTlsVerify, setSkipTlsVerify] = useState<boolean>(Boolean(settings.skipTlsVerify))
-  // Admin-only global defaults applied to every user's Lidarr requests -- see
-  // withGlobalLidarrDefaults in server/helpers/preferences.ts for why these
-  // live here (global settings) rather than per-user.
-  const [qualityProfileId, setQualityProfileId] = useState(String(prefs.qualityProfileId ?? 1))
-  const [metadataProfileId, setMetadataProfileId] = useState(String(prefs.metadataProfileId ?? 1))
-  const [rootFolderId, setRootFolderId] = useState(
-    prefs.rootFolderId != null ? String(prefs.rootFolderId) : '',
-  )
-  // While Lidarr is the download engine, saving it for the first time (or
-  // after it's been broken) requires a passing connection test first -- a
-  // typo'd URL should never silently "save" into a state that then gates
-  // the whole app. Once a
-  // working connection is already persisted, routine edits (e.g. the public
-  // URL field) don't need re-testing every time.
-  const lidarrPersisted = Boolean(settings.lidarrUrl && settings.lidarrApiKey)
-  // Off keeps the connection saved; its profile lookups only run while on.
-  const [lidarrOn, setLidarrOn] = useState(settings.lidarrEnabled !== false)
-  const lidarrLive = lidarrOn && lidarrPersisted
-  const { data: lidarrQualityProfiles } = useQuery({
-    queryKey: ['lidarrProfiles'],
-    queryFn: getLidarrProfiles,
-    enabled: lidarrLive,
-  })
-  const { data: lidarrMetadataProfiles } = useQuery({
-    queryKey: ['lidarrMetadataProfiles'],
-    queryFn: getLidarrMetadataProfiles,
-    enabled: lidarrLive,
-  })
-  const { data: lidarrRootFolders } = useQuery({
-    queryKey: ['lidarrRootFolders'],
-    queryFn: getLidarrRootFolders,
-    enabled: lidarrLive,
-  })
-  // Snap selectors to the first real Lidarr option when none is set or the
-  // stored id no longer exists among the loaded options. Otherwise the browser
-  // can visibly select the first option while React state still holds stale id 1.
-  useEffect(() => {
-    if (!lidarrQualityProfiles || lidarrQualityProfiles.length === 0) return
-    const first = lidarrQualityProfiles[0]
-    if (first && !lidarrQualityProfiles.some((p) => String(p.id) === qualityProfileId)) {
-      setQualityProfileId(String(first.id))
-    }
-  }, [lidarrQualityProfiles, qualityProfileId])
-  useEffect(() => {
-    if (!lidarrMetadataProfiles || lidarrMetadataProfiles.length === 0) return
-    const first = lidarrMetadataProfiles[0]
-    if (first && !lidarrMetadataProfiles.some((p) => String(p.id) === metadataProfileId)) {
-      setMetadataProfileId(String(first.id))
-    }
-  }, [lidarrMetadataProfiles, metadataProfileId])
-  useEffect(() => {
-    if (!lidarrRootFolders || lidarrRootFolders.length === 0) return
-    const first = lidarrRootFolders[0]
-    if (first && !lidarrRootFolders.some((f) => String(f.id) === rootFolderId)) {
-      setRootFolderId(String(first.id))
-    }
-  }, [lidarrRootFolders, rootFolderId])
-
+  const _prefs = settings.preferences ?? {}
   const [aiProvider, setAiProvider] = useState<string>(settings.aiProvider ?? 'anthropic')
   const [aiModel, setAiModel] = useState(settings.aiModel ?? '')
   const [aiApiKey, setAiApiKey] = useState(
@@ -1094,7 +1018,6 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
   }
 
   const configuredServices: Record<string, boolean> = {
-    lidarr: Boolean(settings.lidarrUrl && settings.lidarrApiKey),
     ai: Boolean(settings.aiProvider && settings.aiModel),
   }
 
@@ -1163,24 +1086,6 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
     }
   }
 
-  const testLidarr = createTester('lidarr', 'Lidarr', () =>
-    testService('lidarr', { url: lidarrUrl, apiKey: lidarrApiKey }),
-  )
-  const saveLidarr = createSaver('lidarr', 'Lidarr', () =>
-    updateSettings({
-      lidarrUrl,
-      lidarrApiKey: lidarrApiKey || undefined,
-      skipTlsVerify,
-      preferences: {
-        ...prefs,
-        lidarrPublicUrl: lidarrPublicUrl || undefined,
-        qualityProfileId: parseInt(qualityProfileId, 10) || 1,
-        metadataProfileId: parseInt(metadataProfileId, 10) || 1,
-        rootFolderId: rootFolderId ? parseInt(rootFolderId, 10) : undefined,
-      },
-    }),
-  )
-
   const testAi = createTester('ai', aiProviderLabel, () => {
     const config: Record<string, string> = { provider: aiProvider, model: aiModel }
     if (aiProvider !== 'ollama' && aiProvider !== 'openai-compatible') config.apiKey = aiApiKey
@@ -1199,27 +1104,6 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
   const clearAi = createClearer('ai', aiProviderLabel, () =>
     updateSettings({ aiProvider: '', aiModel: '', aiApiKey: '', aiBaseUrl: '' }),
   )
-  // One download engine at a time (the server enforces it too). Switching
-  // Lidarr off never clears its URL or key.
-  async function handleLidarrToggle(next: boolean) {
-    setLidarrOn(next)
-    try {
-      await updateSettings({ lidarrEnabled: next })
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['settings'] }),
-        queryClient.invalidateQueries({ queryKey: ['authStatus'] }),
-      ])
-      toast.success(
-        next
-          ? 'Lidarr now handles downloads; the built-in downloader is off.'
-          : 'Lidarr is off. Its connection is kept for when you switch it back on.',
-      )
-    } catch (err) {
-      setLidarrOn(!next)
-      toast.error(err instanceof Error ? err.message : 'Could not change Lidarr')
-    }
-  }
-
   function handleAiToggle(next: boolean) {
     if (next) {
       setAiOpen(true)
@@ -1233,12 +1117,6 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
     void clearAi()
   }
 
-  const isLidarrConfigured = !!(lidarrUrl || settings.lidarrUrl)
-  // Blocked when broken (an explicit test just failed, even if a previously
-  // working connection was persisted before this edit) or when never
-  // verified yet for a brand-new connection -- either way, a bad Lidarr
-  // config should never silently save into a state that gates the whole app.
-  const lidarrSaveBlocked = tests.lidarr === 'error' || (!lidarrPersisted && tests.lidarr !== 'ok')
   const isAiConfigured = !!(aiModel || settings.aiModel)
   const aiPersisted = Boolean(settings.aiProvider && settings.aiModel)
   const aiSaveBlocked = tests.ai === 'error' || (!aiPersisted && tests.ai !== 'ok')
@@ -1259,188 +1137,6 @@ function ConnectionsTab({ settings, onSaved }: { settings: Settings; onSaved: ()
           their own Plex account here. */}
       {isAdmin && (
         <>
-          {/* Lidarr -- an optional download engine, exclusive with the
-              built-in downloader. Off hides it everywhere but keeps its
-              connection. */}
-          <div>
-            <ServiceCard
-              name="Lidarr"
-              enabled={lidarrOn}
-              onEnabledChange={(next) => void handleLidarrToggle(next)}
-              description={
-                <span>
-                  Optional download engine, used instead of the built-in downloader.{' '}
-                  <a
-                    href="https://wiki.servarr.com/lidarr/settings#security"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-accent underline"
-                  >
-                    Get API key
-                  </a>
-                </span>
-              }
-              status={serviceStatus('lidarr')}
-              icon={<LidarrIcon />}
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="URL" id="lidarr-url">
-                  <Input
-                    id="lidarr-url"
-                    type="url"
-                    placeholder="http://localhost:8686"
-                    value={lidarrUrl}
-                    onChange={(e) => setLidarrUrl(e.target.value)}
-                  />
-                </Field>
-                <Field label="API Key" id="lidarr-apikey">
-                  <Input
-                    id="lidarr-apikey"
-                    type="password"
-                    placeholder={settings.lidarrApiKey === '***' ? `(saved)` : 'API Key'}
-                    value={lidarrApiKey}
-                    onChange={(e) => setLidarrApiKey(e.target.value)}
-                  />
-                </Field>
-              </div>
-              <Field label="Public URL (optional)" id="lidarr-public-url">
-                <Input
-                  id="lidarr-public-url"
-                  type="url"
-                  placeholder="https://lidarr.example.com"
-                  value={lidarrPublicUrl}
-                  onChange={(e) => setLidarrPublicUrl(e.target.value)}
-                />
-                <p className="text-xs text-muted mt-1">
-                  Browser-accessible URL for linking to Lidarr artist pages. Leave empty if the API
-                  URL is already reachable from your browser.
-                </p>
-              </Field>
-              <SettingRow
-                label="Skip TLS Certificate Verification"
-                help="Only enable this if Lidarr uses a self-signed certificate you trust. Disables certificate validation for requests to Lidarr."
-              >
-                <Toggle
-                  checked={skipTlsVerify}
-                  onChange={setSkipTlsVerify}
-                  label="Skip TLS Certificate Verification"
-                />
-              </SettingRow>
-              <div className="flex items-center justify-end gap-2 pt-1">
-                {tests.lidarr === 'ok' && (
-                  <span className="flex items-center gap-1 text-xs text-approve">
-                    <Check size={14} aria-hidden="true" />
-                    Test passed
-                  </span>
-                )}
-                {tests.lidarr === 'error' && (
-                  <span className="flex items-center gap-1 text-xs text-reject">
-                    <X size={14} aria-hidden="true" />
-                    Test failed
-                  </span>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={testLidarr}
-                  disabled={tests.lidarr === 'testing'}
-                >
-                  {tests.lidarr === 'testing' ? 'Testing...' : 'Test Connection'}
-                </Button>
-              </div>
-
-              <div className="border-t border-border pt-3 space-y-3">
-                <div>
-                  <h4 className="text-sm font-medium text-text">
-                    {'Default Profile & Root Folder'}
-                  </h4>
-                  <p className="text-xs text-muted mt-0.5">
-                    {lidarrPersisted
-                      ? 'Applied to every album/artist request across all users.'
-                      : 'Test and save the server connection above first.'}
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Field label="Quality Profile" id="global-quality-profile">
-                    <Select
-                      id="global-quality-profile"
-                      value={qualityProfileId}
-                      disabled={!lidarrPersisted}
-                      onChange={(e) => setQualityProfileId(e.target.value)}
-                    >
-                      {lidarrQualityProfiles ? (
-                        lidarrQualityProfiles.map((p) => (
-                          <option key={p.id} value={String(p.id)}>
-                            {p.name}
-                          </option>
-                        ))
-                      ) : (
-                        <option value={qualityProfileId}>Loading...</option>
-                      )}
-                    </Select>
-                  </Field>
-                  <Field label="Metadata Profile" id="global-metadata-profile">
-                    <Select
-                      id="global-metadata-profile"
-                      value={metadataProfileId}
-                      disabled={!lidarrPersisted}
-                      onChange={(e) => setMetadataProfileId(e.target.value)}
-                    >
-                      {lidarrMetadataProfiles ? (
-                        lidarrMetadataProfiles.map((p) => (
-                          <option key={p.id} value={String(p.id)}>
-                            {p.name}
-                          </option>
-                        ))
-                      ) : (
-                        <option value={metadataProfileId}>Loading...</option>
-                      )}
-                    </Select>
-                  </Field>
-                  <Field label="Root Folder" id="global-root-folder">
-                    <Select
-                      id="global-root-folder"
-                      value={rootFolderId}
-                      disabled={!lidarrPersisted}
-                      onChange={(e) => setRootFolderId(e.target.value)}
-                    >
-                      {lidarrRootFolders ? (
-                        lidarrRootFolders.map((f) => (
-                          <option key={f.id} value={String(f.id)}>
-                            {f.path}
-                          </option>
-                        ))
-                      ) : (
-                        <option value={rootFolderId}>Loading...</option>
-                      )}
-                    </Select>
-                  </Field>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <Button
-                  size="sm"
-                  onClick={saveLidarr}
-                  disabled={saving.lidarr || lidarrSaveBlocked}
-                  title={
-                    lidarrSaveBlocked
-                      ? 'Test the connection successfully before saving.'
-                      : undefined
-                  }
-                  data-testid="lidarr-save"
-                >
-                  {saving.lidarr ? 'Saving...' : isLidarrConfigured ? 'Save' : 'Configure'}
-                </Button>
-              </div>
-              {lidarrSaveBlocked && (
-                <p className="text-xs text-muted text-right">
-                  Test the connection successfully before saving.
-                </p>
-              )}
-            </ServiceCard>
-          </div>
-
           {/* AI Provider */}
           <Hint id="settings-ai-tip" type="inline">
             Choose an AI provider to power recommendations. Ollama runs locally for free. Cloud

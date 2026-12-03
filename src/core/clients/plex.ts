@@ -318,7 +318,7 @@ export function createPlexClient(
   }
 
   // Album-granularity (type=9), not track-level -- matches how "recently
-  // added" reads in a music library/Lidarr context, and keeps this to one
+  // added" reads in a music library context, and keeps this to one
   // request instead of paginating every individual track.
   async function getRecentlyAddedAlbums(limit = 50): Promise<PlexRecentlyAddedAlbum[]> {
     const sectionId = await getMusicSectionId()

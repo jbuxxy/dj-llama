@@ -1,15 +1,11 @@
 import { createAudiodbClient } from '@/core/clients/audiodb'
 import { createFanartClient } from '@/core/clients/fanart'
-import { createLidarrClient } from '@/core/clients/lidarr'
 import { createMusicinfoClient } from '@/core/clients/musicinfo'
 import { decryptField } from '@/core/crypto'
 import type { Preferences } from '@/db/schema'
 import type { StoreDb } from './store'
 
 type ArtistImageSettings = {
-  lidarrUrl: string | null
-  lidarrApiKey: string | null
-  skipTlsVerify?: boolean
   audiodbApiKey?: string | null
 }
 
@@ -24,11 +20,6 @@ export function createArtistImageClients({
   preferences: ArtistImagePreferences
   tryConsumeRateLimit?: StoreDb['tryConsumeRateLimit']
 }) {
-  const lidarrClient =
-    settings.lidarrUrl && settings.lidarrApiKey
-      ? createLidarrClient(settings.lidarrUrl, settings.lidarrApiKey, settings.skipTlsVerify)
-      : null
-
   const audiodbClient = tryConsumeRateLimit
     ? createAudiodbClient({
         apiKey: decryptField(settings.audiodbApiKey ?? null) ?? undefined,
@@ -46,5 +37,5 @@ export function createArtistImageClients({
     ? createMusicinfoClient(preferences.metadataFallbackUrl)
     : null
 
-  return { audiodbClient, lidarrClient, fanartClient, musicinfoClient }
+  return { audiodbClient, fanartClient, musicinfoClient }
 }

@@ -5,14 +5,13 @@ import { playlistMissingTracks } from '@/db/schema'
 export type MissingTrackRow = typeof playlistMissingTracks.$inferSelect
 
 export type MissingTrackWithResolution = MissingTrackRow & {
-  // The album DJ Llama actually resolved and is requesting from Lidarr for
-  // this track (MusicBrainz or AI, whichever won -- see
+  // The album DJ Llama resolved for this track (MusicBrainz or AI, whichever won -- see
   // track_album_resolution_cache), distinct from albumTitle above, which is
   // just the *source playlist's* own tag (Spotify/Apple Music/etc.) and is
   // frequently a deluxe reissue, compilation, or otherwise-wrong bundle --
   // confirmed a real point of confusion live (2026-08): a user reading
   // "Missing track from The Very Best of Kool & The Gang" assumed that
-  // compilation was what DJ Llama was searching Lidarr for, when the actual
+  // compilation was what DJ Llama was searching for, when the actual
   // (correct) target was "Emergency", the real original album. Null when
   // nothing has resolved yet (negative-cached or never attempted).
   resolvedAlbumTitle: string | null

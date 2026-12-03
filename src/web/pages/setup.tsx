@@ -8,9 +8,6 @@ import { Select } from '../components/ui/select'
 import { ApiError, completeSetup } from '../lib/api'
 
 type FormState = {
-  /** 'builtin' = DJ Llama's own downloader; 'lidarr' = hand downloads to Lidarr. */
-  engine: 'builtin' | 'lidarr'
-  lidarr: { url: string; apiKey: string; skipTlsVerify: boolean }
   ai: { provider: string; model: string; apiKey: string; baseUrl: string }
 }
 
@@ -60,115 +57,17 @@ function StepIndicator({ current, total }: { current: number; total: number }) {
   )
 }
 
-function StepDownloads({
-  engine,
-  onEngineChange,
-  form,
-  onFormChange,
-  onContinue,
-}: {
-  engine: FormState['engine']
-  onEngineChange: (v: FormState['engine']) => void
-  form: FormState['lidarr']
-  onFormChange: (v: FormState['lidarr']) => void
-  onContinue: () => void
-}) {
-  const choices: Array<{ value: FormState['engine']; label: string; detail: string }> = [
-    {
-      value: 'builtin',
-      label: 'Built-in downloader (recommended)',
-      detail:
-        'DJ Llama finds, tags and files music itself. Pick its sources (Deezer, Soulseek, Usenet, YouTube) in Settings > Downloader after setup.',
-    },
-    {
-      value: 'lidarr',
-      label: 'Lidarr',
-      detail: 'Hand downloads to a Lidarr you already run. You can switch at any time in Settings.',
-    },
-  ]
+function StepDownloads({ onContinue }: { onContinue: () => void }) {
   return (
     <div className="space-y-4">
       <div>
         <h2 className="text-xl font-semibold text-text">Downloads</h2>
-        <p className="text-sm text-muted mt-1">How should DJ Llama get music you don't have yet?</p>
+        <p className="text-sm text-muted mt-1">
+          DJ Llama finds, tags and files music you don't have yet. After setup, pick its sources
+          (Deezer, Soulseek, Usenet, YouTube) and your music folder in Settings &gt; Downloader.
+        </p>
       </div>
-      <fieldset className="space-y-2">
-        <legend className="sr-only">Download engine</legend>
-        {choices.map((c) => (
-          <label
-            key={c.value}
-            className={`flex items-start gap-3 rounded-md border p-3 cursor-pointer ${
-              engine === c.value ? 'border-accent bg-accent/5' : 'border-border'
-            }`}
-          >
-            <input
-              type="radio"
-              name="download-engine"
-              checked={engine === c.value}
-              onChange={() => onEngineChange(c.value)}
-              className="mt-1"
-            />
-            <span>
-              <span className="block text-sm font-medium text-text">{c.label}</span>
-              <span className="block text-xs text-muted mt-0.5">{c.detail}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      {engine === 'builtin' ? (
-        <Button onClick={onContinue} className="w-full">
-          Continue
-        </Button>
-      ) : (
-        <LidarrFields form={form} onFormChange={onFormChange} onContinue={onContinue} />
-      )}
-    </div>
-  )
-}
-
-function LidarrFields({
-  form,
-  onFormChange,
-  onContinue,
-}: {
-  form: FormState['lidarr']
-  onFormChange: (v: FormState['lidarr']) => void
-  onContinue: () => void
-}) {
-  return (
-    <div className="space-y-4">
-      <Field label="Lidarr URL" id="lidarr-url">
-        <Input
-          id="lidarr-url"
-          type="url"
-          placeholder="http://localhost:8686"
-          value={form.url}
-          onChange={(e) => onFormChange({ ...form, url: e.target.value })}
-        />
-      </Field>
-      <label className="flex items-center gap-2 text-sm text-muted cursor-pointer">
-        <input
-          type="checkbox"
-          checked={form.skipTlsVerify}
-          onChange={(e) => onFormChange({ ...form, skipTlsVerify: e.target.checked })}
-          className="rounded border-border"
-        />
-        Skip TLS Verification
-      </label>
-      <Field label="API Key" id="lidarr-apikey">
-        <Input
-          id="lidarr-apikey"
-          type="password"
-          placeholder="Your Lidarr API key"
-          value={form.apiKey}
-          onChange={(e) => onFormChange({ ...form, apiKey: e.target.value })}
-        />
-      </Field>
-      <p className="text-xs text-muted">
-        Connection tests are available in Settings after setup. Continue once the URL and API key
-        look right.
-      </p>
-      <Button onClick={onContinue} disabled={!form.url || !form.apiKey} className="w-full">
+      <Button onClick={onContinue} className="w-full">
         Continue
       </Button>
     </div>
@@ -311,9 +210,7 @@ function StepDone({
   starting: boolean
 }) {
   const rows: { label: string; value: string }[] = [
-    form.engine === 'lidarr'
-      ? { label: 'Downloads', value: `Lidarr (${form.lidarr.url})` }
-      : { label: 'Downloads', value: 'Built-in downloader' },
+    { label: 'Downloads', value: 'Built-in downloader' },
   ]
   rows.push({
     label: 'AI Provider',
@@ -345,12 +242,10 @@ function StepDone({
 }
 
 const DEFAULT_FORM: FormState = {
-  engine: 'builtin',
-  lidarr: { url: '', apiKey: '', skipTlsVerify: false },
   ai: { provider: 'anthropic', model: '', apiKey: '', baseUrl: '' },
 }
 
-// A fixed 3-step flow: downloads (built-in or Lidarr) -> AI -> review.
+// A fixed 3-step flow: downloads -> AI -> review.
 const AI_STEP = 2
 const DONE_STEP = 3
 
@@ -361,15 +256,7 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
 
   async function handleStart() {
     setStarting(true)
-    const config: Record<string, unknown> =
-      form.engine === 'lidarr'
-        ? {
-            downloadEngine: 'lidarr',
-            lidarrUrl: form.lidarr.url,
-            lidarrApiKey: form.lidarr.apiKey,
-            skipTlsVerify: form.lidarr.skipTlsVerify,
-          }
-        : { downloadEngine: 'builtin' }
+    const config: Record<string, unknown> = {}
     // AI is optional -- only send these if a model was actually chosen.
     // Sending an empty aiModel alongside a (default) aiProvider would make
     // the backend think AI was partially configured and reject the request.
@@ -411,15 +298,7 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
         <StepIndicator current={step} total={DONE_STEP} />
 
         <div className="rounded-lg border border-border bg-surface p-6">
-          {step === 1 && (
-            <StepDownloads
-              engine={form.engine}
-              onEngineChange={(engine) => setForm((f) => ({ ...f, engine }))}
-              form={form.lidarr}
-              onFormChange={(v) => setForm((f) => ({ ...f, lidarr: v }))}
-              onContinue={() => setStep(AI_STEP)}
-            />
-          )}
+          {step === 1 && <StepDownloads onContinue={() => setStep(AI_STEP)} />}
           {step === AI_STEP && (
             <StepAi
               form={form.ai}

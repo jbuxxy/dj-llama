@@ -57,7 +57,7 @@ export function normalizeAlbumTitle(raw: string): string {
 // similarly-titled "Ain't Nobody Like You", a different song; the real hit
 // is on "Masterjam". Strips all parentheticals (unlike normalizeAlbumTitle,
 // which only strips edition markers) since a source playlist's qualifier
-// ("You Make My Dreams (Come True)") is often absent from Lidarr/MusicBrainz's
+// ("You Make My Dreams (Come True)") is often absent from MusicBrainz's
 // own plain title for the same song.
 export function normalizeTrackTitle(raw: string): string {
   if (!raw.trim()) return ''

@@ -25,37 +25,27 @@ function target(
 }
 
 describe('dispatchToTargets', () => {
-  it('marks an artist added to Lidarr and keeps its artist id', async () => {
+  it('marks an artist sent to the downloader as added', async () => {
     const result = await dispatchToTargets(
       { kind: 'artist', mbid: 'm', name: 'A' },
-      [target('lidarr-1', 'lidarr', { success: true, externalId: 7 })],
+      [target('downloader-builtin', 'downloader', { success: true, externalId: 7 })],
       {},
     )
-    expect(result.status).toBe('added_to_lidarr')
-    expect(result.lidarrArtistId).toBe(7)
+    expect(result.status).toBe('added')
+    expect(result.dispatchError).toBeUndefined()
   })
 
-  it('never stores an album id as the Lidarr artist id', async () => {
-    const result = await dispatchToTargets(
-      { kind: 'album', artistMbid: 'm', artistName: 'A', releaseGroupMbid: 'rg' },
-      [target('lidarr-1', 'lidarr', { success: true, externalId: 99 })],
-      {},
-    )
-    expect(result.status).toBe('added_to_lidarr')
-    expect(result.lidarrArtistId).toBeUndefined()
-  })
-
-  it('fails when Lidarr fails even if another target succeeds', async () => {
+  it('fails when the downloader fails even if another target succeeds', async () => {
     const result = await dispatchToTargets(
       { kind: 'album', artistMbid: 'm', artistName: 'A', releaseGroupMbid: 'rg' },
       [
-        target('lidarr-1', 'lidarr', { success: false, error: 'boom' }),
+        target('downloader-builtin', 'downloader', { success: false, error: 'boom' }),
         target('export-1', 'export', { success: true }),
       ],
       {},
     )
     expect(result.status).toBe('add_failed')
-    expect(result.lidarrError).toBe('boom')
+    expect(result.dispatchError).toBe('boom')
   })
 
   it('approves an artist with no capable target and fails an album', async () => {
@@ -71,10 +61,10 @@ describe('dispatchToTargets', () => {
 })
 
 describe('deriveDispatchStatus', () => {
-  it('recognises stored Lidarr ids whose target is gone', () => {
+  it('recognises stored downloader ids whose target is gone', () => {
     const resolve = targetTypeResolver([])
-    expect(deriveDispatchStatus({ 'lidarr-3': { status: 'added' } }, resolve)).toBe(
-      'added_to_lidarr',
+    expect(deriveDispatchStatus({ 'downloader-builtin': { status: 'added' } }, resolve)).toBe(
+      'added',
     )
     expect(deriveDispatchStatus({ 'export-1': { status: 'added' } }, resolve)).toBe('approved')
   })

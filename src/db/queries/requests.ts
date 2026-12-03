@@ -99,29 +99,6 @@ export async function getRequestById(db: Database, id: number): Promise<RequestR
   return rows[0] ?? null
 }
 
-// Album requests recorded as sent to Lidarr but never seen in the library --
-// candidates for the stuck-in-Lidarr check (core/targets/lidarr-stuck.ts).
-export async function listDispatchedUnconfirmedAlbumRequests(
-  db: Database,
-  createdBefore: Date,
-): Promise<RequestRow[]> {
-  return db
-    .select()
-    .from(requests)
-    .where(
-      and(
-        eq(requests.kind, 'album'),
-        eq(requests.status, 'dispatched'),
-        isNull(requests.libraryConfirmedAt),
-        isNull(requests.dismissedAt),
-        lt(requests.createdAt, createdBefore),
-        // Only requests Lidarr took; the built-in downloader tracks its own.
-        sql`exists (select 1 from jsonb_object_keys(coalesce(${requests.targetActions}, '{}'::jsonb)) k where k like 'lidarr-%')`,
-      ),
-    )
-    .orderBy(desc(requests.createdAt))
-}
-
 // Finds any prior request (regardless of status) for this album, so the
 // playlist auto-request path can retry/update a failed or never-dispatched
 // attempt in place instead of always inserting a fresh duplicate row on
@@ -219,11 +196,12 @@ export async function listFailedOpenRequests(db: Database, userId: number): Prom
 }
 
 /**
- * Album and song requests that were sent to Lidarr and never arrived. Once
- * the built-in downloader takes over nothing will finish them, so an admin
- * can hand them over (whole-discography requests are left alone).
+ * Album and song requests sent somewhere other than the downloader (an
+ * older engine such as Lidarr) that never arrived: nothing will finish them now,
+ * so an admin can hand them to the downloader. Whole-discography requests
+ * are left alone.
  */
-export async function listLidarrLeftovers(db: Database): Promise<RequestRow[]> {
+export async function listStrandedRequests(db: Database): Promise<RequestRow[]> {
   return db
     .select()
     .from(requests)
@@ -233,7 +211,8 @@ export async function listLidarrLeftovers(db: Database): Promise<RequestRow[]> {
         inArray(requests.kind, ['album', 'track']),
         isNull(requests.dismissedAt),
         isNull(requests.libraryConfirmedAt),
-        sql`EXISTS (SELECT 1 FROM jsonb_object_keys(coalesce(${requests.targetActions}, '{}'::jsonb)) k WHERE k LIKE 'lidarr-%')`,
+        sql`coalesce(${requests.targetActions}, '{}'::jsonb) <> '{}'::jsonb`,
+        sql`NOT coalesce(${requests.targetActions}, '{}'::jsonb) ? 'downloader-builtin'`,
       ),
     )
     .orderBy(requests.createdAt)

@@ -39,9 +39,6 @@ vi.mock('@/web/lib/api', () => ({
     oidcEnabled: false,
     isAdmin: true,
   }),
-  getLidarrProfiles: vi.fn(),
-  getLidarrMetadataProfiles: vi.fn(),
-  getLidarrRootFolders: vi.fn(),
   getPipelineStatus: vi.fn().mockResolvedValue({ running: false }),
   getDashboardGenreCoverage: vi.fn().mockResolvedValue({
     coveredArtists: 18,
@@ -166,9 +163,6 @@ vi.mock('@/web/lib/hooks', async (importOriginal) => {
 import {
   getCurrentUser,
   getJobHealth,
-  getLidarrMetadataProfiles,
-  getLidarrProfiles,
-  getLidarrRootFolders,
   getPipelineStatus,
   getSettings,
   getUserPreferences,
@@ -183,11 +177,8 @@ import { SettingsPage } from '@/web/pages/settings'
 const mockGetSettings = getSettings as ReturnType<typeof vi.fn>
 const mockGetPipelineStatus = getPipelineStatus as ReturnType<typeof vi.fn>
 const mockUpdateSettings = updateSettings as ReturnType<typeof vi.fn>
-const mockTestService = testService as ReturnType<typeof vi.fn>
+const _mockTestService = testService as ReturnType<typeof vi.fn>
 const mockTestNotificationChannel = testNotificationChannel as ReturnType<typeof vi.fn>
-const mockGetLidarrProfiles = getLidarrProfiles as ReturnType<typeof vi.fn>
-const mockGetLidarrMetadataProfiles = getLidarrMetadataProfiles as ReturnType<typeof vi.fn>
-const mockGetLidarrRootFolders = getLidarrRootFolders as ReturnType<typeof vi.fn>
 const mockGetCurrentUser = getCurrentUser as ReturnType<typeof vi.fn>
 const mockListJobs = listJobs as ReturnType<typeof vi.fn>
 const mockGetJobHealth = getJobHealth as ReturnType<typeof vi.fn>
@@ -207,15 +198,10 @@ async function openTab(name: string) {
 // ---------------------------------------------------------------------------
 
 const mockSettings = {
-  lidarrUrl: 'http://localhost:8686',
-  lidarrApiKey: '***',
   aiProvider: 'anthropic',
   aiModel: 'claude-3-5-haiku-20241022',
   aiApiKey: '***',
   preferences: {
-    qualityProfileId: 1,
-    metadataProfileId: 1,
-    rootFolderId: 1,
     scheduleCron: '0 0 * * *',
     scoreThreshold: 0.5,
   },
@@ -225,9 +211,6 @@ const mockSettings = {
 
 function setupMocks(settings: Record<string, unknown> = mockSettings) {
   mockGetSettings.mockResolvedValue(settings)
-  mockGetLidarrProfiles.mockResolvedValue([{ id: 1, name: 'Any' }])
-  mockGetLidarrMetadataProfiles.mockResolvedValue([{ id: 1, name: 'Standard' }])
-  mockGetLidarrRootFolders.mockResolvedValue([{ id: 1, path: '/data/music' }])
 }
 
 // ---------------------------------------------------------------------------
@@ -351,16 +334,12 @@ describe('SettingsPage', () => {
     )
   })
 
-  it('defaults to Connections tab showing Lidarr section', async () => {
+  it('defaults to the Connections tab with no Lidarr card', async () => {
     setupMocks()
     renderWithQuery(<SettingsPage />)
 
-    await waitFor(() => {
-      expect(screen.getAllByText('Lidarr').length).toBeGreaterThan(0)
-    })
-    // Lidarr card starts collapsed -- expand it before checking its fields
-    fireEvent.click(screen.getByLabelText('Expand Lidarr'))
-    expect(screen.getByDisplayValue('http://localhost:8686')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Expand AI Provider')).toBeInTheDocument()
+    expect(screen.queryByText('Lidarr')).toBeNull()
   })
 
   it('labels Ollama as local when it points at localhost', async () => {
@@ -592,55 +571,6 @@ describe('SettingsPage', () => {
     })
   })
 
-  it('Test Connection button calls testService for Lidarr', async () => {
-    setupMocks()
-    mockTestService.mockResolvedValue({ success: true, message: 'OK' })
-    renderWithQuery(<SettingsPage />)
-
-    await waitFor(() => {
-      expect(screen.getAllByText('Lidarr').length).toBeGreaterThan(0)
-    })
-    // Lidarr card starts collapsed -- expand it before its buttons render
-    fireEvent.click(screen.getByLabelText('Expand Lidarr'))
-
-    // Find the Lidarr section's Test Connection button (first one)
-    const testButtons = screen.getAllByText('Test Connection')
-    // biome-ignore lint/style/noNonNullAssertion: checked above
-    fireEvent.click(testButtons[0]!)
-
-    await waitFor(() => {
-      expect(mockTestService).toHaveBeenCalledWith(
-        'lidarr',
-        expect.objectContaining({
-          url: 'http://localhost:8686',
-        }),
-      )
-    })
-  })
-
-  it('Save button calls updateSettings for Lidarr', async () => {
-    setupMocks()
-    mockUpdateSettings.mockResolvedValue(undefined as unknown as Record<string, unknown>)
-    renderWithQuery(<SettingsPage />)
-
-    await waitFor(() => {
-      expect(screen.getAllByText('Lidarr').length).toBeGreaterThan(0)
-    })
-    // Lidarr card starts collapsed -- expand it before its buttons render
-    fireEvent.click(screen.getByLabelText('Expand Lidarr'))
-
-    // Find the Lidarr section's Save button (first one)
-    const saveButtons = screen.getAllByText('Save')
-    // biome-ignore lint/style/noNonNullAssertion: checked above
-    fireEvent.click(saveButtons[0]!)
-
-    await waitFor(() => {
-      expect(mockUpdateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ lidarrUrl: 'http://localhost:8686' }),
-      )
-    })
-  })
-
   it('adds a notification channel, then tests and saves it', async () => {
     setupMocks()
     mockUpdateSettings.mockResolvedValue(undefined as unknown as Record<string, unknown>)
@@ -771,44 +701,9 @@ describe('SettingsPage', () => {
       ).toBeInTheDocument()
     })
     expect(screen.queryByLabelText('Expand Notifications')).toBeNull()
-    expect(screen.queryByLabelText('Expand Lidarr')).toBeNull()
+    expect(screen.queryByLabelText('Expand AI Provider')).toBeNull()
     expect(screen.queryByText('Integration Capabilities')).toBeNull()
     expect(screen.queryByText('Add Channel')).toBeNull()
-  })
-
-  it('snaps stale global Lidarr default profile ids before saving', async () => {
-    setupMocks()
-    mockGetLidarrProfiles.mockResolvedValue([{ id: 3, name: 'Stefan' }])
-    mockGetLidarrMetadataProfiles.mockResolvedValue([{ id: 4, name: 'Standard' }])
-    mockGetLidarrRootFolders.mockResolvedValue([{ id: 10, path: '/music' }])
-    mockUpdateSettings.mockResolvedValue(undefined as unknown as Record<string, unknown>)
-
-    renderWithQuery(<SettingsPage />)
-
-    await waitFor(() => {
-      expect(screen.getAllByText('Lidarr').length).toBeGreaterThan(0)
-    })
-    // Lidarr card starts collapsed -- expand it before its fields render
-    fireEvent.click(screen.getByLabelText('Expand Lidarr'))
-
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('Stefan')).toBeInTheDocument()
-      expect(screen.getByDisplayValue('/music')).toBeInTheDocument()
-    })
-
-    fireEvent.click(screen.getByTestId('lidarr-save'))
-
-    await waitFor(() => {
-      expect(mockUpdateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({
-          preferences: expect.objectContaining({
-            qualityProfileId: 3,
-            metadataProfileId: 4,
-            rootFolderId: 10,
-          }),
-        }),
-      )
-    })
   })
 
   it('shows error state when settings fail to load', async () => {

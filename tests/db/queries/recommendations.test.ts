@@ -210,7 +210,7 @@ describe('getRejectedArtistMbids', () => {
 })
 
 describe('getGenreArtists', () => {
-  it('keeps added_to_lidarr artists out of the recommended tab filter', async () => {
+  it('keeps added artists out of the recommended tab filter', async () => {
     const rows: unknown[] = []
     const chain = {
       from: vi.fn().mockReturnThis(),
@@ -232,7 +232,7 @@ describe('getGenreArtists', () => {
     const params = collectParamValues(whereClause)
 
     expect(params).toContain('approved')
-    expect(params).not.toContain('added_to_lidarr')
+    expect(params).not.toContain('added')
   })
 })
 

@@ -27,8 +27,6 @@ function makeDeps(overrides: Partial<AppDependencies> = {}): AppDependencies {
       async () =>
         ({
           id: 1,
-          lidarrUrl: 'http://lidarr:8686',
-          lidarrApiKey: 'key',
           preferences: {},
         }) as SettingsRow,
     ),

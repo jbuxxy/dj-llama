@@ -16,7 +16,8 @@ export interface BackupData {
   users: Record<string, unknown>[]
   oauthTokens: Record<string, unknown>[]
   oidcTokens?: Record<string, unknown>[]
-  targets: Record<string, unknown>[]
+  /** Older backups only (the retired Lidarr connection); ignored on restore. */
+  targets?: Record<string, unknown>[]
   subscriptions: Record<string, unknown>[]
   jobRuns: Record<string, unknown>[]
   recommendationBatches: Record<string, unknown>[]

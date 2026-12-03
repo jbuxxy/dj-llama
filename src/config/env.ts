@@ -67,11 +67,6 @@ export const envConfig = {
   frameAncestors: (env('DJLLAMA_FRAME_ANCESTORS') ?? '').split(/[\s,]+/).filter(Boolean),
   allowInsecureCookies: envBool('DJLLAMA_ALLOW_INSECURE_COOKIES', false),
 
-  // Lidarr
-  lidarrUrl: env('LIDARR_URL'),
-  lidarrApiKey: env('LIDARR_API_KEY'),
-  skipTlsVerify: envBool('SKIP_TLS_VERIFY'),
-
   // AI provider
   aiProvider: env('AI_PROVIDER'),
   aiApiKey: env('AI_API_KEY'),
@@ -122,9 +117,6 @@ export function buildDatabaseUrl(): string {
 
 /** Settings fields that can be sourced from env vars (fallback for null DB values). */
 const ENV_OVERRIDE_KEYS = [
-  'lidarrUrl',
-  'lidarrApiKey',
-  // skipTlsVerify is NOT NULL in the DB (defaults false), so null-merge never applies
   'aiProvider',
   'aiApiKey',
   'aiModel',
@@ -143,7 +135,5 @@ export function envSettingsOverrides(): Record<string, unknown> {
 export function canAutoSetup(): boolean {
   const { aiProvider, aiModel } = envConfig
   // AI provider + model are always required
-  if (!aiProvider || !aiModel) return false
-  // Lidarr is optional - if not set, runs in discovery-only mode
-  return true
+  return !!aiProvider && !!aiModel
 }

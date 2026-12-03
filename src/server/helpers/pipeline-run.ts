@@ -4,7 +4,7 @@ import type { PipelineDeps } from '@/core/pipeline/orchestrator'
 import { buildSimilarityProviders } from '@/core/similarity/providers'
 import { getUserConnections } from '@/db/queries/users'
 import type { AppDependencies } from '@/server'
-import { resolveUserPreferences, withGlobalLidarrDefaults } from '@/server/helpers/preferences'
+import { resolveUserPreferences } from '@/server/helpers/preferences'
 import { skipsApproval } from '@/server/routes/requests'
 
 /**
@@ -24,12 +24,11 @@ export async function buildPipelineRun(
   const user = userId ? await deps.getUserById(userId) : null
   const userConnections = userId ? await getUserConnections(deps.db, userId) : null
 
-  // Per-user preferences with global fallback. Lidarr's quality/metadata
-  // profile and root folder are admin-only global defaults -- see
-  // withGlobalLidarrDefaults.
-  const userPreferences = withGlobalLidarrDefaults(
-    await resolveUserPreferences(async () => user, settings.preferences, userId),
+  // Per-user preferences with global fallback.
+  const userPreferences = await resolveUserPreferences(
+    async () => user,
     settings.preferences,
+    userId,
   )
 
   const autoApproveDeps: AutoApproveDeps = {

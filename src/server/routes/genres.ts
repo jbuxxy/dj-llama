@@ -1,8 +1,8 @@
+import { isNull } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { createLidarrClient } from '@/core/clients/lidarr'
-import { createLidarrLibrarySource } from '@/core/library/sources/lidarr'
 import { getArtistsByGenre, getGenreEnrichments } from '@/db/queries/artists'
 import { getGenreArtists } from '@/db/queries/recommendations'
+import { libraryArtists } from '@/db/schema'
 import type { AppDependencies } from '@/server'
 import { parseIntClamp } from '@/server/helpers/parse-int-clamp'
 import { apiError } from '@/server/helpers/problem'
@@ -78,24 +78,13 @@ export function genreRoutes(deps: AppDependencies) {
   })
 
   router.post('/api/v1/genres/seed', adminGuard(deps.getUserById), async (c) => {
-    const settings = await deps.getSettings()
-    if (!settings?.lidarrUrl || !settings?.lidarrApiKey) {
-      return apiError(c, 400, 'Lidarr not configured')
-    }
-
-    const lidarr = createLidarrClient(
-      settings.lidarrUrl as string,
-      settings.lidarrApiKey as string,
-      (settings.skipTlsVerify as boolean) ?? false,
-    )
-
-    // Fire-and-forget
-    createLidarrLibrarySource(lidarr)
-      .listArtists()
-      .then((artists) =>
-        deps.genreService.seedFromLibrary(
-          artists.map((artist) => ({ genres: artist.genres ?? [] })),
-        ),
+    // Fire-and-forget: genres of everything in the shared library.
+    deps.db
+      .select({ genres: libraryArtists.genres })
+      .from(libraryArtists)
+      .where(isNull(libraryArtists.userId))
+      .then((rows) =>
+        deps.genreService.seedFromLibrary(rows.map((r) => ({ genres: r.genres ?? [] }))),
       )
       .catch((err: unknown) => {
         console.error('Genre seed failed:', err)

@@ -16,7 +16,6 @@ import {
   type ResolvedPlexServer,
   resolvePlexServerConnection,
 } from '@/core/auth/plex'
-import { createLidarrClient } from '@/core/clients/lidarr'
 import {
   decryptChannelSecrets,
   encryptChannelSecrets,
@@ -28,7 +27,6 @@ import type { NotificationChannel, NotificationEvent } from '@/core/notification
 import { redactSecrets } from '@/core/providers/retry'
 import { validateAiBaseUrl } from '@/core/url-safety'
 import { errMsg } from '@/core/validation'
-import { disableSystemTarget, upsertSystemTarget } from '@/db/queries/targets'
 import { getUserConnections, updateUserConnections } from '@/db/queries/users'
 import { mergePreferences, type Preferences } from '@/db/schema'
 import type { AppDependencies } from '@/server'
@@ -86,7 +84,6 @@ const plexReconfigSelectLibrarySchema = z.object({ sectionIds: z.array(z.string(
 const plexLibrarySectionsSchema = z.object({ sectionIds: z.array(z.string()).min(1) })
 
 const SECRET_FIELDS = [
-  'lidarrApiKey',
   'aiApiKey',
   'audiodbApiKey',
   'plexToken',
@@ -189,17 +186,9 @@ async function runProbe(
 function stripForNonAdmin(settings: Record<string, unknown>): SettingsResponse {
   const stripped: SettingsResponse = {}
 
-  // Non-admins see: lidarrUrl (read-only context), aiProvider, aiModel (no keys),
-  // setupComplete, preferences (for scoring weights), skipTlsVerify
-  const ALLOWED_GLOBAL = new Set([
-    'id',
-    'setupComplete',
-    'lidarrUrl',
-    'aiProvider',
-    'aiModel',
-    'skipTlsVerify',
-    'preferences',
-  ])
+  // Non-admins see: aiProvider, aiModel (no keys), setupComplete,
+  // preferences (for scoring weights)
+  const ALLOWED_GLOBAL = new Set(['id', 'setupComplete', 'aiProvider', 'aiModel', 'preferences'])
 
   for (const [key, val] of Object.entries(settings)) {
     if (ALLOWED_GLOBAL.has(key) || key.startsWith('_')) {
@@ -575,10 +564,6 @@ export function settingsRoutes(deps: AppDependencies) {
   )
 
   const GLOBAL_MUTABLE_FIELDS = new Set([
-    'lidarrEnabled',
-    'lidarrUrl',
-    'lidarrApiKey',
-    'skipTlsVerify',
     'librarySyncIntervalHours',
     'aiProvider',
     'aiApiKey',
@@ -633,10 +618,7 @@ export function settingsRoutes(deps: AppDependencies) {
 
     const userId = c.get('userId')
     const isAdmin = await resolveAdmin(userId, deps.getUserById, c.get('legacyTokenAuth'))
-    const storedSettings =
-      Object.hasOwn(sanitized, 'preferences') || Object.hasOwn(sanitized, 'skipTlsVerify')
-        ? await deps.getSettings()
-        : null
+    const storedSettings = Object.hasOwn(sanitized, 'preferences') ? await deps.getSettings() : null
 
     // Split fields into user-connection vs global
     const userUpdate: Record<string, string | null> = {}
@@ -673,10 +655,6 @@ export function settingsRoutes(deps: AppDependencies) {
     if (!isAdmin && Object.keys(globalFields).length > 0) {
       return apiError(c, 403, 'Admin access required to modify global settings')
     }
-
-    // One download engine at a time: switching either on switches the other off.
-    if (globalFields.downloaderEnabled === true) globalFields.lidarrEnabled = false
-    else if (globalFields.lidarrEnabled === true) globalFields.downloaderEnabled = false
 
     // Quality slider: validate the post-save combination, not just the fields sent.
     if (
@@ -726,34 +704,6 @@ export function settingsRoutes(deps: AppDependencies) {
 
     if (Object.keys(globalFields).length > 0) {
       await deps.updateSettings(globalFields)
-    }
-
-    // Keep the system Lidarr target (see db/queries/targets.ts) in sync with
-    // settings.lidarrUrl/apiKey/skipTlsVerify -- getEnabledTargets (index.ts)
-    // dispatches using this row's cached config, not settings directly, so
-    // without this an admin rotating their Lidarr API key or URL here would
-    // silently keep dispatching to the old one until the row is touched some
-    // other way (previously only initial setup and a one-time boot backfill
-    // wrote it).
-    if (
-      'lidarrUrl' in globalFields ||
-      'lidarrApiKey' in globalFields ||
-      'skipTlsVerify' in globalFields ||
-      'lidarrEnabled' in globalFields ||
-      'downloaderEnabled' in globalFields
-    ) {
-      const current = await (deps.getSettingsUnmasked ?? deps.getSettings)()
-      const url = current?.lidarrUrl as string | undefined
-      const apiKey = current?.lidarrApiKey as string | undefined
-      if (url && apiKey && current?.lidarrEnabled !== false) {
-        await upsertSystemTarget(deps.db, 'lidarr', 'Lidarr', {
-          url,
-          apiKey,
-          skipTlsVerify: (current?.skipTlsVerify as boolean) ?? false,
-        })
-      } else {
-        await disableSystemTarget(deps.db, 'lidarr')
-      }
     }
 
     if (
@@ -833,15 +783,6 @@ export function settingsRoutes(deps: AppDependencies) {
       problem(c, 'probe-missing-input', 'Missing probe input', 400, message)
 
     switch (service) {
-      case 'lidarr': {
-        const url = body.url || (stored?.lidarrUrl as string) || ''
-        const apiKey = body.apiKey || (stored?.lidarrApiKey as string) || ''
-        if (!url || !apiKey) {
-          return missingInput(`Missing ${!url ? 'URL' : 'API key'}`)
-        }
-        const client = createLidarrClient(url, apiKey, body.skipTlsVerify)
-        return runProbe(c, () => client.testConnection(), 'Unknown error')
-      }
       case 'ai': {
         try {
           // Admin check above gates the stored-apiKey fallback: legacy tokens

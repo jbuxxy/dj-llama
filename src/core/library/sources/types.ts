@@ -23,10 +23,10 @@ export type LibraryAlbum = {
  * Drives sync ordering. High-quality sources sync first so their MBIDs anchor
  * name matches from low-quality sources.
  *
- * | Source   | mbidQuality |
- * | -------- | ----------- |
- * | Lidarr   | high        |
- * | Plex     | low         |
+ * | Source       | mbidQuality |
+ * | ------------ | ----------- |
+ * | Music folder | high        |
+ * | Plex         | low         |
  */
 export type MbidQuality = 'high' | 'low'
 

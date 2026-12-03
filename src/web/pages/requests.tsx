@@ -20,7 +20,7 @@ import { ConfirmDialog } from '../components/confirm-dialog'
 import { DiscographyDialog } from '../components/discography-dialog'
 import { PagerBar } from '../components/pager-bar'
 import { ActivitySection } from '../components/requests/activity-section'
-import { LidarrHandover } from '../components/requests/lidarr-handover'
+import { StrandedHandover } from '../components/requests/stranded-handover'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Segmented } from '../components/ui/segmented'
@@ -83,7 +83,7 @@ function statusBadgeClass(status: RequestRecord['status']): string {
 }
 
 // The real failure reason lives in per-target targetActions (e.g.
-// { "lidarr-1": { status: "failed", error: "album not found in Lidarr" } }),
+// { "downloader-builtin": { status: "failed", error: "..." } }),
 // not on the request row itself -- surfaced here since it used to be fetched
 // and silently discarded.
 function requestFailureReason(req: RequestRecord): string | null {
@@ -115,13 +115,6 @@ function friendlyFailure(req: RequestRecord, admin: boolean): string | null {
   return "The download couldn't start. Try again, or it'll be looked at by an admin."
 }
 
-// Whether dismissing this request will actually cancel something in Lidarr
-// (see server/routes/requests.ts's cancelRequestInTargets) vs. just a plain
-// hide -- a still-pending/failed/rejected request never reached Lidarr at all.
-function sentToLidarr(req: RequestRecord): boolean {
-  return Object.keys(req.targetActions ?? {}).some((k) => k.startsWith('lidarr'))
-}
-
 function hasDispatchedTarget(req: RequestRecord): boolean {
   if (!req.targetActions) return false
   return Object.values(req.targetActions).some((action) => {
@@ -130,12 +123,9 @@ function hasDispatchedTarget(req: RequestRecord): boolean {
   })
 }
 
-// coverUrl often points at Lidarr's own MediaCoverProxy (a relative path
-// resolved against lidarrPublicUrl server-side) -- that only actually loads
-// for a browser that can reach the Lidarr instance's public URL, which an
-// off-network client (e.g. on a work/cellular connection, behind whatever
-// access gate fronts that subdomain) may not be able to do even though the
-// server-side request that built the URL succeeded fine. coverartarchive.org
+// coverUrl can point somewhere an off-network browser can't load (older
+// rows held a self-hosted proxy path) even though the server-side request
+// that built the URL succeeded fine. coverartarchive.org
 // is a public CDN with no such dependency, so it's the fallback on an actual
 // *load* failure here -- not just when coverUrl is absent to begin with,
 // which is what the previous version of this component did (a `??` only
@@ -197,7 +187,7 @@ function RequestThumb({ req }: { req: RequestRecord }) {
   )
 }
 
-// Failure/rejection reasons are often long Lidarr error strings that a
+// Failure/rejection reasons are often long error strings that a
 // one-line truncate cuts to "The operation was ..." -- tap to read the rest.
 function ExpandableReason({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false)
@@ -311,15 +301,12 @@ export function RequestsPage() {
     sessionStorage.setItem(SEARCH_QUERY_KEY, query)
   }, [mode, query])
   // A real debounce (useDeferredValue isn't one) -- each search fans out to
-  // Lidarr's metadata proxy, so firing per keystroke queued up work nobody
+  // the music catalog, so firing per keystroke queued up work nobody
   // would ever see. Superseded requests are also aborted via `signal`.
   const deferredQuery = useDebouncedValue(query.trim(), 300)
 
-  // Track search hits MusicBrainz directly (no Lidarr proxy exists for
-  // recording search), which is rate-limited to ~1 req/sec and needs a
-  // follow-up request per result -- too slow to run on every keystroke, so
-  // it waits for a longer typing pause than the artist search (Enter still
-  // searches immediately).
+  // Song search waits for a longer typing pause than the artist search
+  // (Enter still searches immediately).
   const [trackQuery, setTrackQuery] = useState(() => sessionStorage.getItem(SEARCH_TRACK_KEY) ?? '')
   useEffect(() => {
     sessionStorage.setItem(SEARCH_TRACK_KEY, trackQuery)
@@ -580,8 +567,8 @@ export function RequestsPage() {
   // disabled button instead of parroting the same progress.
   const [bulkAction, setBulkAction] = useState<'approve' | 'reject' | null>(null)
   const bulkActing = bulkAction !== null
-  // Each request in a bulk run dispatches to Lidarr one at a time and can
-  // take up to ~30s on a busy Lidarr instance -- "Approve All" on a full
+  // Each request in a bulk run is looked up and queued one at a time --
+  // "Approve All" on a full
   // queue could otherwise sit on a disabled, unchanging button for minutes
   // with zero indication it was still working rather than stuck/ignored.
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null)
@@ -694,7 +681,7 @@ export function RequestsPage() {
         </p>
       </div>
 
-      {currentUser?.isAdmin && <LidarrHandover />}
+      {currentUser?.isAdmin && <StrandedHandover />}
 
       {currentUser?.isAdmin && (pendingQuery.data?.length ?? 0) > 0 && (
         <Card>
@@ -1217,11 +1204,7 @@ export function RequestsPage() {
           message={
             !hasDispatchedTarget(requestToDismiss)
               ? 'This removes it from your Open Requests list.'
-              : !sentToLidarr(requestToDismiss)
-                ? "This stops anything still waiting to download. What's already in the library stays."
-                : requestToDismiss.kind === 'album'
-                  ? "This un-monitors the album in Lidarr so it stops searching for it. Anything already downloaded isn't affected."
-                  : 'This removes the artist from Lidarr and stops it searching for the rest of the discography. Anything already downloaded stays on disk.'
+              : "This stops anything still waiting to download. What's already in the library stays."
           }
           confirmLabel="Dismiss"
           onConfirm={() => {

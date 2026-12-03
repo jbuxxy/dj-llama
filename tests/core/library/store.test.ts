@@ -7,7 +7,7 @@ import type { ReconciledArtist } from '@/core/library/reconciler'
 import { createLibrarySyncStore } from '@/core/library/store'
 
 const TEST_USER = { username: 'libstore-test-user', passwordHash: 'x' }
-const LIDARR_SOURCE = 'lidarr-store-test'
+const FOLDER_SOURCE = 'folder-store-test'
 const PLEX_SOURCE = 'plex-store-test'
 const JELLYFIN_SOURCE = 'jellyfin-store-test'
 const SHOULD_RUN =
@@ -38,16 +38,16 @@ if (SHOULD_RUN) {
 let userId: number
 
 beforeEach(async () => {
-  await db.delete(libraryAlbums).where(eq(libraryAlbums.source, LIDARR_SOURCE))
+  await db.delete(libraryAlbums).where(eq(libraryAlbums.source, FOLDER_SOURCE))
   await db.delete(libraryAlbums).where(eq(libraryAlbums.source, PLEX_SOURCE))
   await db.delete(libraryAlbums).where(eq(libraryAlbums.source, JELLYFIN_SOURCE))
-  await db.delete(libraryArtists).where(eq(libraryArtists.source, LIDARR_SOURCE))
+  await db.delete(libraryArtists).where(eq(libraryArtists.source, FOLDER_SOURCE))
   await db.delete(libraryArtists).where(eq(libraryArtists.source, PLEX_SOURCE))
   await db.delete(libraryArtists).where(eq(libraryArtists.source, JELLYFIN_SOURCE))
   await db
     .delete(libraryAlbumMatchOverrides)
     .where(eq(libraryAlbumMatchOverrides.source, PLEX_SOURCE))
-  await db.delete(librarySyncState).where(eq(librarySyncState.source, LIDARR_SOURCE))
+  await db.delete(librarySyncState).where(eq(librarySyncState.source, FOLDER_SOURCE))
   await db.delete(librarySyncState).where(eq(librarySyncState.source, PLEX_SOURCE))
   await db.delete(librarySyncState).where(eq(librarySyncState.source, JELLYFIN_SOURCE))
   await db.delete(libraryMatchOverrides).where(eq(libraryMatchOverrides.source, PLEX_SOURCE))
@@ -58,16 +58,16 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await db.delete(libraryAlbums).where(eq(libraryAlbums.source, LIDARR_SOURCE))
+  await db.delete(libraryAlbums).where(eq(libraryAlbums.source, FOLDER_SOURCE))
   await db.delete(libraryAlbums).where(eq(libraryAlbums.source, PLEX_SOURCE))
   await db.delete(libraryAlbums).where(eq(libraryAlbums.source, JELLYFIN_SOURCE))
-  await db.delete(libraryArtists).where(eq(libraryArtists.source, LIDARR_SOURCE))
+  await db.delete(libraryArtists).where(eq(libraryArtists.source, FOLDER_SOURCE))
   await db.delete(libraryArtists).where(eq(libraryArtists.source, PLEX_SOURCE))
   await db.delete(libraryArtists).where(eq(libraryArtists.source, JELLYFIN_SOURCE))
   await db
     .delete(libraryAlbumMatchOverrides)
     .where(eq(libraryAlbumMatchOverrides.source, PLEX_SOURCE))
-  await db.delete(librarySyncState).where(eq(librarySyncState.source, LIDARR_SOURCE))
+  await db.delete(librarySyncState).where(eq(librarySyncState.source, FOLDER_SOURCE))
   await db.delete(librarySyncState).where(eq(librarySyncState.source, PLEX_SOURCE))
   await db.delete(librarySyncState).where(eq(librarySyncState.source, JELLYFIN_SOURCE))
   await db.delete(libraryMatchOverrides).where(eq(libraryMatchOverrides.source, PLEX_SOURCE))
@@ -268,8 +268,8 @@ describe.skipIf(!SHOULD_RUN)('LibrarySyncStore', () => {
 
   it('findReconciledByNormalizedName returns rows scoped to user + global', async () => {
     const store = createLibrarySyncStore(db)
-    // Global Lidarr row (userId = null)
-    await store.replaceLibraryArtists(null, LIDARR_SOURCE, [
+    // Global music-folder row (userId = null)
+    await store.replaceLibraryArtists(null, FOLDER_SOURCE, [
       reconciled({
         sourceArtistId: '1',
         name: 'Bush',
@@ -291,7 +291,7 @@ describe.skipIf(!SHOULD_RUN)('LibrarySyncStore', () => {
 
     const bushHits = await store.findReconciledByNormalizedName(userId, 'bush')
     expect(bushHits).toHaveLength(1)
-    expect(bushHits[0]?.source).toBe(LIDARR_SOURCE)
+    expect(bushHits[0]?.source).toBe(FOLDER_SOURCE)
 
     const radioheadHits = await store.findReconciledByNormalizedName(userId, 'radiohead')
     expect(radioheadHits).toHaveLength(1)
@@ -345,7 +345,7 @@ describe.skipIf(!SHOULD_RUN)('LibrarySyncStore', () => {
     const store = createLibrarySyncStore(db)
     // One stale 'running' row, one 'completed', one 'failed'
     await store.upsertLibrarySyncState(userId, PLEX_SOURCE, { lastSyncStatus: 'running' })
-    await store.upsertLibrarySyncState(null, 'lidarr', { lastSyncStatus: 'completed' })
+    await store.upsertLibrarySyncState(null, 'filesystem', { lastSyncStatus: 'completed' })
     await store.upsertLibrarySyncState(null, 'jellyfin', { lastSyncStatus: 'failed' })
 
     const cleared = await store.clearRunningSyncStates()
@@ -355,7 +355,7 @@ describe.skipIf(!SHOULD_RUN)('LibrarySyncStore', () => {
     expect((await store.getLibrarySyncState(userId, PLEX_SOURCE))?.lastSyncError).toMatch(
       /Interrupted/i,
     )
-    expect((await store.getLibrarySyncState(null, 'lidarr'))?.lastSyncStatus).toBe('completed')
+    expect((await store.getLibrarySyncState(null, 'filesystem'))?.lastSyncStatus).toBe('completed')
     expect((await store.getLibrarySyncState(null, 'jellyfin'))?.lastSyncStatus).toBe('failed')
   })
 
@@ -504,7 +504,7 @@ describe.skipIf(!SHOULD_RUN)('LibrarySyncStore', () => {
       }),
     ])
 
-    await store.replaceLibraryAlbums(null, LIDARR_SOURCE, [
+    await store.replaceLibraryAlbums(null, FOLDER_SOURCE, [
       reconciledAlbum({
         sourceAlbumId: 'album-global',
         sourceArtistId: 'artist-global',
@@ -549,7 +549,7 @@ describe.skipIf(!SHOULD_RUN)('LibrarySyncStore', () => {
   // slow first sync awaited instead of in the background.
   it('userHasOwnSyncState ignores global sync states; userHasAnySyncState includes them', async () => {
     const store = createLibrarySyncStore(db)
-    await store.upsertLibrarySyncState(null, LIDARR_SOURCE, { lastSyncStatus: 'completed' })
+    await store.upsertLibrarySyncState(null, FOLDER_SOURCE, { lastSyncStatus: 'completed' })
 
     expect(await store.userHasAnySyncState(userId)).toBe(true)
     expect(await store.userHasOwnSyncState(userId)).toBe(false)

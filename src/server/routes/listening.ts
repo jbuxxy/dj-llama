@@ -78,11 +78,10 @@ async function enrichImages(
   },
 ): Promise<void> {
   // Resolve each artist against the user's already-reconciled library
-  // (Plex/Lidarr name -> MBID matches from library sync) and reuse whatever
-  // image the resolution pipeline (AudioDB/fanart.tv/musicinfo) already
-  // cached for that MBID. This is a plain DB read -- no live Lidarr call --
-  // and also gives the Lidarr fallback below a real MBID to look up by
-  // instead of a fuzzy name match.
+  // (name -> MBID matches from library sync) and reuse whatever image the
+  // resolution pipeline (AudioDB/fanart.tv/musicinfo) already cached for that
+  // MBID. This is a plain DB read, and also gives the live fallback below a
+  // real MBID to look up by instead of a fuzzy name match.
   if (deps.userId != null) {
     const userId = deps.userId
     const mbidByArtist = new Map<string, string>()
@@ -130,7 +129,7 @@ async function enrichImages(
 
   // Live fallback for artists the scheduled backfill job (see
   // core/pipeline/artist-image-backfill.ts) hasn't reached yet. Deliberately
-  // NOT awaited: the AudioDB -> Lidarr -> fanart.tv chain can take seconds
+  // NOT awaited: the AudioDB -> fanart.tv -> musicinfo chain can take seconds
   // per artist, and the dashboard shouldn't wait on it. Results land in the
   // shared artists cache and a listening-updated push makes open tabs
   // refetch and pick the new images up.
@@ -153,12 +152,12 @@ async function backfillListeningImages(
   },
 ): Promise<void> {
   const preferences = mergePreferences(deps.settings.preferences)
-  const { audiodbClient, lidarrClient, fanartClient, musicinfoClient } = createArtistImageClients({
+  const { audiodbClient, fanartClient, musicinfoClient } = createArtistImageClients({
     settings: deps.settings,
     preferences,
     tryConsumeRateLimit: deps.tryConsumeRateLimit,
   })
-  if (!audiodbClient && !lidarrClient && !fanartClient && !musicinfoClient) return
+  if (!audiodbClient && !fanartClient && !musicinfoClient) return
 
   let found = 0
   for (const entry of entries) {
@@ -170,7 +169,6 @@ async function backfillListeningImages(
         mbid,
         entry.artist,
         audiodbClient,
-        lidarrClient,
         fanartClient,
         musicinfoClient,
       )

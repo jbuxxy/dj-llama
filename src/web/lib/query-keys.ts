@@ -37,6 +37,6 @@ export const queryKeys = {
     /** The Dashboard's recently-approved requests strip. */
     mineRecent: ['requests', 'mine', 'recent'] as const,
     pending: ['requests', 'pending'] as const,
-    lidarrLeftovers: ['requests', 'lidarr-leftovers'] as const,
+    stranded: ['requests', 'stranded'] as const,
   },
 }

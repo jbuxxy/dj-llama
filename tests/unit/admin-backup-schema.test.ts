@@ -70,7 +70,7 @@ describe('backupFileSchema', () => {
         artistMetadata: [],
         artistBlocks: [],
         albumBlocks: [{ id: 1, userId: 1, releaseGroupMbid: 'rg-001' }],
-        libraryArtists: [{ id: 1, source: 'lidarr' }],
+        libraryArtists: [{ id: 1, source: 'filesystem' }],
         libraryAlbums: [],
         librarySyncState: [],
         libraryMatchOverrides: [],

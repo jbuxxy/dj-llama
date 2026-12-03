@@ -7,9 +7,9 @@ function makeTarget(overrides: Partial<DestinationTarget> = {}): DestinationTarg
   return {
     id: 'test-1',
     name: 'Test Target',
-    type: 'lidarr',
+    type: 'downloader',
     capabilities: ['addArtist'],
-    addArtist: async () => ({ success: true, targetType: 'lidarr', targetId: 1 }),
+    addArtist: async () => ({ success: true, targetType: 'downloader', targetId: 1 }),
     testConnection: async () => ({ success: true, message: 'ok' }),
     ...overrides,
   }
@@ -18,9 +18,9 @@ function makeTarget(overrides: Partial<DestinationTarget> = {}): DestinationTarg
 describe('TargetRegistry', () => {
   it('registers and retrieves a target', () => {
     const reg = new TargetRegistry()
-    const target = makeTarget({ id: 'lidarr-1' })
+    const target = makeTarget({ id: 'downloader-builtin' })
     reg.register(target)
-    expect(reg.get('lidarr-1')).toBe(target)
+    expect(reg.get('downloader-builtin')).toBe(target)
   })
 
   it('returns undefined for unknown id', () => {

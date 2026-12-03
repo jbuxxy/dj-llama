@@ -27,7 +27,7 @@ import { Button } from '../ui/button'
 // The built-in downloader's view on the Requests page: four status tiles
 // (each a filter), a banner when a source needs a person, and rows that say
 // in plain words what's happening, what went wrong and what happens next --
-// the opposite of Lidarr's silent "Sent to Lidarr" that never moved.
+// so nothing sits on a silent "Sent" that never moves.
 
 const BUCKETS: Array<{
   value: ActivityBucket

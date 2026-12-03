@@ -7,7 +7,7 @@ export const updateUserSchema = z
   .object({
     isAdmin: z.boolean().optional(),
     // Trusted-user flag for the requests workflow: their manual search
-    // requests dispatch to Lidarr immediately instead of sitting in the
+    // requests go to the downloader immediately instead of sitting in the
     // admin approval queue.
     autoApproveRequests: z.boolean().optional(),
   })

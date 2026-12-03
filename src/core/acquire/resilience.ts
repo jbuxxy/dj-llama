@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import type { SourceCandidate, SourceId } from './types'
 
 // Failure handling for the built-in downloader -- everything here exists so
-// a download never ends up silently stuck the way Lidarr requests did
-// (monitoring flipped off, "dispatched" forever, the same bad release retried).
+// a download never ends up silently stuck ("dispatched" forever, the same
+// bad release retried).
 
 // ---------------------------------------------------------------- retries
 

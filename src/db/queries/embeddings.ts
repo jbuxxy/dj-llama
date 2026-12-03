@@ -101,7 +101,7 @@ export async function loadEmbeddings(db: Database, model: string): Promise<Embed
     .where(eq(artistEmbeddings.model, model))
 }
 
-/** Embedding keys of everything in this user's library (their Plex rows plus shared Lidarr rows). */
+/** Embedding keys of everything in this user's library (their Plex rows plus the shared music folder). */
 export async function listLibraryKeysForUser(
   db: Database,
   userId: number,

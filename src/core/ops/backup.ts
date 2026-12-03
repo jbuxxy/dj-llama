@@ -7,7 +7,6 @@ import {
   getKeyFingerprint,
   SENSITIVE_OAUTH,
   SENSITIVE_SETTINGS,
-  SENSITIVE_TARGET_CONFIG,
   SENSITIVE_USER_CONNECTIONS,
 } from '@/core/crypto'
 import { invalidateSettingsCache } from '@/db/queries/settings'
@@ -35,7 +34,6 @@ import {
   requests,
   settings,
   subscriptions,
-  targets,
   users,
 } from '@/db/schema'
 import type {
@@ -69,7 +67,6 @@ type BackupTable =
   | typeof recordingArtistCache
   | typeof settings
   | typeof subscriptions
-  | typeof targets
   | typeof users
   | typeof requests
   | typeof followedArtists
@@ -177,7 +174,6 @@ export async function createBackup(
   const settingsRows = await selectAll(db, settings)
   const userRows = await selectAll(db, users)
   const oauthRows = await selectAll(db, oauthTokens)
-  const targetRows = await selectAll(db, targets)
   const subRows = await selectAll(db, subscriptions)
   const jobRunRows = await selectAll(db, jobRuns)
   const batchRows = await selectAll(db, recommendationBatches)
@@ -198,7 +194,6 @@ export async function createBackup(
       settings: settingsRows,
       users: userRows,
       oauthTokens: oauthRows,
-      targets: targetRows,
       subscriptions: subRows,
       jobRuns: jobRunRows,
       recommendationBatches: batchRows,
@@ -235,14 +230,13 @@ export async function createBackup(
 // ── Restore ────────────────────────────────────
 
 // Flags for the detectEncryptionMismatch warning. Entries may be top-level
-// column names (e.g. 'lidarrApiKey') or nested jsonb paths in dotted form
+// column names (e.g. 'aiApiKey') or nested jsonb paths in dotted form
 // (e.g. 'preferences.fanartApiKey'). The detector only uses these labels for
 // the surfaced error message, so dotted paths are a pure string contract.
 const ENCRYPTED_FIELD_MAP: Record<string, readonly string[]> = {
   settings: [...SENSITIVE_SETTINGS, 'preferences.fanartApiKey'],
   users: SENSITIVE_USER_CONNECTIONS,
   oauthTokens: SENSITIVE_OAUTH,
-  targets: SENSITIVE_TARGET_CONFIG,
 }
 
 function filterToSchemaColumns<TTable extends BackupTable>(
@@ -377,7 +371,6 @@ const RESTORE_ORDER = [
     recordingArtistCache.recordingMbid,
   ),
   createRestoreSpec('oauthTokens', oauthTokens),
-  createRestoreSpec('targets', targets),
   createRestoreSpec('subscriptions', subscriptions),
   createRestoreSpec('playlists', playlists),
   createRestoreSpec('recommendationBatches', recommendationBatches),

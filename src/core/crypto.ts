@@ -159,7 +159,6 @@ export function decryptFields<T extends object>(obj: T, fields: readonly string[
 
 // Sensitive field lists per table
 export const SENSITIVE_SETTINGS = [
-  'lidarrApiKey',
   'aiApiKey',
   'audiodbApiKey',
   'plexAdminToken',
@@ -249,7 +248,6 @@ export function restoreMaskedChannelSecrets(
   })
 }
 export const SENSITIVE_USER_CONNECTIONS = ['plexToken'] as const
-export const SENSITIVE_TARGET_CONFIG = ['apiKey', 'password', 'token', 'secret'] as const
 
 /** Constant-time comparison that does not leak length via early return. */
 export function safeCompare(a: string, b: string): boolean {

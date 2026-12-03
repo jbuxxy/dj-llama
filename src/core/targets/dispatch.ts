@@ -1,6 +1,6 @@
 import { isCatalogId } from '@/core/catalog/ids'
 // One path for sending an artist or album to the destination targets
-// (Lidarr today). Manual approve, bulk approve, auto-approve, requests and
+// (the built-in downloader). Manual approve, bulk approve, auto-approve, requests and
 // playlist-import auto-requests all go through dispatchToTargets, so job
 // recording and the resulting recommendation status follow one rule.
 
@@ -28,14 +28,13 @@ export type TargetAction = {
   warning?: string
 }
 
-export type DispatchStatus = 'added_to_lidarr' | 'approved' | 'add_failed'
+export type DispatchStatus = 'added' | 'approved' | 'add_failed'
 
 export type DispatchResult = {
   status: DispatchStatus
   targetActions: Record<string, TargetAction>
-  /** Lidarr's artist id from an artist add; album adds return an album id, kept in targetActions. */
-  lidarrArtistId?: number | string
-  lidarrError?: string
+  /** The first target error, shown on the pick. */
+  dispatchError?: string
 }
 
 type DispatchContext = {
@@ -45,7 +44,7 @@ type DispatchContext = {
 }
 
 /** Target types that own the library -- their outcome decides the status. */
-const LIBRARY_TARGET_TYPES: readonly TargetType[] = ['lidarr', 'downloader']
+const LIBRARY_TARGET_TYPES: readonly TargetType[] = ['downloader']
 const isLibraryType = (t: TargetType | undefined) => !!t && LIBRARY_TARGET_TYPES.includes(t)
 
 export function isTargetSuccess(action: { status?: string } | null | undefined): boolean {
@@ -68,7 +67,7 @@ export function deriveDispatchStatus(
   const entries = Object.entries(actions)
   const library = entries.filter(([id]) => isLibraryType(targetTypeOf(id)))
   if (library.length > 0) {
-    return library.some(([, a]) => isTargetSuccess(a)) ? 'added_to_lidarr' : 'add_failed'
+    return library.some(([, a]) => isTargetSuccess(a)) ? 'added' : 'add_failed'
   }
   return entries.some(([, a]) => isTargetSuccess(a)) ? 'approved' : 'add_failed'
 }
@@ -78,9 +77,7 @@ export function targetTypeResolver(
   targets: ReadonlyArray<Pick<DestinationTarget, 'id' | 'type'>>,
 ): (id: string) => TargetType | undefined {
   const byId = new Map(targets.map((t) => [t.id, t.type]))
-  return (id) =>
-    byId.get(id) ??
-    (id.startsWith('lidarr-') ? 'lidarr' : id.startsWith('downloader-') ? 'downloader' : undefined)
+  return (id) => byId.get(id) ?? (id.startsWith('downloader-') ? 'downloader' : undefined)
 }
 
 function itemLabel(item: DispatchItem) {
@@ -122,8 +119,7 @@ export async function dispatchToTargets(
   const options: TargetAddOptions = { ...addOptions, userId, recommendationId }
   const label = itemLabel(item)
   const targetActions: Record<string, TargetAction> = {}
-  let lidarrArtistId: number | string | undefined
-  let lidarrError: string | undefined
+  let dispatchError: string | undefined
 
   for (const target of capable) {
     const jobId = jobRecorder
@@ -187,16 +183,12 @@ export async function dispatchToTargets(
       error: result.error,
       ...(result.warning ? { warning: result.warning } : {}),
     }
-    if (target.type === 'lidarr') {
-      if (result.success && item.kind === 'artist') lidarrArtistId = result.externalId
-      if (result.error) lidarrError = result.error
-    }
+    if (result.error) dispatchError ??= result.error
   }
 
   return {
     status: deriveDispatchStatus(targetActions, targetTypeResolver(capable)),
     targetActions,
-    lidarrArtistId,
-    lidarrError,
+    dispatchError,
   }
 }

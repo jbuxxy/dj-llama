@@ -193,8 +193,6 @@ export function DownloaderTab({
       })
       toast.success('Downloader settings saved')
       await qc.invalidateQueries({ queryKey: ['plex-folder'] })
-      // Switching the downloader on switches Lidarr off.
-      await qc.invalidateQueries({ queryKey: ['authStatus'] })
       onSaved()
     } catch (err) {
       toast.error(`Failed to save: ${err instanceof Error ? err.message : 'unknown error'}`)
@@ -224,9 +222,8 @@ export function DownloaderTab({
         }
       >
         <p className="text-xs text-muted">
-          While this is on, your music folder is also the record of what you own. Only one download
-          engine runs at a time: switching this on switches Lidarr off (its connection is kept, and
-          you can switch back under Connections).
+          Your music folder is the record of what you own. Switching this off pauses all
+          downloading; requests wait until it's back on.
         </p>
       </CollapsibleCard>
 

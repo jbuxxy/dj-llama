@@ -1,16 +1,10 @@
 import { isSyntheticArtistId } from '@/core/catalog/artist-id'
 import { type AudiodbClient, RateLimitedError } from '@/core/clients/audiodb'
-import { extractImages, type ImageEntry } from '@/core/clients/image-utils'
 import type { MBReleaseGroup } from '@/core/clients/musicbrainz'
 import type { ResolvedArtist } from '@/core/types'
 
 // What Discover's catalog resolver (resolve-catalog.ts) shares: album pick
-// types, artist photos, and merging picks that land on the same album. The
-// release-group ranking below is the Lidarr engine's (MusicBrainz ids).
-
-interface LidarrLookupClient {
-  lookupArtist: (term: string) => Promise<unknown[]>
-}
+// types, artist photos, and merging picks that land on the same album.
 
 interface FanartClient {
   getArtistImages: (mbid: string) => Promise<{ url?: string; logoUrl?: string }>
@@ -42,8 +36,8 @@ export type AlbumCatalog = {
 }
 
 // Successful image lookups, shared across scans: the same artists recur
-// scan after scan, and each miss walks AudioDB -> fanart -> musicinfo (and
-// Lidarr, for callers that pass it). Only hits are kept, so a newly-added image upstream is
+// scan after scan, and each miss walks AudioDB -> fanart -> musicinfo.
+// Only hits are kept, so a newly-added image upstream is
 // still found next time. The admin "refresh artist data" rescan calls
 // fetchArtistImage directly to bypass this.
 const IMAGE_HIT_TTL_MS = 12 * 60 * 60 * 1000
@@ -73,14 +67,12 @@ export async function fetchArtistImage(
   mbid: string,
   name: string,
   audiodb?: AudiodbClient | null,
-  lidarr?: LidarrLookupClient | null,
   fanart?: FanartClient | null,
   musicinfo?: MusicinfoClient | null,
 ): Promise<{ url?: string; logoUrl?: string; failed: boolean }> {
   // DJ Llama's own artist ids (artist-id.ts) mean nothing to services keyed
   // by MusicBrainz id: look those artists up by name only.
   if (isSyntheticArtistId(mbid)) {
-    lidarr = null
     fanart = null
     musicinfo = null
   }
@@ -106,34 +98,14 @@ export async function fetchArtistImage(
     }
   }
 
-  // Fallback chain: Lidarr -> fanart.tv -> musicinfo.pro.
+  // Fallback chain: fanart.tv -> musicinfo.pro.
   // AudioDB stays the sequential primary above; the remaining fallbacks only
   // fire when it misses, so we run them concurrently and pick the first hit by
-  // priority order (Lidarr > fanart > musicinfo) to match the old short-circuit
+  // priority order (fanart > musicinfo) to match the old short-circuit
   // winner while shaving the tail latency of the miss case.
   type Hit = { url?: string; logoUrl?: string }
   type LookupOutcome = { hit: Hit | null; completed: boolean }
   const tasks: Array<{ priority: number; run: () => Promise<LookupOutcome> }> = []
-
-  if (lidarr) {
-    tasks.push({
-      priority: 0,
-      run: async () => {
-        try {
-          const results = await lidarr.lookupArtist(`lidarr:${mbid}`)
-          const artist = results[0] as { images?: ImageEntry[] } | undefined
-          if (artist?.images?.length) {
-            const extracted = extractImages(artist.images)
-            if (extracted.url) return { hit: extracted, completed: true }
-          }
-          return { hit: null, completed: true }
-        } catch (err) {
-          console.warn(`[resolve] Lidarr image lookup failed for ${mbid}:`, err)
-          return { hit: null, completed: false }
-        }
-      },
-    })
-  }
 
   if (fanart) {
     tasks.push({
@@ -179,7 +151,7 @@ export async function fetchArtistImage(
 
   if (hit?.value) return { ...hit.value, failed: false }
 
-  const hasConfiguredProvider = Boolean(audiodb ?? lidarr ?? fanart ?? musicinfo)
+  const hasConfiguredProvider = Boolean(audiodb ?? fanart ?? musicinfo)
   const allFallbacksCompleted = settled.every(
     (result) => result.status === 'fulfilled' && result.value.completed,
   )

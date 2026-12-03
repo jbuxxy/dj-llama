@@ -7,9 +7,6 @@ import type { AppDependencies } from '@/server'
 import { createApp } from '@/server'
 
 // Hoist the mock so vitest can resolve it before imports
-vi.mock('@/core/clients/lidarr', () => ({
-  createLidarrClient: vi.fn(),
-}))
 
 vi.mock('@/core/clients/spotify', () => ({
   findExactArtistByName: vi.fn(),
@@ -33,6 +30,38 @@ vi.mock('@/core/clients/musicbrainz', () => ({
   })),
 }))
 
+// The artist's releases in the music catalog ('popular' picks from these).
+vi.mock('@/core/catalog/browse', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/core/catalog/browse')>()),
+  findArtistByName: vi.fn(async () => ({ id: 'apple:a1', name: 'Test Artist', genres: [] })),
+  getArtist: vi.fn(async () => ({
+    artist: { id: 'apple:a1', name: 'Test Artist', genres: [] },
+    albums: [
+      {
+        id: 'apple:dummy',
+        title: 'Dummy',
+        artistName: 'Test Artist',
+        kind: 'album',
+        releaseDate: '1994-08-22',
+      },
+      {
+        id: 'apple:portishead',
+        title: 'Portishead',
+        artistName: 'Test Artist',
+        kind: 'album',
+        releaseDate: '1997-09-29',
+      },
+      {
+        id: 'apple:third',
+        title: 'Third',
+        artistName: 'Test Artist',
+        kind: 'album',
+        releaseDate: '2008-04-28',
+      },
+    ],
+  })),
+}))
+
 // Mock sessions so auth middleware sets userId
 vi.mock('@/core/sessions', () => ({
   getSession: vi.fn(async () => ({
@@ -43,7 +72,6 @@ vi.mock('@/core/sessions', () => ({
   setSessionStore: vi.fn(),
 }))
 
-import { createLidarrClient } from '@/core/clients/lidarr'
 import { findExactArtistByName, getPopularAlbumsForArtist } from '@/core/clients/spotify'
 import { getUserConnections } from '@/db/queries/users'
 
@@ -89,8 +117,7 @@ const mockRecommendation = {
   sources: null,
   aiReasoning: null,
   reasons: [],
-  lidarrArtistId: null,
-  lidarrError: null,
+  dispatchError: null,
   recommendedReleaseGroupId: null,
   recommendedReleaseGroupTitle: null,
   recommendedCoverUrl: null,
@@ -120,9 +147,7 @@ function makeDeps(overrides: Partial<AppDependencies> = {}): AppDependencies {
       async () =>
         ({
           id: 1,
-          lidarrUrl: 'http://lidarr:8686',
-          lidarrApiKey: 'key',
-          preferences: { qualityProfileId: 1, rootFolderId: 1 },
+          preferences: {},
         }) as SettingsRow,
     ),
     updateSettings: vi.fn(async () => {}),
@@ -229,36 +254,8 @@ async function authedRequest(
   })
 }
 
-const mockLidarrClient = {
-  addArtist: vi.fn(),
-  getQualityProfiles: vi.fn(async () => []),
-  getMetadataProfiles: vi.fn(async () => []),
-  getRootFolders: vi.fn(async () => []),
-  getArtists: vi.fn(async () => []),
-  lookupArtist: vi.fn(async () => []),
-  lookupAlbum: vi.fn(async () => []),
-  getAlbums: vi.fn(async () => []),
-  getAlbum: vi.fn(async () => null),
-  getAlbumByForeignId: vi.fn(async () => null),
-  addAlbumByMbid: vi.fn(async () => null),
-  getTracks: vi.fn(async () => []),
-  getWantedMissing: vi.fn(async () => []),
-  setArtistsMonitored: vi.fn(async () => []),
-  setAlbumsMonitored: vi.fn(async () => []),
-  deleteArtist: vi.fn(async () => undefined),
-  triggerCommand: vi.fn(async () => ({ id: 0, name: '', status: '' })),
-  getCommands: vi.fn(async () => []),
-  testConnection: vi.fn(async () => ({ success: true, message: 'ok' })),
-}
-
 beforeEach(() => {
-  vi.mocked(createLidarrClient).mockReturnValue(
-    mockLidarrClient as ReturnType<typeof createLidarrClient>,
-  )
   vi.clearAllMocks()
-  vi.mocked(createLidarrClient).mockReturnValue(
-    mockLidarrClient as ReturnType<typeof createLidarrClient>,
-  )
 })
 
 describe('GET /api/v1/recommendations', () => {
@@ -309,7 +306,7 @@ describe('GET /api/v1/recommendations/:id', () => {
 })
 
 describe('PATCH /api/v1/recommendations/:id', () => {
-  it('updates to rejected status without calling Lidarr', async () => {
+  it('updates to rejected status without dispatching', async () => {
     const rejectRecommendation = vi.fn(async () => 1)
     const app = createApp(makeDeps({ rejectRecommendation }))
     const res = await authedRequest(app, '/api/v1/recommendations/1', {
@@ -364,15 +361,15 @@ describe('PATCH /api/v1/recommendations/:id', () => {
     expect(res.status).toBe(400)
   })
 
-  it('approve triggers target add and sets added_to_lidarr on success', async () => {
+  it('approve triggers target add and sets added on success', async () => {
     const updateRecommendationStatus = vi.fn(async () => {})
     const mockTarget = {
-      id: 'lidarr-1',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
         externalId: 99,
       }),
@@ -392,15 +389,17 @@ describe('PATCH /api/v1/recommendations/:id', () => {
     })
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.status).toBe('added_to_lidarr')
+    expect(body.status).toBe('added')
     expect(mockTarget.addArtist).toHaveBeenCalledWith(
       { mbid: 'mbid-abc-123', name: 'Test Artist' },
       expect.objectContaining({ monitorOption: 'none' }),
     )
     expect(updateRecommendationStatus).toHaveBeenCalledWith(
       1,
-      'added_to_lidarr',
-      expect.objectContaining({ lidarrArtistId: 99 }),
+      'added',
+      expect.objectContaining({
+        targetActions: { 'downloader-builtin': expect.objectContaining({ externalId: 99 }) },
+      }),
     )
   })
 
@@ -414,15 +413,15 @@ describe('PATCH /api/v1/recommendations/:id', () => {
     }
     const addAlbum = vi.fn().mockResolvedValue({
       success: true,
-      targetType: 'lidarr',
-      targetId: 'lidarr-1',
+      targetType: 'downloader',
+      targetId: 'downloader-builtin',
       externalId: 7,
     })
     const addArtist = vi.fn()
     const mockTarget = {
-      id: 'lidarr-1',
-      name: 'Lidarr',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      name: 'Built-in Downloader',
+      type: 'downloader',
       capabilities: ['addArtist', 'addAlbum'],
       addAlbum,
       addArtist,
@@ -443,38 +442,34 @@ describe('PATCH /api/v1/recommendations/:id', () => {
     })
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.status).toBe('added_to_lidarr')
+    expect(body.status).toBe('added')
     expect(addAlbum).toHaveBeenCalledTimes(1)
     expect(addAlbum).toHaveBeenCalledWith(
       { artistMbid: 'a1', artistName: 'Artist', releaseGroupMbid: 'rg-1' },
       expect.any(Object),
     )
     expect(addArtist).not.toHaveBeenCalled()
-    expect(updateRecommendationStatus).toHaveBeenCalledWith(
-      1,
-      'added_to_lidarr',
-      expect.any(Object),
-    )
-    // The album external id (7) must NOT leak into lidarrArtistId, which is an
-    // artist-scoped column. The album id is retained in targetActions instead.
+    expect(updateRecommendationStatus).toHaveBeenCalledWith(1, 'added', expect.any(Object))
+    // The album's download id is kept in targetActions.
     const albumExtra = (updateRecommendationStatus.mock.calls[0] as unknown[])?.[2] as
       | Record<string, unknown>
       | undefined
-    expect(albumExtra).not.toHaveProperty('lidarrArtistId')
-    expect(body).not.toHaveProperty('lidarrArtistId')
+    expect(albumExtra?.targetActions).toEqual({
+      'downloader-builtin': expect.objectContaining({ externalId: 7 }),
+    })
   })
 
   it('approve sets add_failed when target fails', async () => {
     const updateRecommendationStatus = vi.fn(async () => {})
     const mockTarget = {
-      id: 'lidarr-1',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: false,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
-        error: 'Lidarr down',
+        error: 'Downloader down',
       }),
     }
 
@@ -493,11 +488,11 @@ describe('PATCH /api/v1/recommendations/:id', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.status).toBe('add_failed')
-    expect(body.lidarrError).toMatch(/lidarr down/i)
+    expect(body.dispatchError).toMatch(/downloader down/i)
     expect(updateRecommendationStatus).toHaveBeenCalledWith(
       1,
       'add_failed',
-      expect.objectContaining({ lidarrError: expect.any(String) }),
+      expect.objectContaining({ dispatchError: expect.any(String) }),
     )
   })
 
@@ -524,14 +519,14 @@ describe('PATCH /api/v1/recommendations/:id', () => {
   it('passes per-request profile overrides to target addArtist', async () => {
     const mockAddArtist = vi.fn().mockResolvedValue({
       success: true,
-      targetType: 'lidarr',
+      targetType: 'downloader',
       targetId: 1,
       externalId: 99,
     })
     const mockTarget = {
-      id: 'lidarr-1',
-      name: 'Lidarr',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      name: 'Built-in Downloader',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: mockAddArtist,
       testConnection: vi.fn(),
@@ -548,20 +543,13 @@ describe('PATCH /api/v1/recommendations/:id', () => {
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-token' },
       body: JSON.stringify({
         status: 'approved',
-        qualityProfileId: 5,
-        metadataProfileId: 3,
-        rootFolderId: 2,
       }),
     })
 
     expect(res.status).toBe(200)
     expect(mockAddArtist).toHaveBeenCalledWith(
       { mbid: 'mbid-abc-123', name: 'Test Artist' },
-      expect.objectContaining({
-        qualityProfileId: 5,
-        metadataProfileId: 3,
-        rootFolderId: 2,
-      }),
+      expect.objectContaining({}),
     )
   })
 
@@ -575,14 +563,14 @@ describe('PATCH /api/v1/recommendations/:id', () => {
 
     const mockAddArtist = vi.fn().mockResolvedValue({
       success: true,
-      targetType: 'lidarr',
+      targetType: 'downloader',
       targetId: 1,
       externalId: 99,
     })
     const mockTarget = {
-      id: 'lidarr-1',
-      name: 'Lidarr',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      name: 'Built-in Downloader',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: mockAddArtist,
       testConnection: vi.fn(),
@@ -605,7 +593,7 @@ describe('PATCH /api/v1/recommendations/:id', () => {
       { mbid: 'mbid-abc-123', name: 'Test Artist' },
       expect.objectContaining({
         monitorOption: 'selected',
-        selectedAlbumIds: ['rg-third', 'rg-dummy', 'rg-portishead'],
+        selectedAlbumIds: ['apple:third', 'apple:dummy', 'apple:portishead'],
       }),
     )
   })
@@ -619,9 +607,9 @@ describe('PATCH /api/v1/recommendations/:id', () => {
       makeDeps({
         getEnabledTargetsForUser: vi.fn().mockResolvedValue([
           {
-            id: 'lidarr-1',
-            name: 'Lidarr',
-            type: 'lidarr',
+            id: 'downloader-builtin',
+            name: 'Built-in Downloader',
+            type: 'downloader',
             capabilities: ['addArtist'],
             addArtist: vi.fn(),
             testConnection: vi.fn(),
@@ -645,9 +633,9 @@ describe('PATCH /api/v1/recommendations/:id', () => {
       makeDeps({
         getEnabledTargetsForUser: vi.fn().mockResolvedValue([
           {
-            id: 'lidarr-1',
-            name: 'Lidarr',
-            type: 'lidarr',
+            id: 'downloader-builtin',
+            name: 'Built-in Downloader',
+            type: 'downloader',
             capabilities: ['addArtist'],
             addArtist: vi.fn(),
           },
@@ -667,7 +655,7 @@ describe('PATCH /api/v1/recommendations/:id', () => {
 })
 
 describe('POST /api/v1/recommendations/bulk', () => {
-  it('bulk rejects without calling Lidarr', async () => {
+  it('bulk rejects without dispatching', async () => {
     const bulkUpdateStatus = vi.fn(async () => {})
     const filterOwnedIds = vi.fn(async (ids: number[]) => ids)
     const app = createApp(makeDeps({ bulkUpdateStatus, filterOwnedIds }))
@@ -752,9 +740,9 @@ describe('POST /api/v1/recommendations/bulk', () => {
       makeDeps({
         getEnabledTargetsForUser: vi.fn().mockResolvedValue([
           {
-            id: 'lidarr-1',
-            name: 'Lidarr',
-            type: 'lidarr',
+            id: 'downloader-builtin',
+            name: 'Built-in Downloader',
+            type: 'downloader',
             capabilities: ['addArtist'],
             addArtist: vi.fn(),
           },

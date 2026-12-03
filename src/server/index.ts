@@ -39,7 +39,6 @@ import { identifyRoutes } from './routes/identify'
 import { jobRoutes } from './routes/jobs'
 import { libraryRoutes } from './routes/library'
 import { libraryBrowseRoutes } from './routes/library-browse'
-import { lidarrRoutes } from './routes/lidarr'
 import { listeningRoutes } from './routes/listening'
 import { mediaRoutes } from './routes/media'
 import { moodRoutes } from './routes/mood'
@@ -50,7 +49,6 @@ import { recommendationRoutes } from './routes/recommendations'
 import { requestRoutes } from './routes/requests'
 import { settingsRoutes } from './routes/settings'
 import { setupRoutes } from './routes/setup'
-import { targetRoutes } from './routes/targets'
 import { tasteMapRoutes } from './routes/taste-map'
 import { testSeedRoutes } from './routes/test-seed'
 import { userRoutes } from './routes/users'
@@ -196,7 +194,6 @@ export function createApp(deps: AppDependencies) {
   for (const path of [
     '/api/v1/requests',
     '/api/v1/requests/*',
-    '/api/v1/albums/*',
     '/api/v1/artists/*',
     '/api/v1/recommendations/*',
     '/api/v1/identify',
@@ -233,23 +230,8 @@ export function createApp(deps: AppDependencies) {
       // account that owns this server") instead of the normal sign-in screen
       // while this is true. See routes/auth-plex.ts.
       bootstrapRequired: !settings?.plexAdminToken,
-      // Something has to download music: when Lidarr is the chosen engine
-      // but has no connection (and the built-in downloader is off), the app
-      // gates behind fixing it instead of running with requests that go
-      // nowhere.
-      lidarrRequired:
-        settings?.lidarrEnabled !== false &&
-        !(settings?.lidarrUrl && settings.lidarrApiKey) &&
-        !(await deps.downloaderService?.isEnabled().catch(() => false)),
-      // Which engine downloads music, so the UI can hide Lidarr when it's off.
-      lidarrActive: !!(
-        settings?.lidarrEnabled !== false &&
-        settings?.lidarrUrl &&
-        settings.lidarrApiKey
-      ),
       // Recommendations need AI to turn raw listening signal into curated,
-      // album-level suggestions -- unlike Lidarr this is a single feature
-      // gate, not a whole-app gate (see AiRequiredRoute in App.tsx), but the
+      // album-level suggestions -- a single feature gate, not a whole-app gate (see AiRequiredRoute in App.tsx), but the
       // predicate is the same "is AI configured" check used in Settings and
       // the pipeline route.
       aiRequired: !(settings?.aiProvider && settings.aiModel),
@@ -351,13 +333,11 @@ export function createApp(deps: AppDependencies) {
   app.route('/', analyticsRoutes(deps))
   app.route('/', artistRoutes(deps))
   app.route('/', mediaRoutes(deps))
-  app.route('/', lidarrRoutes(deps))
   app.route('/', downloadsRoutes(deps))
   app.route('/', libraryBrowseRoutes(deps))
   app.route('/', listeningRoutes(deps))
   app.route('/', genreRoutes(deps))
   app.route('/', userRoutes(deps))
-  app.route('/', targetRoutes(deps))
   app.route('/', dashboardRoutes(deps))
   app.route('/', tasteMapRoutes(deps))
   app.route(
@@ -408,7 +388,6 @@ export function createApp(deps: AppDependencies) {
     libraryRoutes({
       db: deps.db,
       libraryHealth: deps.libraryHealth,
-      skyhookWarmer: deps.skyhookWarmer,
       librarySync: deps.librarySync,
       librarySyncStore: deps.librarySyncStore,
       getSettings: deps.getSettings,

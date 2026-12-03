@@ -1,7 +1,7 @@
 # Security Policy
 
-DJ Llama stores credentials for the services it talks to (Plex tokens, your
-Lidarr API key, AI provider keys, notification webhooks), so security reports
+DJ Llama stores credentials for the services it talks to (Plex tokens,
+download source keys, AI provider keys, notification webhooks), so security reports
 are taken seriously.
 
 ## Reporting a vulnerability

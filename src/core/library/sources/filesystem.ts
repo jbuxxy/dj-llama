@@ -4,12 +4,11 @@ import type { Database } from '@/db'
 import type { LibraryScanner } from '../scan'
 import type { LibraryAlbum, LibraryArtist, LibrarySource } from './types'
 
-// The music folder as a library source, replacing Lidarr's list of what's
-// owned once the built-in downloader runs things. Each sync first brings
+// The music folder as a library source: the record of what's owned. Each sync first brings
 // library_tracks up to date with the files (scan.ts: only changed files are
 // read), then groups tracks into artists (by album artist) and albums.
-// Tags carry MusicBrainz ids (Lidarr/Picard/DJ Llama wrote them), so this
-// anchors reconciliation the way Lidarr did.
+// Tags carry MusicBrainz ids (Picard and DJ Llama write them), so this
+// anchors reconciliation.
 
 const TYPE_MAP: Record<string, LibraryAlbum['primaryType']> = {
   album: 'Album',

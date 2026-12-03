@@ -37,7 +37,7 @@ function invalidateForFinishedJob(queryClient: QueryClient, job: ActivityJob): v
       queryClient.invalidateQueries({ queryKey: ['playlists'] })
       if (job.ref) clearPlaylistGenerating(queryClient, Number(job.ref))
       break
-    case 'lidarr_dispatch':
+    case 'request_dispatch':
     case 'retry_failed':
     case 'bulk_action':
       queryClient.invalidateQueries({ queryKey: queryKeys.recommendations.all })

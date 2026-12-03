@@ -7,10 +7,10 @@ import { type AudioFormat, inRange, type QualityRange, type QualityTier, tierOf 
 
 // Import step: verify a downloaded file is real audio of the expected song
 // and quality, tag it, and file it into the music library using the exact
-// layout Lidarr already uses there (so both can coexist during the switch):
+// layout the existing library uses (carried over from Lidarr's naming
+// config, 2026-12-01, so old and new folders match):
 //   {Artist}/({Year}) {Album}/{Artist}_{Album}_{NN}_{Title}.{ext}
-// with {DD}-{NN} on multi-disc albums -- read from this install's Lidarr
-// naming config on 2026-12-01 (standard/multiDiscTrackFormat, smart colons).
+// with {DD}-{NN} on multi-disc albums (smart colons).
 
 export type TrackMeta = {
   artistName: string

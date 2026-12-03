@@ -43,13 +43,10 @@ export const settings = pgTable('settings', {
   // same as real music libraries. A user is authorized if they have access to
   // ANY section in this list; at least one is required to complete bootstrap.
   plexMusicSectionIds: text('plex_music_section_ids').array(),
-  lidarrUrl: text('lidarr_url'),
-  lidarrApiKey: text('lidarr_api_key'),
   aiProvider: text('ai_provider'),
   aiApiKey: text('ai_api_key'),
   aiModel: text('ai_model'),
   aiBaseUrl: text('ai_base_url'),
-  skipTlsVerify: boolean('skip_tls_verify').default(false).notNull(),
   audiodbApiKey: text('audiodb_api_key'),
   // What other apps (a dashboard's Music recommendations) send as their Bearer token to
   // /api/v1/integrations/recommendations. Made on first use; Settings -> Administration
@@ -60,14 +57,9 @@ export const settings = pgTable('settings', {
   preferences: jsonb('preferences').$type<Preferences>(),
   setupComplete: boolean('setup_complete').default(false).notNull(),
   librarySyncIntervalHours: integer('library_sync_interval_hours').notNull().default(6),
-  // Built-in downloader (core/acquire). Off until an admin enables it; while
-  // off, missing songs keep going to Lidarr exactly as before.
-  downloaderEnabled: boolean('downloader_enabled').notNull().default(false),
-  // Lidarr is the other download engine: on only while the built-in
-  // downloader is off (settings PATCH keeps them exclusive). Off keeps its
-  // URL/key stored but hides it everywhere -- getSettings() reports it as
-  // unconfigured -- so turning it back on restores everything.
-  lidarrEnabled: boolean('lidarr_enabled').notNull().default(true),
+  // Built-in downloader (core/acquire): fetches what's requested or missing.
+  // Off pauses all downloading.
+  downloaderEnabled: boolean('downloader_enabled').notNull().default(true),
   deezerArl: text('deezer_arl'),
   slskdUrl: text('slskd_url'),
   slskdApiKey: text('slskd_api_key'),
@@ -150,7 +142,7 @@ export const users = pgTable(
     // Admin-granted trust flag for the manual search/request workflow (requests
     // table below) -- distinct from preferences.autoApproveEnabled, which is
     // that user's own setting for the separate AI-recommendation pipeline.
-    // A trusted user's requests dispatch to Lidarr immediately instead of
+    // A trusted user's requests go to the downloader immediately instead of
     // sitting in the admin approval queue. Admins and the owner always
     // auto-dispatch their own requests regardless of this flag.
     autoApproveRequests: boolean('auto_approve_requests').notNull().default(false),
@@ -347,8 +339,7 @@ export const recommendations = pgTable(
     aiReasoning: text('ai_reasoning'),
     status: text('status').notNull().default('pending'),
     kind: text('kind').notNull().default('artist'),
-    lidarrArtistId: integer('lidarr_artist_id'),
-    lidarrError: text('lidarr_error'),
+    dispatchError: text('dispatch_error'),
     recommendedReleaseGroupId: text('recommended_release_group_id'),
     recommendedReleaseGroupTitle: text('recommended_release_group_title'),
     // The picked album's cover. Albums picked from Apple Music store their
@@ -366,7 +357,7 @@ export const recommendations = pgTable(
     expiredAt: timestamp('expired_at', { withTimezone: true }),
     // Set once the library sync actually finds this artist/album by mbid
     // (see core/library/reconcile-fulfillment.ts) -- distinct from `status`,
-    // which only ever reflected "Lidarr accepted the add," never whether it
+    // which only ever reflected "the download was queued," never whether it
     // actually arrived. Null = not yet confirmed; layered on top of status
     // as a separate "In Library" badge rather than replacing it.
     libraryConfirmedAt: timestamp('library_confirmed_at', { withTimezone: true }),
@@ -430,7 +421,7 @@ export const requests = pgTable(
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     // Set once the library sync actually finds this artist/album by mbid
     // (see core/library/reconcile-fulfillment.ts) -- distinct from `status`,
-    // which only ever reflected "Lidarr accepted the add," never whether it
+    // which only ever reflected "the download was queued," never whether it
     // actually arrived. Null = not yet confirmed; layered on top of status
     // as a separate "In Library" badge rather than replacing it.
     libraryConfirmedAt: timestamp('library_confirmed_at', { withTimezone: true }),
@@ -497,29 +488,6 @@ export const jobRuns = pgTable(
     // listJobs with no type filter orders by started_at; jobHealth by completed_at
     startedAtIdx: index('job_runs_started_at_idx').on(table.startedAt),
     completedAtIdx: index('job_runs_completed_at_idx').on(table.completedAt),
-  }),
-)
-
-export const targets = pgTable(
-  'targets',
-  {
-    id: serial('id').primaryKey(),
-    // 'lidarr' -- the only type now. System-managed: userId is always null
-    // (a single shared row per type, auto-created and kept in sync with
-    // settings.lidarrUrl/apiKey whenever an admin saves that Connections
-    // card). Never inserted or edited directly by end users. `enabled` is
-    // toggled off (never deleted) when a connection is cleared.
-    type: text('type').notNull(),
-    name: text('name').notNull(),
-    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
-    userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
-    enabled: boolean('enabled').default(true).notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => ({
-    userIdx: index('targets_user_id_idx').on(table.userId),
-    typeIdx: index('targets_type_idx').on(table.type),
   }),
 )
 
@@ -683,7 +651,7 @@ export const playlistMissingTracks = pgTable(
     // null = legacy row from before this column existed, treated like 'not_found'.
     // 'not_found': Plex genuinely has no matching track. 'search_error': the Plex
     // search itself failed/timed out, so this may just need a retry rather than
-    // a Lidarr request -- see targets/plex-playlist.ts searchTrack().
+    // a download -- see targets/plex-playlist.ts searchTrack().
     reason: text('reason'),
     firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).defaultNow().notNull(),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).defaultNow().notNull(),
@@ -899,9 +867,6 @@ export type PlaylistStrategy =
   | 'daily_mix'
 
 export type Preferences = {
-  qualityProfileId: number
-  metadataProfileId: number
-  rootFolderId?: number
   scheduleCron: string
   scoreThreshold: number
   scoringWeights: {
@@ -920,11 +885,10 @@ export type Preferences = {
   /** Undecided picks leave Discover after this many days (they can come back later). */
   pendingExpiryDays: number
   topArtistsLimit: number
-  librarySeedRatio: number // 0-1: fraction of seed artists from Lidarr library
+  librarySeedRatio: number // 0-1: fraction of seed artists from the library
   webhookUrl?: string
   channels?: NotificationChannel[]
   digestCron?: string // cron string for the periodic digest webhook; absent/empty = disabled
-  lidarrPublicUrl?: string // browser-accessible Lidarr URL (may differ from API URL)
   autoApproveEnabled?: boolean
   autoApproveThreshold?: number // 0-1: minimum score to auto-approve
   autoApproveMonitorOption?: 'recommended' | 'all' | 'new' | 'none' // 'none' is legacy, treated as 'recommended'
@@ -970,8 +934,6 @@ export type Preferences = {
 export type ScoringWeights = Preferences['scoringWeights']
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  qualityProfileId: 1,
-  metadataProfileId: 1,
   scheduleCron: '0 0 * * 0',
   scoreThreshold: 0.5,
   scoringWeights: {
@@ -1032,9 +994,9 @@ export const libraryArtists = pgTable(
   {
     id: serial('id').primaryKey(),
     userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
-    // null = global config (Lidarr), non-null = per-user (Plex)
+    // null = global (the music folder), non-null = per-user (Plex)
     source: text('source').notNull(),
-    // 'lidarr' | 'plex'
+    // 'filesystem' | 'plex'
     sourceArtistId: text('source_artist_id').notNull(),
     name: text('name').notNull(),
     nameNormalized: text('name_normalized').notNull(),
@@ -1056,8 +1018,8 @@ export const libraryArtists = pgTable(
     ),
     dedupIdx: index('library_artists_dedup_idx').on(table.userId, table.mbid),
     nameIdx: index('library_artists_name_idx').on(table.userId, table.nameNormalized),
-    // Lidarr rows are shared (user_id null) and looked up by mbid / joined by
-    // source artist id without a user filter.
+    // Music-folder rows are shared (user_id null) and looked up by mbid /
+    // joined by source artist id without a user filter.
     sourceMbidIdx: index('library_artists_source_mbid_idx').on(table.source, table.mbid),
     sourceArtistIdx: index('library_artists_source_artist_idx').on(
       table.source,
@@ -1206,9 +1168,7 @@ export const trackAlbumResolutionCache = pgTable(
     trackName: text('track_name').notNull(),
     releaseGroupMbid: uuid('release_group_mbid'),
     // MusicBrainz artist MBID for the resolved release-group's credited
-    // artist -- lets a cache hit still look the artist up directly in Lidarr
-    // (see autoRequestMissingPlaylistTracks) instead of falling back to a
-    // fuzzy artist-name text search. Nullable: rows written before this
+    // artist. Nullable: rows written before this
     // column existed, and negative-cache rows (no resolvable release-group),
     // legitimately have no artist to record.
     artistMbid: uuid('artist_mbid'),
@@ -1360,7 +1320,7 @@ export const libraryTracks = pgTable(
     source: text('source'), // 'deezer' | 'soulseek' | 'youtube' | 'usenet' | 'scan'
     downloadId: integer('download_id').references(() => downloads.id, { onDelete: 'set null' }),
     fileMtime: timestamp('file_mtime', { withTimezone: true }),
-    // From the file's MusicBrainz tags (Lidarr/Picard/DJ Llama write them).
+    // From the file's MusicBrainz tags (Picard and DJ Llama write them).
     artistMbid: uuid('artist_mbid'),
     albumArtistMbid: uuid('album_artist_mbid'),
     releaseGroupMbid: uuid('release_group_mbid'),

@@ -512,21 +512,17 @@ function AppShell({ children, aiRequired }: { children: React.ReactNode; aiRequi
 // Inner app - only mounts after AuthGate has resolved auth
 function InnerApp() {
   const [setupComplete, setSetupComplete] = useState<boolean | null>(null)
-  // Live check (not just "did setup ever finish") -- Lidarr can't be
-  // toggled off like every other connection, so if it's ever unset post-setup
-  // the whole app gates behind fixing it rather than running with a broken
-  // core feature. Re-checked whenever the gate screen calls onRecheck (e.g.
-  // right after saving Lidarr in Settings).
-  const [lidarrGate, setLidarrGate] = useState<{ required: boolean; isAdmin: boolean } | null>(null)
-  // Recommendations-only gate (not app-wide like Lidarr) -- see AiRequiredRoute.
+  // Who's signed in (admin or not), from the live auth status; null until loaded.
+  const [access, setAccess] = useState<{ isAdmin: boolean } | null>(null)
+  // Recommendations-only gate -- see AiRequiredRoute.
   const [aiRequired, setAiRequired] = useState(false)
 
   const applyAuthStatus = useCallback((s: Awaited<ReturnType<typeof getAuthStatus>> | null) => {
-    setLidarrGate({ required: !!s?.lidarrRequired, isAdmin: !!s?.isAdmin })
+    setAccess({ isAdmin: !!s?.isAdmin })
     setAiRequired(!!s?.aiRequired)
   }, [])
 
-  const checkLidarrGate = useCallback(() => {
+  const recheckAuthStatus = useCallback(() => {
     getAuthStatus()
       .then(applyAuthStatus)
       .catch(() => applyAuthStatus(null))
@@ -552,7 +548,7 @@ function InnerApp() {
         <SetupWizard
           onComplete={() => {
             setSetupComplete(true)
-            checkLidarrGate()
+            recheckAuthStatus()
           }}
         />
         <Toaster theme="system" />
@@ -560,24 +556,7 @@ function InnerApp() {
     )
   }
 
-  if (lidarrGate === null) return <AppSplash />
-
-  if (lidarrGate.required) {
-    return (
-      <>
-        {lidarrGate.isAdmin ? (
-          <QueryClientProvider client={queryClient}>
-            <BrowserRouter>
-              <LidarrRequiredGate onLidarrConfigured={checkLidarrGate} />
-            </BrowserRouter>
-          </QueryClientProvider>
-        ) : (
-          <LidarrRequiredForMemberScreen />
-        )}
-        <Toaster theme="system" />
-      </>
-    )
-  }
+  if (access === null) return <AppSplash />
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -592,8 +571,8 @@ function InnerApp() {
                   element={
                     <AiRequiredRoute
                       aiRequired={aiRequired}
-                      isAdmin={lidarrGate.isAdmin}
-                      onRecheck={checkLidarrGate}
+                      isAdmin={access.isAdmin}
+                      onRecheck={recheckAuthStatus}
                     >
                       <DiscoverPage />
                     </AiRequiredRoute>
@@ -641,54 +620,8 @@ function InnerApp() {
   )
 }
 
-// Shown to the admin instead of the normal app whenever Lidarr isn't
-// configured -- Settings itself (already gated so Save is disabled until a
-// connection test passes, see settings.tsx) is the only thing rendered, no
-// nav/other routes reachable. "Continue" is an explicit re-check rather than
-// polling, since the natural flow is: fill in Lidarr, test, save, then move on.
-function LidarrRequiredGate({ onLidarrConfigured }: { onLidarrConfigured: () => void }) {
-  return (
-    <div className="min-h-screen bg-bg">
-      <div className="sticky top-0 z-20 border-b border-border bg-surface px-6 py-4 flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <p className="text-sm font-semibold text-text">Lidarr Connection Required</p>
-          <p className="text-xs text-muted mt-0.5">
-            Connect and test Lidarr below, save, then continue.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onLidarrConfigured}
-          className="px-3 py-1.5 bg-accent text-accent-fg rounded text-sm font-medium hover:opacity-90 transition-opacity shrink-0"
-        >
-          Continue
-        </button>
-      </div>
-      <Suspense fallback={null}>
-        <SettingsPage />
-      </Suspense>
-    </div>
-  )
-}
-
-// Shown to a non-admin member if Lidarr is somehow unset -- they can't fix
-// this themselves (Lidarr is admin-only in Settings), so this just explains
-// the situation rather than showing a broken/half-working app.
-function LidarrRequiredForMemberScreen() {
-  return (
-    <div className="min-h-screen bg-bg flex items-center justify-center p-4">
-      <div className="max-w-sm text-center space-y-2">
-        <p className="text-sm font-medium text-text">Lidarr Connection Required</p>
-        <p className="text-sm text-muted">
-          DJ Llama isn't fully set up yet. Ask your admin to finish connecting Lidarr in Settings.
-        </p>
-      </div>
-    </div>
-  )
-}
-
-// Route-level gate for Recommendations (/discover, /discover/modes) -- unlike
-// Lidarr this only blocks one feature, not the whole app, since Plex-history
+// Route-level gate for Recommendations (/discover, /discover/modes) -- this
+// only blocks one feature, not the whole app, since Plex-history
 // recommendations genuinely need AI to turn raw signal into curated,
 // album-level suggestions (see the pipeline orchestrator). An admin sees an
 // inline path to fix it without leaving the page; a member sees an

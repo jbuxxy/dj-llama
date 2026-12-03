@@ -136,12 +136,13 @@ describe('envSettingsOverrides', () => {
   })
 
   it('includes set env vars in overrides', async () => {
-    setEnv({ LIDARR_URL: 'http://lidarr:8686', AI_PROVIDER: 'openai' })
+    setEnv({ AI_PROVIDER: 'openai', LIDARR_URL: 'http://lidarr:8686' })
     const { envSettingsOverrides } = await import('@/config/env')
     const overrides = envSettingsOverrides()
-    expect(overrides.lidarrUrl).toBe('http://lidarr:8686')
     expect(overrides.aiProvider).toBe('openai')
-    expect(overrides).not.toHaveProperty('lidarrApiKey')
+    expect(overrides).not.toHaveProperty('aiApiKey')
+    // Lidarr is gone: its old env vars are ignored.
+    expect(overrides).not.toHaveProperty('lidarrUrl')
   })
 })
 
@@ -197,17 +198,6 @@ describe('canAutoSetup', () => {
 
   it('returns true when AI vars are set', async () => {
     setEnv({
-      LIDARR_URL: 'http://lidarr:8686',
-      LIDARR_API_KEY: 'key',
-      AI_PROVIDER: 'openai',
-      AI_MODEL: 'gpt-4o-mini',
-    })
-    const { canAutoSetup } = await import('@/config/env')
-    expect(canAutoSetup()).toBe(true)
-  })
-
-  it('returns true when Lidarr is missing but AI is set', async () => {
-    setEnv({
       AI_PROVIDER: 'openai',
       AI_MODEL: 'gpt-4o-mini',
     })
@@ -217,8 +207,7 @@ describe('canAutoSetup', () => {
 
   it('returns false when AI vars are missing', async () => {
     setEnv({
-      LIDARR_URL: 'http://lidarr:8686',
-      LIDARR_API_KEY: 'key',
+      AI_PROVIDER: 'openai',
     })
     const { canAutoSetup } = await import('@/config/env')
     expect(canAutoSetup()).toBe(false)

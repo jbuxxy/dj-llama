@@ -33,7 +33,7 @@ const KIND_ICON: Record<ActivityKind, typeof Activity> = {
   library_sync: Library,
   artist_rescan: Disc3,
   playlist: ListMusic,
-  lidarr_dispatch: Send,
+  request_dispatch: Send,
   retry_failed: RotateCcw,
   bulk_action: ListChecks,
   taste_profile: Fingerprint,

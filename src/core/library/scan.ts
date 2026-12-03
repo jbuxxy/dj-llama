@@ -10,9 +10,9 @@ import { libraryTracks } from '@/db/schema'
 
 // What's actually in the music folder, read from the files themselves:
 // one library_tracks row per audio file, refreshed only when a file's
-// modification time changes. Lidarr, Picard and DJ Llama all write
-// MusicBrainz ids into the tags, so albums keep their release-group ids
-// without asking Lidarr (see sources/filesystem.ts).
+// modification time changes. Picard and DJ Llama write MusicBrainz ids
+// into the tags, so albums keep their release-group ids (see
+// sources/filesystem.ts).
 
 const AUDIO = /\.(mp3|flac|m4a|aac|ogg|opus|wav|alac|aiff?|wma|ape|wv)$/i
 const PROBE_CONCURRENCY = 6

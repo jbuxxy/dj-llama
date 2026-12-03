@@ -117,21 +117,20 @@ export function recommendationRoutes(deps: AppDependencies) {
 
   // Fire-and-forget, admin-facing only (mirrors requests.ts's notifyRequestEvent).
   // Only called when a dispatch to a target was actually attempted (status is
-  // 'added_to_lidarr' or 'add_failed') -- an approve with no actionable targets
+  // 'added' or 'add_failed') -- an approve with no actionable targets
   // never reaches a real target, so it stays silent rather than notifying about
   // nothing having happened.
   async function notifyRecommendationApproved(
     rec: { id: number; kind: string; artist: { name: string; imageUrl: string | null } },
     subjectTitle: string | undefined,
-    status: 'added_to_lidarr' | 'add_failed',
+    status: 'added' | 'add_failed',
   ): Promise<void> {
     const settings = await deps.getSettings()
     const prefs = mergePreferences(settings?.preferences)
     const channels = decryptChannelSecrets(prefs.channels ?? [])
     if (channels.length === 0) return
 
-    const dispatchStatus: 'dispatched' | 'failed' =
-      status === 'added_to_lidarr' ? 'dispatched' : 'failed'
+    const dispatchStatus: 'dispatched' | 'failed' = status === 'added' ? 'dispatched' : 'failed'
     const label = subjectTitle ? `${rec.artist.name} — ${subjectTitle}` : rec.artist.name
 
     dispatch(channels, 'recommendation_approved', {
@@ -143,8 +142,8 @@ export function recommendationRoutes(deps: AppDependencies) {
       status: dispatchStatus,
       message:
         dispatchStatus === 'failed'
-          ? `${label} was approved but dispatch to Lidarr failed.`
-          : `${label} was approved and sent to Lidarr.`,
+          ? `${label} was approved but couldn't be queued for download.`
+          : `${label} was approved and queued for download.`,
       timestamp: new Date().toISOString(),
     })
       .then(logDispatchFailures)
@@ -271,17 +270,8 @@ export function recommendationRoutes(deps: AppDependencies) {
     async (c) => {
       const { id } = c.req.valid('param')
       const body = c.req.valid('json')
-      const {
-        status,
-        monitorOption,
-        selectedAlbumIds,
-        targetId,
-        qualityProfileId: qpOverride,
-        metadataProfileId: mpOverride,
-        rootFolderId: rfOverride,
-        expandToDiscography,
-        confirmed,
-      } = body
+      const { status, monitorOption, selectedAlbumIds, targetId, expandToDiscography, confirmed } =
+        body
 
       if (status === 'approved') {
         const loaded = await loadOwnedRecommendation(c, id)
@@ -359,19 +349,6 @@ export function recommendationRoutes(deps: AppDependencies) {
           return apiError(c, 400, `Target does not support artist approval: ${targetId}`)
         }
 
-        // Pre-warm SkyHook if any Lidarr target exists
-        if (
-          deps.skyhookWarmer &&
-          rec.artist?.mbid &&
-          effectiveTargets.some((t) => t.type === 'lidarr')
-        ) {
-          try {
-            await deps.skyhookWarmer.warm(rec.artist.mbid)
-          } catch {
-            // Best-effort
-          }
-        }
-
         // Album recs resolve the target album via releaseGroupMbid and ignore
         // selectedAlbumIds entirely, so skip the popular/selected resolution
         // (which hits Spotify/MusicBrainz and can 400 when Spotify is unset).
@@ -393,9 +370,6 @@ export function recommendationRoutes(deps: AppDependencies) {
             {
               monitorOption: isAlbumRec ? undefined : ((monitorOption ?? 'none') as MonitorOption),
               selectedAlbumIds: isAlbumRec ? undefined : selectedAlbumIds,
-              qualityProfileId: qpOverride,
-              metadataProfileId: mpOverride,
-              rootFolderId: rfOverride,
             },
           )
         } catch (err) {
@@ -428,7 +402,6 @@ export function recommendationRoutes(deps: AppDependencies) {
         const priorActions =
           (rec.targetActions as Record<string, { status?: string } | null> | null) ?? {}
         const mergedActions = { ...priorActions, ...result.targetActions }
-        const lidarrArtistId = result.lidarrArtistId ?? rec.lidarrArtistId ?? undefined
         // Only re-derive across the merged map when retrying a rec that already
         // had outcomes; a first approve keeps this attempt's own status (which
         // also covers the no-actionable-targets "approved" special case).
@@ -438,11 +411,10 @@ export function recommendationRoutes(deps: AppDependencies) {
             : result.status
 
         const extra: Record<string, unknown> = { targetActions: mergedActions }
-        if (lidarrArtistId) extra.lidarrArtistId = lidarrArtistId
-        if (result.lidarrError) extra.lidarrError = result.lidarrError
+        if (result.dispatchError) extra.dispatchError = result.dispatchError
 
         await deps.updateRecommendationStatus(id, finalStatus, extra)
-        if (finalStatus === 'added_to_lidarr' || finalStatus === 'add_failed') {
+        if (finalStatus === 'added' || finalStatus === 'add_failed') {
           void notifyRecommendationApproved(
             rec,
             rec.kind === 'album' ? (rec.recommendedReleaseGroupTitle ?? undefined) : undefined,
@@ -455,7 +427,7 @@ export function recommendationRoutes(deps: AppDependencies) {
           status: finalStatus,
           targetActions: mergedActions,
           targetSummary: summarizeTargetActions(result.targetActions, targetsById),
-          ...(result.lidarrError ? { lidarrError: result.lidarrError } : {}),
+          ...(result.dispatchError ? { dispatchError: result.dispatchError } : {}),
         })
       }
 
@@ -492,16 +464,7 @@ export function recommendationRoutes(deps: AppDependencies) {
   )
 
   router.post('/api/v1/recommendations/bulk', zJson(bulkRecommendationSchema), async (c) => {
-    const {
-      ids,
-      action,
-      targetId,
-      qualityProfileId: qpOverride,
-      metadataProfileId: mpOverride,
-      rootFolderId: rfOverride,
-      reason,
-      permanent,
-    } = c.req.valid('json')
+    const { ids, action, targetId, reason, permanent } = c.req.valid('json')
 
     const userId = c.get('userId')
 
@@ -543,13 +506,9 @@ export function recommendationRoutes(deps: AppDependencies) {
       return apiError(c, 400, `Target does not support artist approval: ${targetId}`)
     }
 
-    const addOptions = await buildAddOptions(deps, userId, undefined, {
-      qualityProfileId: qpOverride,
-      metadataProfileId: mpOverride,
-      rootFolderId: rfOverride,
-    })
+    const addOptions = await buildAddOptions(deps, userId, undefined, {})
 
-    // Each item goes through the serialized Lidarr write path, so a big batch
+    // Each item is looked up in the catalog and queued, so a big batch
     // takes a while -- show it moving item by item (header + live toast).
     const activity =
       userId && ids.length > 1
@@ -616,14 +575,13 @@ export function recommendationRoutes(deps: AppDependencies) {
         )
 
         const extra: Record<string, unknown> = { targetActions: result.targetActions }
-        if (result.lidarrArtistId) extra.lidarrArtistId = result.lidarrArtistId
-        if (result.lidarrError) extra.lidarrError = result.lidarrError
+        if (result.dispatchError) extra.dispatchError = result.dispatchError
         await deps.updateRecommendationStatus(id, result.status, extra)
         results.push({ id, status: result.status })
         activity?.update({ current: results.length, message: `Sent ${rec.artist.name}` })
         // One notification per approved item, same as the single-approve route --
         // a large "Approve All Above X%" batch will fan out into that many pings.
-        if (result.status === 'added_to_lidarr' || result.status === 'add_failed') {
+        if (result.status === 'added' || result.status === 'add_failed') {
           void notifyRecommendationApproved(
             rec,
             rec.kind === 'album' ? (rec.recommendedReleaseGroupTitle ?? undefined) : undefined,

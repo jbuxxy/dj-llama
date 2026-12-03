@@ -40,7 +40,7 @@ export async function getPlaylistCollages(
   )
   if (artistKeys.length === 0) return result
 
-  // Lidarr-synced library rows are shared (userId null); Plex rows are per user.
+  // Music-folder library rows are shared (userId null); Plex rows are per user.
   const albums = await db
     .select({
       artist: libraryArtists.nameNormalized,

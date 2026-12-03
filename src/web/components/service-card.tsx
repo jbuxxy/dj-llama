@@ -18,7 +18,7 @@ export type ServiceCardProps = {
    * off is expected to clear the underlying connection (see each card's
    * onEnabledChange handler) -- off always means fully hidden (no status, no
    * chevron, nothing to expand). Omit entirely for a connection that's
-   * always-on / required and can't be disabled from here (e.g. Lidarr).
+   * always-on / required and can't be disabled from here.
    */
   enabled?: boolean
   onEnabledChange?: (enabled: boolean) => void
@@ -90,7 +90,7 @@ function StatusIndicator({ status }: { status: ServiceStatus }) {
 // Every card follows one of two header shapes: an enable/disable toggle (for
 // optional services -- off means genuinely disconnected, not just hidden), or
 // a plain "Connected *" status + chevron (for always-on/required services
-// with nothing to disable, e.g. Lidarr). Either way, the body's open/closed
+// with nothing to disable). Either way, the body's open/closed
 // state is independent of "enabled" and always starts collapsed -- a
 // service being connected is not a reason to dump its whole form open on
 // every page load. The one exception: flipping an optional service's toggle

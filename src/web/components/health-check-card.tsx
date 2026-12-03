@@ -1,20 +1,14 @@
-import { AudioWaveform, CircleAlert, Music, SearchX, Tag } from 'lucide-react'
+import { AudioWaveform, CircleAlert } from 'lucide-react'
 import { useState } from 'react'
 import type { HealthCheckItem, HealthCheckResult } from '../lib/api'
 import { Button } from './ui/button'
 
 const FIX_HINT_KEYS: Record<string, string> = {
-  'missing-albums': 'Triggers an album search in Lidarr for each affected artist',
-  'genre-gaps': 'Triggers a metadata refresh in Lidarr to fetch genre tags',
-  'unsearched-requests': 'Monitors each album and its artist in Lidarr, then searches for it',
   'failed-downloads': 'Tries each one again from the start, on every source',
   'fake-lossless': 'Looks for a genuine copy of each file to replace it with',
 }
 
 const CHECK_ICONS: Record<string, React.ReactNode> = {
-  'missing-albums': <Music size={16} className="text-muted shrink-0" />,
-  'genre-gaps': <Tag size={16} className="text-muted shrink-0" />,
-  'unsearched-requests': <SearchX size={16} className="text-muted shrink-0" />,
   'failed-downloads': <CircleAlert size={16} className="text-muted shrink-0" />,
   'fake-lossless': <AudioWaveform size={16} className="text-muted shrink-0" />,
 }
@@ -56,12 +50,11 @@ type Props = {
   check: HealthCheckResult
   onFix: (checkId: string) => void
   fixing: boolean
-  lidarrBaseUrl?: string | null
 }
 
 const PREVIEW_COUNT = 5
 
-export function HealthCheckCard({ check, onFix, fixing, lidarrBaseUrl }: Props) {
+export function HealthCheckCard({ check, onFix, fixing }: Props) {
   const [expanded, setExpanded] = useState(false)
 
   const visibleItems: HealthCheckItem[] = expanded
@@ -101,19 +94,7 @@ export function HealthCheckCard({ check, onFix, fixing, lidarrBaseUrl }: Props) 
               key={`${item.mbid}-${item.artistId}-${item.downloadId ?? ''}-${item.trackId ?? ''}`}
               className="flex items-center justify-between gap-2 px-3 py-2"
             >
-              {lidarrBaseUrl && item.mbid ? (
-                <a
-                  href={`${lidarrBaseUrl.replace(/\/$/, '')}/artist/${item.mbid}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-medium text-accent underline truncate"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {item.artistName}
-                </a>
-              ) : (
-                <span className="font-medium text-text truncate">{item.artistName}</span>
-              )}
+              <span className="font-medium text-text truncate">{item.artistName}</span>
               <span className="text-muted text-right shrink-0 max-w-[55%] truncate">
                 {item.detail}
               </span>

@@ -8,10 +8,6 @@ export type SettingsRow = typeof settings.$inferSelect
 type SettingsPartial = Partial<Omit<SettingsRow, 'id' | 'createdAt' | 'updatedAt'>>
 
 export type SetupConfig = {
-  lidarrUrl?: string
-  lidarrApiKey?: string
-  skipTlsVerify?: boolean
-  lidarrEnabled?: boolean
   downloaderEnabled?: boolean
   aiProvider?: string
   aiApiKey?: string
@@ -20,7 +16,7 @@ export type SetupConfig = {
   preferences?: Preferences
 }
 
-// getSettings() runs several times per request (route handlers, Lidarr client
+// getSettings() runs several times per request (route handlers, client
 // factories, notifications) and each call re-decrypts every secret column, so
 // memoize the merged+decrypted row per Database handle for a few seconds. All
 // writes in this file invalidate it; anything else that rewrites the settings
@@ -36,27 +32,9 @@ export function invalidateSettingsCache(db: Database): void {
   setupCompleteCache.delete(db)
 }
 
-/**
- * The settings row. While Lidarr is switched off its URL and key read as
- * unset, so every Lidarr feature (all of which check "is Lidarr
- * configured?") stays quiet; the stored values are untouched. Only the
- * Settings screen and its save/test paths pass includeDisabledLidarr.
- */
-export async function getSettings(
-  db: Database,
-  opts?: { includeDisabledLidarr?: boolean },
-): Promise<SettingsRow | null> {
-  const row = await getCachedSettings(db)
-  if (row && row.lidarrEnabled === false && !opts?.includeDisabledLidarr) {
-    row.lidarrUrl = null
-    row.lidarrApiKey = null
-  }
-  return row
-}
-
-/** Whether Lidarr is the download engine in use: switched on and connected. */
-export function isLidarrActive(row: SettingsRow | null | undefined): boolean {
-  return !!row && row.lidarrEnabled !== false && !!row.lidarrUrl && !!row.lidarrApiKey
+/** The settings row (secrets decrypted, env fallbacks merged). */
+export function getSettings(db: Database): Promise<SettingsRow | null> {
+  return getCachedSettings(db)
 }
 
 async function getCachedSettings(db: Database): Promise<SettingsRow | null> {
@@ -98,7 +76,7 @@ export async function updateSettings(db: Database, partial: SettingsPartial): Pr
   const encrypted = encryptFields(partial, SENSITIVE_SETTINGS)
   invalidateSettingsCache(db)
   // Upsert, not a plain UPDATE: the settings row doesn't exist until
-  // something first creates it (e.g. completeSetup()'s Lidarr/AI wizard).
+  // something first creates it (e.g. completeSetup()'s wizard).
   // Plex login can legitimately run before that wizard, so a plain
   // `.update().where(id=1)` would silently affect zero rows and lose
   // whatever it was trying to persist -- this bit us for real, wiping

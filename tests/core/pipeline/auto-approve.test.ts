@@ -11,13 +11,13 @@ function makeDeps(overrides: Partial<AutoApproveDeps> = {}): AutoApproveDeps {
     ]),
     getEnabledTargets: vi.fn().mockResolvedValue([
       {
-        id: 'lidarr-1',
-        name: 'Lidarr',
-        type: 'lidarr',
+        id: 'downloader-builtin',
+        name: 'Built-in Downloader',
+        type: 'downloader',
         capabilities: ['addArtist'],
         addArtist: vi.fn().mockResolvedValue({
           success: true,
-          targetType: 'lidarr',
+          targetType: 'downloader',
           targetId: 1,
           externalId: 99,
         }),
@@ -37,9 +37,6 @@ describe('autoApprove()', () => {
       {
         threshold: 0.7,
         monitorOption: 'all',
-        qualityProfileId: 1,
-        metadataProfileId: 1,
-        rootFolderId: 1,
       },
       deps,
     )
@@ -51,7 +48,7 @@ describe('autoApprove()', () => {
     expect(target.addArtist).toHaveBeenCalledTimes(1)
     expect(target.addArtist).toHaveBeenCalledWith(
       { mbid: 'mbid-1', name: 'Artist A' },
-      expect.objectContaining({ monitorOption: 'all', qualityProfileId: 1 }),
+      expect.objectContaining({ monitorOption: 'all' }),
     )
   })
 
@@ -68,9 +65,6 @@ describe('autoApprove()', () => {
       {
         threshold: 0.5,
         monitorOption: 'all',
-        qualityProfileId: 1,
-        metadataProfileId: 1,
-        rootFolderId: 1,
       },
       deps,
     )
@@ -86,9 +80,6 @@ describe('autoApprove()', () => {
       {
         threshold: 0.5,
         monitorOption: 'all',
-        qualityProfileId: 1,
-        metadataProfileId: 1,
-        rootFolderId: 1,
       },
       deps,
     )
@@ -103,16 +94,21 @@ describe('autoApprove()', () => {
 
   it('continues on individual target failure', async () => {
     const failTarget = {
-      id: 'lidarr-1',
-      name: 'Lidarr',
-      type: 'lidarr' as const,
+      id: 'downloader-builtin',
+      name: 'Built-in Downloader',
+      type: 'downloader' as const,
       capabilities: ['addArtist' as const],
       addArtist: vi
         .fn()
-        .mockResolvedValueOnce({ success: true, targetType: 'lidarr', targetId: 1, externalId: 10 })
+        .mockResolvedValueOnce({
+          success: true,
+          targetType: 'downloader',
+          targetId: 1,
+          externalId: 10,
+        })
         .mockResolvedValueOnce({
           success: false,
-          targetType: 'lidarr',
+          targetType: 'downloader',
           targetId: 1,
           error: 'Already exists',
         }),
@@ -130,9 +126,6 @@ describe('autoApprove()', () => {
       {
         threshold: 0.5,
         monitorOption: 'all',
-        qualityProfileId: 1,
-        metadataProfileId: 1,
-        rootFolderId: 1,
       },
       deps,
     )
@@ -140,17 +133,17 @@ describe('autoApprove()', () => {
     expect(result.failed).toBe(1)
   })
 
-  it('marks add_failed when Lidarr target exists but addArtist failed', async () => {
+  it('marks add_failed when the downloader target failed', async () => {
     const deps = makeDeps({
       getEnabledTargets: vi.fn().mockResolvedValue([
         {
-          id: 'lidarr-1',
-          name: 'Lidarr',
-          type: 'lidarr',
+          id: 'downloader-builtin',
+          name: 'Built-in Downloader',
+          type: 'downloader',
           capabilities: ['addArtist'],
           addArtist: vi.fn().mockResolvedValue({
             success: false,
-            targetType: 'lidarr',
+            targetType: 'downloader',
             targetId: 1,
             error: 'connection refused',
           }),
@@ -168,9 +161,6 @@ describe('autoApprove()', () => {
       {
         threshold: 0.5,
         monitorOption: 'all',
-        qualityProfileId: 1,
-        metadataProfileId: 1,
-        rootFolderId: 1,
       },
       deps,
     )
@@ -179,26 +169,26 @@ describe('autoApprove()', () => {
     expect(deps.updateRecommendationStatus).toHaveBeenCalledWith(
       1,
       'add_failed',
-      expect.objectContaining({ lidarrError: 'connection refused' }),
+      expect.objectContaining({ dispatchError: 'connection refused' }),
     )
   })
 
-  it('sets added_to_lidarr only when the Lidarr target actually succeeded', async () => {
-    // Regression guard: prior code keyed final status off `hasLidarr` (target presence),
-    // so a succeeding non-Lidarr target alongside a failing Lidarr target could yield
-    // `added_to_lidarr`. With Lidarr failing, the status must NOT be `added_to_lidarr`.
+  it('sets added only when the downloader actually succeeded', async () => {
+    // Regression guard: final status follows the library target's outcome, so a
+    // succeeding non-library target alongside a failing downloader must not
+    // yield `added`.
     const deps = makeDeps({
       getEnabledTargets: vi.fn().mockResolvedValue([
         {
-          id: 'lidarr-1',
-          name: 'Lidarr',
-          type: 'lidarr',
+          id: 'downloader-builtin',
+          name: 'Built-in Downloader',
+          type: 'downloader',
           capabilities: ['addArtist'],
           addArtist: vi.fn().mockResolvedValue({
             success: false,
-            targetType: 'lidarr',
+            targetType: 'downloader',
             targetId: 1,
-            error: 'lidarr down',
+            error: 'downloader down',
           }),
           testConnection: vi.fn(),
         },
@@ -227,23 +217,20 @@ describe('autoApprove()', () => {
       {
         threshold: 0.5,
         monitorOption: 'all',
-        qualityProfileId: 1,
-        metadataProfileId: 1,
-        rootFolderId: 1,
       },
       deps,
     )
-    // Lidarr is authoritative: if its add failed, status must NOT be added_to_lidarr
+    // The downloader is authoritative: if it failed, status must NOT be added
     // even when a secondary target succeeded. Caller treats this as a failure.
     const mock = deps.updateRecommendationStatus as ReturnType<typeof vi.fn>
     const firstCall = mock.mock.calls[0]
     if (!firstCall) throw new Error('expected updateRecommendationStatus to be called')
     const finalStatus = firstCall[1]
-    expect(finalStatus).not.toBe('added_to_lidarr')
+    expect(finalStatus).not.toBe('added')
     expect(finalStatus).toBe('add_failed')
   })
 
-  it('uses approved status when no Lidarr target is configured', async () => {
+  it('uses approved status when no downloader target is configured', async () => {
     const deps = makeDeps({
       getEnabledTargets: vi.fn().mockResolvedValue([
         {
@@ -271,9 +258,6 @@ describe('autoApprove()', () => {
       {
         threshold: 0.5,
         monitorOption: 'all',
-        qualityProfileId: 1,
-        metadataProfileId: 1,
-        rootFolderId: 1,
       },
       deps,
     )
@@ -285,16 +269,14 @@ describe('autoApprove()', () => {
     const config = {
       threshold: 0.7,
       monitorOption: 'recommended' as const,
-      qualityProfileId: 1,
-      metadataProfileId: 1,
     }
-    const albumResult = { success: true, targetType: 'lidarr', targetId: 1, externalId: 555 }
+    const albumResult = { success: true, targetType: 'downloader', targetId: 1, externalId: 555 }
 
     function makeAlbumTarget() {
       return {
-        id: 'lidarr-1',
-        name: 'Lidarr',
-        type: 'lidarr' as const,
+        id: 'downloader-builtin',
+        name: 'Built-in Downloader',
+        type: 'downloader' as const,
         capabilities: ['addArtist', 'addAlbum'] as const,
         addArtist: vi.fn().mockResolvedValue({ ...albumResult, externalId: 99 }),
         addAlbum: vi.fn().mockResolvedValue(albumResult),
@@ -325,12 +307,7 @@ describe('autoApprove()', () => {
         { artistMbid: 'mbid-1', artistName: 'Artist A', releaseGroupMbid: 'rg-1' },
         expect.objectContaining({ monitorOption: 'none', recommendationId: 1 }),
       )
-      // Album id must not be stored as the Lidarr artist id.
-      expect(deps.updateRecommendationStatus).toHaveBeenCalledWith(
-        1,
-        'added_to_lidarr',
-        expect.not.objectContaining({ lidarrArtistId: expect.anything() }),
-      )
+      expect(deps.updateRecommendationStatus).toHaveBeenCalledWith(1, 'added', expect.any(Object))
     })
 
     it('falls back to an unmonitored artist add when the rec has no album', async () => {

@@ -405,10 +405,10 @@ export function createDownloaderService(deps: {
     downloader,
     catalog,
     interactiveCatalog,
-    /** Request target used instead of Lidarr while the downloader is on. */
+    /** The request target: album and artist requests go here while the downloader is on. */
     target,
 
-    /** True when missing songs should go to the built-in downloader instead of Lidarr. */
+    /** True while the downloader is switched on (Settings > Downloader). */
     async isEnabled(): Promise<boolean> {
       const s = await settings()
       return Boolean(s?.downloaderEnabled && s.musicRootPath)

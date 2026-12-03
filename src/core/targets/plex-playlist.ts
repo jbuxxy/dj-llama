@@ -156,7 +156,7 @@ function createPlexHelpers(config: PlexPlaylistConfig) {
   // Distinguishes a genuine "not in the library" miss from a Plex API
   // error/timeout -- both used to collapse into the same `null`, so a flaky
   // Plex request looked identical to a track that truly isn't there, and
-  // callers had no way to tell "needs a Lidarr request" apart from "just
+  // callers had no way to tell "needs a download" apart from "just
   // retry the sync." See playlist_missing_tracks.reason.
   function describeCandidates(
     candidates: Array<{ title: string; artists: string[]; album?: string }>,

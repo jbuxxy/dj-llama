@@ -35,8 +35,6 @@ import { store } from './store'
 import { buildTrackTasteProfile } from './track-taste'
 
 export interface PipelineSettings {
-  lidarrUrl: string | null
-  lidarrApiKey: string | null
   // Server-owner token -- required to read any managed/shared user's Plex
   // watch history (see the Plex registration block below); the regular
   // per-user plexToken can't see it, even for that user's own plays.
@@ -173,7 +171,6 @@ export class PipelineOrchestrator extends EventEmitter {
               mbid,
               name,
               audiodbClient,
-              null,
               real ? fanartClient : null,
               real ? musicinfoClient : null,
             )
@@ -721,9 +718,6 @@ export class PipelineOrchestrator extends EventEmitter {
           // Only ever the one recommended album: whole discographies and
           // follows are a deliberate, confirmed choice, never automatic.
           monitorOption: 'recommended' as const,
-          qualityProfileId: prefs.qualityProfileId,
-          metadataProfileId: prefs.metadataProfileId,
-          rootFolderId: prefs.rootFolderId,
         }
         this.emit('progress', {
           stage: 'store',

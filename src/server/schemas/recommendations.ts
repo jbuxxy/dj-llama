@@ -26,9 +26,6 @@ export const updateRecommendationSchema = z.object({
   expandToDiscography: z.boolean().optional(),
   // An admin's whole-discography / follow approval is only fetched once confirmed.
   confirmed: z.boolean().optional(),
-  qualityProfileId: z.number().int().optional(),
-  metadataProfileId: z.number().int().optional(),
-  rootFolderId: z.number().int().optional(),
   // Reject-only fields. Strict refinement applied via rejectStatusSchema below.
   reason: z.enum(REJECTION_REASONS).optional(),
   reasonText: z.string().max(400).optional(),
@@ -39,9 +36,6 @@ export const bulkRecommendationSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1).max(MAX_BULK_IDS),
   action: z.enum(['approve', 'reject', 'delete']),
   targetId: z.string().optional(),
-  qualityProfileId: z.number().int().optional(),
-  metadataProfileId: z.number().int().optional(),
-  rootFolderId: z.number().int().optional(),
   // Reject-only: apply one shared reason (and optional permanent block) across
   // every selected id. Omitted => the existing reason-less fast path.
   reason: z.enum(REJECTION_REASONS).nullish(),

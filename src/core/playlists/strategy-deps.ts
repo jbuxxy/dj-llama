@@ -1,6 +1,5 @@
-import { and, desc, eq, gte, inArray, isNull, lt, or } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { envConfig } from '@/config/env'
-import { createLidarrClient } from '@/core/clients/lidarr'
 import { normalizeArtistName } from '@/core/library/normalize'
 import { analyze } from '@/core/pipeline/analyze'
 import { collectLikedTracks, collectRecentPlays } from '@/core/pipeline/collect-tracks'
@@ -30,10 +29,10 @@ import {
   TRACKS_PER_ARTIST,
 } from './strategies/types'
 
-const APPROVED_STATUSES = ['approved', 'added_to_lidarr']
+const APPROVED_STATUSES = ['approved', 'added']
 
 // Candidate pool sent to the model is capped so the prompt stays bounded
-// regardless of how large a user's Lidarr library or recommendation history
+// regardless of how large the library or a user's recommendation history
 // gets.
 const MAX_CANDIDATE_POOL = 150
 
@@ -66,45 +65,29 @@ export function buildStrategyDeps(
 
   async function buildCandidatePool(): Promise<StrategyArtist[]> {
     const approved = await getApprovedArtistsPool(MAX_CANDIDATE_POOL)
-    const settings = await getSettings(db)
 
     const byName = new Map<string, StrategyArtist>()
     for (const a of approved) byName.set(a.name.toLowerCase(), a)
 
-    if (settings?.lidarrUrl && settings?.lidarrApiKey) {
-      try {
-        const lidarr = createLidarrClient(
-          settings.lidarrUrl,
-          settings.lidarrApiKey,
-          settings.skipTlsVerify ?? false,
-        )
-        const libraryArtists = await lidarr.getArtists()
-        // Shuffle before truncating -- a library can run into the
-        // thousands, and Lidarr always returns them in the same order, so a
-        // plain slice would show the AI (and every generation) the exact
-        // same few hundred artists and silently ignore the rest.
-        for (let i = libraryArtists.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1))
-          const tmp = libraryArtists[i]
-          const swap = libraryArtists[j]
-          if (tmp === undefined || swap === undefined) continue
-          libraryArtists[i] = swap
-          libraryArtists[j] = tmp
+    if (byName.size < MAX_CANDIDATE_POOL) {
+      // A random sample of the shared library (the music folder) -- a plain
+      // slice would show the AI the same few hundred artists every time.
+      const owned = await db
+        .select({
+          name: libraryArtists.name,
+          mbid: libraryArtists.mbid,
+          genres: libraryArtists.genres,
+        })
+        .from(libraryArtists)
+        .where(isNull(libraryArtists.userId))
+        .orderBy(sql`random()`)
+        .limit(MAX_CANDIDATE_POOL)
+      for (const a of owned) {
+        if (byName.size >= MAX_CANDIDATE_POOL) break
+        const key = a.name.toLowerCase()
+        if (!byName.has(key)) {
+          byName.set(key, { name: a.name, mbid: a.mbid ?? '', score: 0, genres: a.genres ?? [] })
         }
-        for (const a of libraryArtists) {
-          if (byName.size >= MAX_CANDIDATE_POOL) break
-          const key = a.artistName.toLowerCase()
-          if (!byName.has(key)) {
-            byName.set(key, {
-              name: a.artistName,
-              mbid: a.foreignArtistId,
-              score: 0,
-              genres: a.genres ?? [],
-            })
-          }
-        }
-      } catch {
-        // Lidarr unavailable - fall back to whatever approved artists we have
       }
     }
 

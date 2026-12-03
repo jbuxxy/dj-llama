@@ -41,7 +41,7 @@ describe('buildStrategyDeps -- selectAlbumsWithAi', () => {
   }) {
     await db.insert(libraryArtists).values({
       userId,
-      source: 'lidarr',
+      source: 'filesystem',
       sourceArtistId: opts.artistMbid,
       name: opts.artistName,
       nameNormalized: opts.artistName.toLowerCase(),
@@ -50,7 +50,7 @@ describe('buildStrategyDeps -- selectAlbumsWithAi', () => {
     })
     await db.insert(libraryAlbums).values({
       userId,
-      source: 'lidarr',
+      source: 'filesystem',
       sourceAlbumId: randomUUID(),
       sourceArtistId: opts.artistMbid,
       title: opts.albumTitle,

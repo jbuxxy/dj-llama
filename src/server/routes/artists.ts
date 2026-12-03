@@ -1,12 +1,9 @@
 import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { TtlCache } from '@/core/cache/ttl-cache'
 import { artistTopSongs } from '@/core/catalog/browse'
 import { createDeezerClient } from '@/core/clients/deezer'
-import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { getAlbumTracksRankedByPopularity } from '@/core/clients/spotify'
 import { createWikidataClient } from '@/core/clients/wikidata'
-import { isValidMbid } from '@/core/validation'
 import type { TopTrack, TopTracksCache } from '@/db/schema'
 import { artists } from '@/db/schema'
 import type { AppDependencies } from '@/server'
@@ -19,10 +16,6 @@ const ENRICHMENT_NEG_TTL_MS = 24 * 60 * 60 * 1000
 
 export function artistRoutes(deps: AppDependencies) {
   const router = new Hono()
-  const releaseGroupCache = new TtlCache<Awaited<ReturnType<typeof mb.getReleaseGroups>>>(
-    6 * 60 * 60 * 1000,
-    1000,
-  )
   // Deezer artist search results (including "no unambiguous match") per artist
   // row, so revisiting a card doesn't repeat the search. Bounded so a long-lived
   // process doesn't grow without limit.
@@ -37,7 +30,6 @@ export function artistRoutes(deps: AppDependencies) {
   }
 
   const deezer = createDeezerClient()
-  const mb = createMusicBrainzClient()
   const wikidata = createWikidataClient()
 
   router.get('/api/v1/artists/:id', async (c) => {
@@ -255,19 +247,6 @@ export function artistRoutes(deps: AppDependencies) {
       externalLinks: result.externalLinks,
       wikidataId: result.wikidataId,
     })
-  })
-
-  router.get('/api/v1/albums/:mbid', async (c) => {
-    const mbid = c.req.param('mbid')
-    if (!isValidMbid(mbid)) {
-      return apiError(c, 400, 'Invalid MBID format')
-    }
-    // An artist's discography barely changes; one live MusicBrainz call
-    // (~1 req/s, shared with scans) per artist per 6h is plenty.
-    const releaseGroups = await releaseGroupCache.get(mbid.toLowerCase(), () =>
-      mb.getReleaseGroups(mbid),
-    )
-    return c.json(releaseGroups)
   })
 
   return router

@@ -251,7 +251,7 @@ export type PlaylistCandidateArtist = {
 
 /**
  * Unlike buildMoodPrompt (free-form artist discovery), this constrains the
- * model to a fixed candidate pool -- the listener's actual Lidarr library
+ * model to a fixed candidate pool -- the listener's actual library
  * plus their own approved recommendations -- so a generated playlist can
  * only ever contain real, resolvable artists. The instruction to copy names
  * verbatim is enforced again server-side (case-insensitive match against the
@@ -383,54 +383,6 @@ Task: Write exactly ONE result (a single-element array). It must have:
 - genres: string[] -- the top 2-3 genres from the list above, verbatim
 
 Return ONLY a JSON array with exactly one element, no additional text.`
-}
-
-// Repurposes the recommendation-list transport again (see
-// buildTasteProfilePrompt above) -- one result per input track instead of a
-// list of new artist suggestions. For playlist-import misses MusicBrainz's
-// own recording search couldn't resolve to any usable original release-group
-// (see autoRequestMissingPlaylistTracks in index.ts): decades-old hit
-// singles often have dozens of MusicBrainz-catalogued recordings (studio,
-// live, broadcast, remix, compilation-specific remasters), and its top-N
-// relevance-ranked search doesn't reliably surface the one actually credited
-// on the real original studio album. An LLM's general music knowledge is
-// far more reliable here than trying to widen or re-rank that search -- the
-// caller still verifies the answer against Lidarr's own known catalog for
-// the artist before trusting it for a request (see resolveAlbumsWithAi),
-// this prompt is not treated as ground truth on its own.
-export function buildAlbumResolutionPrompt(
-  tracks: Array<{ artistName: string; trackName: string }>,
-): string {
-  const lines = tracks.map((t) => `"${t.trackName}" by ${t.artistName}`).join('\n')
-
-  return `You are a music metadata expert.
-
-For each song listed below, identify the REAL, ORIGINAL studio album it was first commercially released on. Do NOT name a compilation, "Greatest Hits", deluxe/expanded/anniversary reissue, remaster-only repackage, live album, or movie soundtrack -- name the actual original studio album, even if that album is decades old. If (rare) the song was only ever released as a standalone single with no parent studio album, name that single release instead.
-
-## Songs
-${lines}
-
-Return ONLY a JSON array with no additional text -- exactly one element per song listed above, in the same order. Each element must have these fields:
-- artistName: string (copied exactly as given above)
-- trackName: string (copied exactly as given above)
-- suggestedAlbum: string (the real original album title, no extra annotation like "(Deluxe)" or a release year)
-- reasoning: string (one short sentence: the album and its original release year)
-- confidence: number (0.0-1.0, how sure you are this is the real original release)
-- genres: string[] (leave as an empty array)
-
-Example:
-[
-  {
-    "artistName": "Guns N' Roses",
-    "trackName": "Sweet Child O' Mine",
-    "suggestedAlbum": "Appetite for Destruction",
-    "reasoning": "Released 1987 as the third single from their debut studio album.",
-    "confidence": 0.98,
-    "genres": []
-  }
-]
-
-IMPORTANT: If you are not confident which album a song is from, still give your best real answer rather than inventing a title -- do not fabricate an album that does not exist.`
 }
 
 // Reasoning-model providers (e.g. `qwq`, `deepseek-r1`) stream internal

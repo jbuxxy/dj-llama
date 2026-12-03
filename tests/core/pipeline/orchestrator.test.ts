@@ -55,10 +55,6 @@ vi.mock('@/core/pipeline/genre-backfill', () => ({
 // Mock client/plugin factories
 // ---------------------------------------------------------------------------
 
-vi.mock('@/core/clients/lidarr', () => ({
-  createLidarrClient: vi.fn(() => ({ getArtists: vi.fn() })),
-}))
-
 vi.mock('@/core/providers/registry', () => ({
   AiProviderRegistry: vi.fn(),
   createDefaultRegistry: vi.fn(),
@@ -88,16 +84,11 @@ const { hydrateArtistGenres, warmArtistGenres } = await import('@/core/pipeline/
 const catalogResolver = {} as import('@/core/pipeline/resolve-catalog').CatalogResolverDeps
 
 const defaultSettings = {
-  lidarrUrl: 'http://lidarr:8686',
-  lidarrApiKey: 'lidarr-key',
   aiProvider: 'anthropic',
   aiApiKey: 'ai-key',
   aiModel: 'claude-3-5-sonnet-20241022',
   aiBaseUrl: null,
   preferences: {
-    qualityProfileId: 1,
-    metadataProfileId: 1,
-    rootFolderId: 1,
     scheduleCron: '0 0 * * 0',
     scoreThreshold: 0.5,
     scoringWeights: {
@@ -148,7 +139,7 @@ function makeDb() {
       {
         mbid: 'mbid-1',
         name: 'Artist 1',
-        source: 'lidarr',
+        source: 'filesystem',
         sourceArtistId: '1',
         genres: ['rock', 'electronic'],
         matchMethod: 'mbid',
@@ -228,21 +219,12 @@ describe('PipelineOrchestrator', () => {
     })
   }
 
-  async function setupClientMocks() {
-    const { createLidarrClient } = await import('@/core/clients/lidarr')
-
-    vi.mocked(createLidarrClient).mockReturnValue({ getArtists: vi.fn() } as unknown as ReturnType<
-      typeof createLidarrClient
-    >)
-  }
-
   beforeEach(async () => {
     orchestrator = new PipelineOrchestrator()
     providerRegistry = makeProviderRegistry()
     syncForUser = vi.fn(async () => ({ userId: 1, results: [] })) as SyncForUser
     vi.clearAllMocks()
     setupPipelineMocks()
-    await setupClientMocks()
   })
 
   it('runs all pipeline stages in order', async () => {
@@ -680,7 +662,7 @@ describe('PipelineOrchestrator', () => {
         {
           mbid: 'mbid-1',
           name: 'Artist 1',
-          source: 'lidarr',
+          source: 'filesystem',
           sourceArtistId: '1',
           genres: ['rock', 'electronic'],
           matchMethod: 'mbid',
@@ -714,12 +696,10 @@ describe('PipelineOrchestrator', () => {
     expect(passedGenres.sort()).toEqual(['electronic', 'jazz', 'rock'])
   })
 
-  it('succeeds without Lidarr when AI alone is configured', async () => {
+  it('succeeds when AI alone is configured', async () => {
     const db = makeDb()
     const settings = {
       ...defaultSettings,
-      lidarrUrl: null,
-      lidarrApiKey: null,
     }
 
     const result = await orchestrator.run({
@@ -732,12 +712,10 @@ describe('PipelineOrchestrator', () => {
     })
 
     expect(result).toEqual({ batchId: 42 })
-    const { createLidarrClient } = await import('@/core/clients/lidarr')
-    expect(vi.mocked(createLidarrClient)).not.toHaveBeenCalled()
     expect(syncForUser).toHaveBeenCalledWith(1, expect.anything())
   })
 
-  it('throws when AI is not configured, even with Lidarr and listening sources present', async () => {
+  it('throws when AI is not configured, even with listening sources present', async () => {
     const db = makeDb()
     const settings = {
       ...defaultSettings,
@@ -781,7 +759,7 @@ describe('PipelineOrchestrator', () => {
         {
           mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711',
           name: 'Radiohead',
-          source: 'lidarr',
+          source: 'filesystem',
           sourceArtistId: '1',
           genres: ['rock'],
           matchMethod: 'mbid',
@@ -815,7 +793,7 @@ describe('PipelineOrchestrator', () => {
     {
       mbid: 'tracked-artist',
       name: 'Radiohead',
-      source: 'lidarr',
+      source: 'filesystem',
       sourceArtistId: '1',
       genres: ['rock'],
       matchMethod: 'mbid',
@@ -971,7 +949,7 @@ describe('PipelineOrchestrator', () => {
         {
           mbid: 'mbid-1',
           name: 'Library Artist',
-          source: 'lidarr',
+          source: 'filesystem',
           sourceArtistId: '1',
           genres: ['rock', 'metal'],
           matchMethod: 'mbid',

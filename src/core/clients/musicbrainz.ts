@@ -62,8 +62,8 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-// MusicBrainz is only used with Lidarr as the download engine (it needs
-// MusicBrainz release-group ids) and for requests made before catalog ids.
+// MusicBrainz is only used for enrichment and for requests and picks made
+// before catalog ids.
 // Single shared rate gate: MusicBrainz enforces ~1 req/s per consumer; every
 // caller funnels through this one queue so concurrent work can't sum past
 // the ceiling and trigger 503s. The interval sits slightly above 1000ms for
@@ -458,7 +458,27 @@ export function createMusicBrainzClient() {
     return { total: data.count ?? recordings.length, recordings }
   }
 
+  /** An artist's name by MusicBrainz id. */
+  async function getArtistName(artistMbid: string): Promise<string | null> {
+    const data = await request<{ name?: string }>(`/artist/${artistMbid}?fmt=json`)
+    return data.name ?? null
+  }
+
+  /** A release group's title and credited artist, by MusicBrainz id. */
+  async function getReleaseGroupSummary(
+    releaseGroupMbid: string,
+  ): Promise<{ title: string; artistName: string } | null> {
+    const data = await request<{
+      title?: string
+      'artist-credit'?: Array<{ name: string; joinphrase?: string }>
+    }>(`/release-group/${releaseGroupMbid}?inc=artist-credits&fmt=json`)
+    const credit = data['artist-credit']?.[0]?.name
+    return data.title && credit ? { title: data.title, artistName: credit } : null
+  }
+
   return {
+    getArtistName,
+    getReleaseGroupSummary,
     getReleaseGroups,
     getReleaseTracks,
     getReleaseGroupDetail,

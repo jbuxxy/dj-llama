@@ -12,7 +12,6 @@ import {
 } from '@/core/catalog/browse'
 import { matchKeyFor } from '@/core/catalog/match'
 import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
-import { getMetadataLookupClient } from '@/core/clients/skyhook'
 import { decryptChannelSecrets } from '@/core/crypto'
 import { normalizeAlbumTitle } from '@/core/library/normalize'
 import { dispatch, logDispatchFailures } from '@/core/notifications/registry'
@@ -31,14 +30,13 @@ import {
   findOpenRequest,
   getRequestById,
   listFailedOpenRequests,
-  listLidarrLeftovers,
   listPendingRequests,
   listRequestsForUser,
+  listStrandedRequests,
   type RequestStatus,
   resolvePendingRequest,
   resolveRequest,
 } from '@/db/queries/requests'
-import { isLidarrActive } from '@/db/queries/settings'
 import type { UserPublic } from '@/db/queries/users'
 import {
   artists,
@@ -66,90 +64,16 @@ import type { HonoEnv } from '@/server/types'
 
 type RequestRow = NonNullable<Awaited<ReturnType<typeof getRequestById>>>
 
-/**
- * Artist/album lookups for search and the detail pages. They go straight to
- * the public music metadata server Lidarr itself searches, so they work
- * whether or not Lidarr is installed or switched on. Images come back as
- * absolute URLs (no base to resolve against).
- */
-export async function getLookupClient(_deps: AppDependencies) {
-  return { client: getMetadataLookupClient(), imageBaseUrl: '' }
-}
-
-export function resolveImageUrl(url: string | undefined, baseUrl: string): string | undefined {
-  if (!url) return undefined
-  if (/^https?:\/\//i.test(url)) return url
-  return `${baseUrl}${url.startsWith('/') ? '' : '/'}${url}`
-}
-
-export function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .split(/[^a-z0-9]+/i)
-    .filter(Boolean)
-}
-
-// How much of what the user typed this candidate actually accounts for.
-// The search box has no separate artist/album fields, so a query like
-// "michael jackson thriller" has to work against a single string -- scoring
-// a candidate by how many of the query's words show up across *both* its
-// artist name and its title (rather than requiring a hand-parsed split)
-// means a result that matches artist+album together naturally outranks one
-// that only matches the album title, with no guessing about where the
-// artist name ends and the album title begins.
-function tokenCoverage(queryTokens: string[], candidateTokens: Set<string>): number {
-  if (queryTokens.length === 0) return 0
-  const matched = queryTokens.filter((t) => candidateTokens.has(t)).length
-  return matched / queryTokens.length
-}
-
-// MusicBrainz's community rating (vote count + average) is the only
-// popularity signal Lidarr's lookup exposes. It's volunteer-sourced, not
-// real sales/streaming data, but it's what reliably tells "Thriller by
-// Michael Jackson" apart from the nine other same-titled albums by artists
-// nobody's heard of when the query is too generic to otherwise rank them.
-// log1p on votes so one wildly-voted classic doesn't totally swamp a
-// legitimately well-regarded but less-voted result purely on vote count.
-function popularityScore(ratings?: { votes: number; value: number }): number {
-  if (!ratings) return 0
-  return Math.log1p(ratings.votes) * 10 + ratings.value
-}
-
-// Shared ranking for both album and artist search results: query-word
-// coverage first (actual relevance always wins), popularity as the
-// tiebreaker among equally-relevant matches, original order as the final
-// tiebreak so otherwise-identical results don't visibly shuffle.
-export function rankSearchResults<T>(
-  items: T[],
-  queryTokens: string[],
-  getFields: (item: T) => { tokens: string[]; ratings?: { votes: number; value: number } },
-): T[] {
-  return items
-    .map((item, index) => {
-      const { tokens, ratings } = getFields(item)
-      return {
-        item,
-        index,
-        coverage: tokenCoverage(queryTokens, new Set(tokens)),
-        popularity: popularityScore(ratings),
-      }
-    })
-    .sort((a, b) => b.coverage - a.coverage || b.popularity - a.popularity || a.index - b.index)
-    .map((r) => r.item)
-}
-
 // Broader "you already have this" check for the request-dedup paths (album
 // search, album detail, request creation, pending-queue sweep) -- unlike
-// an exact-mbid check, this isn't limited to an exact
-// release-group mbid match against Lidarr's own sync. Two real gaps showed
-// up in practice: (1) MusicBrainz frequently splits one real studio album
-// into multiple release-groups (e.g. the title track's own "single" release
-// group vs the actual album, both titled identically) -- Lidarr's search can
-// resolve a request to a different release-group id than the one already on
-// file for the same artist+title, so an exact-mbid check alone misses a
-// genuine duplicate (confirmed live: Bruno Mars' "24K Magic" was already
-// synced from both Plex and Lidarr, but under a different release-group id
-// than the one this endpoint's caller had resolved). (2) Plex-synced albums
+// an exact-mbid check, this isn't limited to an exact release-group mbid
+// match. Two real gaps showed up in practice: (1) MusicBrainz frequently
+// splits one real studio album into multiple release-groups (e.g. the title
+// track's own "single" release group vs the actual album, both titled
+// identically), so an exact-mbid check alone misses a genuine duplicate
+// (confirmed live: Bruno Mars' "24K Magic" was already synced under a
+// different release-group id than the one this endpoint's caller had
+// resolved). (2) Plex-synced albums
 // often have no mbid at all (Plex doesn't tag one), so they're invisible to
 // any mbid-only check regardless of source. This adds a same-artist +
 // normalized-title fallback across both synced sources.
@@ -204,7 +128,7 @@ export async function findAlreadyOwnedAlbums(
 const isMbid = (v: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
 
-/** A name for an artist MusicBrainz id, from what DJ Llama already knows (no MusicBrainz call). */
+/** A name for an artist MusicBrainz id: what DJ Llama already knows, else MusicBrainz. */
 async function artistNameForMbid(db: Database, mbid: string): Promise<string | null> {
   const [known] = await db
     .select({ name: artists.name })
@@ -218,10 +142,9 @@ async function artistNameForMbid(db: Database, mbid: string): Promise<string | n
     .where(eq(libraryArtists.mbid, mbid))
     .limit(1)
   if (owned) return owned.name
-  const [meta] = await getMetadataLookupClient()
-    .lookupArtist(`lidarr:${mbid}`)
-    .catch(() => [])
-  return meta?.artistName ?? null
+  return createMusicBrainzClient()
+    .getArtistName(mbid)
+    .catch(() => null)
 }
 
 export { findOwnedAlbumsByName }
@@ -232,35 +155,18 @@ async function dispatchRequest(
   request: RequestRow,
   requesterId: number,
 ): Promise<{ status: RequestStatus; targetActions: Record<string, unknown> }> {
-  if (request.kind === 'track') return dispatchSongRequest(deps, request, requesterId)
+  if (request.kind === 'track') return dispatchSongRequest(deps, request)
   const targets = await deps.getEnabledTargetsForUser(requesterId)
-  const viaLidarr = targets.some((t) => t.type === 'lidarr')
 
-  // A whole discography: the built-in downloader takes the artist's studio
-  // albums and EPs from Apple Music ('all'). Lidarr picks from MusicBrainz,
-  // so it gets those release groups as a selection (Album/EP only -- never
-  // singles, compilations or live releases).
+  // A whole discography takes the artist's studio albums and EPs from Apple
+  // Music ('all'); 'new' follows the artist for new releases.
   const follow = request.kind === 'artist' && request.monitorOption === 'new'
-  let selectedAlbumIds: string[] | undefined
-  if (request.kind === 'artist' && !follow && viaLidarr && request.artistMbid) {
-    selectedAlbumIds = (
-      await createMusicBrainzClient()
-        .getReleaseGroups(request.artistMbid)
-        .catch((err: unknown) => {
-          console.warn('[requests] release-group lookup failed:', errMsg(err))
-          return []
-        })
-    ).map((rg) => rg.id)
-  }
-
   const addOptions = await buildAddOptions(
     deps,
     requesterId,
     { mbid: request.artistMbid, name: request.artistName },
     {
-      monitorOption:
-        request.kind === 'artist' ? (follow ? 'new' : viaLidarr ? 'selected' : 'all') : undefined,
-      selectedAlbumIds,
+      monitorOption: request.kind === 'artist' ? (follow ? 'new' : 'all') : undefined,
     },
   )
   addOptions.requestId = request.id
@@ -291,89 +197,49 @@ async function dispatchRequest(
   return { status: anySuccess ? 'dispatched' : 'failed', targetActions: result.targetActions }
 }
 
-/**
- * A song from Search: the built-in downloader fetches the album it first
- * appeared on (or the single). With Lidarr as the engine, that original
- * album is looked up in the catalog and requested as an album.
- */
+/** A song from Search: the downloader fetches the album it first appeared on (or the single). */
 async function dispatchSongRequest(
   deps: AppDependencies,
   request: RequestRow,
-  requesterId: number,
 ): Promise<{ status: RequestStatus; targetActions: Record<string, unknown> }> {
   const svc = deps.downloaderService
-  const wanted = {
-    artistName: request.artistName,
-    title: request.trackTitle ?? '',
-    durationMs: request.durationMs ?? undefined,
-  }
-  if (svc && (await svc.isEnabled())) {
-    try {
-      const res = await svc.downloader.planMissingSong({ ...wanted, requestId: request.id })
-      return {
-        status: 'dispatched',
-        targetActions: {
-          [svc.target.id]: {
-            status: res.outcome === 'owned' ? 'added' : 'queued',
-            externalId: res.downloadId,
-            ...(res.outcome === 'owned' ? { warning: 'Already in your library' } : {}),
-          },
-        },
-      }
-    } catch (err) {
-      return {
-        status: 'failed',
-        targetActions: { [svc.target.id]: { status: 'failed', error: errMsg(err) } },
-      }
-    }
-  }
-  const resolved = svc ? await svc.catalog.resolveRecording(wanted).catch(() => null) : null
-  const album = resolved?.originalAlbum
-  if (!album) {
+  if (!svc || !(await svc.isEnabled())) {
     return {
       status: 'failed',
-      targetActions: {
-        lidarr: { status: 'failed', error: 'Could not tell which album this song is on' },
-      },
+      targetActions: { 'downloader-builtin': { status: 'failed', error: 'The downloader is off' } },
     }
   }
-  const targets = await deps.getEnabledTargetsForUser(requesterId)
-  const addOptions = await buildAddOptions(
-    deps,
-    requesterId,
-    { mbid: '', name: request.artistName },
-    {},
-  )
-  addOptions.requestId = request.id
-  const result = await dispatchToTargets(
-    {
-      kind: 'album',
-      artistMbid: '',
-      artistName: album.artistName,
-      releaseGroupMbid: '',
-      title: album.title,
-    },
-    targets,
-    addOptions,
-    { jobRecorder: deps.jobRecorder, userId: requesterId },
-  )
-  const anySuccess = Object.values(result.targetActions).some(isTargetSuccess)
-  return { status: anySuccess ? 'dispatched' : 'failed', targetActions: result.targetActions }
+  try {
+    const res = await svc.downloader.planMissingSong({
+      artistName: request.artistName,
+      title: request.trackTitle ?? '',
+      durationMs: request.durationMs ?? undefined,
+      requestId: request.id,
+    })
+    return {
+      status: 'dispatched',
+      targetActions: {
+        [svc.target.id]: {
+          status: res.outcome === 'owned' ? 'added' : 'queued',
+          externalId: res.downloadId,
+          ...(res.outcome === 'owned' ? { warning: 'Already in your library' } : {}),
+        },
+      },
+    }
+  } catch (err) {
+    return {
+      status: 'failed',
+      targetActions: { [svc.target.id]: { status: 'failed', error: errMsg(err) } },
+    }
+  }
 }
 
 /**
- * Cancel-in-Lidarr for an Open Requests dismiss. Only called for requests
- * that are NOT yet library-confirmed (see the dismiss route below) -- an
- * already-fulfilled request's dismiss never reaches here, so this never
- * touches something the user already has.
- *
- * kind='artist' removes the artist from Lidarr entirely (deleteFiles=false,
- * so anything already grabbed stays on disk) -- safe because dispatch always
- * creates a fresh Lidarr artist for an artist-kind request rather than
- * reusing an existing one (see addArtistToTarget), so this can't be deleting
- * an artist some unrelated content also depends on. kind='album' only
- * un-monitors that one album, leaving the artist (which addAlbum *does*
- * reuse when it already exists) untouched.
+ * Stop the downloads behind an Open Requests dismiss. Only called for
+ * requests that are NOT yet library-confirmed (see the dismiss route below),
+ * so this never touches something the user already has. Files already
+ * downloaded stay. Actions from engines no longer in use (older requests
+ * sent to Lidarr) have nothing left to cancel and are skipped.
  */
 async function cancelRequestInTargets(
   deps: AppDependencies,
@@ -386,26 +252,17 @@ async function cancelRequestInTargets(
       { status?: string; externalId?: number | string }
     >,
   ).filter(([, action]) => isTargetSuccess(action))
-
   if (entries.length === 0) return { success: true }
 
   const targets = await deps.getEnabledTargetsForUser(requesterId)
   for (const [targetKey, action] of entries) {
     const target = targets.find((t) => t.id === targetKey)
-    if (!target || action.externalId == null) {
-      return { success: false, error: `Could not find target "${targetKey}" to cancel` }
-    }
+    if (!target || action.externalId == null) continue
     const result =
       request.kind === 'artist'
-        ? await target.removeArtist?.(action.externalId, {
-            deleteFiles: false,
-            requestId: request.id,
-          })
-        : await target.unmonitorAlbum?.(action.externalId, { requestId: request.id })
-    if (!result) {
-      return { success: false, error: `Target "${targetKey}" does not support cancellation` }
-    }
-    if (!result.success) {
+        ? await target.cancelArtist?.(action.externalId, { requestId: request.id })
+        : await target.cancelAlbum?.(action.externalId, { requestId: request.id })
+    if (result && !result.success) {
       return { success: false, error: result.error ?? 'Cancel failed' }
     }
   }
@@ -574,7 +431,7 @@ async function settleWaitingRecommendation(
 ): Promise<void> {
   const recStatus =
     outcome.status === 'dispatched'
-      ? 'added_to_lidarr'
+      ? 'added'
       : outcome.status === 'failed'
         ? 'add_failed'
         : 'approved'
@@ -590,9 +447,6 @@ async function settleWaitingRecommendation(
 export function requestRoutes(deps: AppDependencies) {
   const router = new Hono<HonoEnv>()
 
-  // Fast album+artist search scoped to
-  // exactly what Lidarr itself can resolve (its own metadata-server lookup),
-  // so every result is guaranteed requestable.
   // Search & Request: Apple Music's catalog (Deezer when Apple has nothing).
   // Ids are catalog ids ("apple:123"); "In Library" is matched by artist
   // and album name against everything synced.
@@ -717,15 +571,13 @@ export function requestRoutes(deps: AppDependencies) {
     let catalogId = parseCatalogId(id) ? id : null
     if (!catalogId) {
       if (!isMbid(id)) return apiError(c, 400, 'Unknown album id')
-      // A MusicBrainz release group (Discover album picks): its title and
-      // artist from the metadata server, then the same album in the catalog.
-      const named = (
-        await getMetadataLookupClient()
-          .lookupAlbum(`lidarr:${id}`)
-          .catch(() => [])
-      )[0]
-      catalogId = named?.artist
-        ? ((await findAlbum(named.artist.artistName, named.title).catch(() => null))?.id ?? null)
+      // A MusicBrainz release group (older Discover album picks): its title
+      // and artist from MusicBrainz, then the same album in the catalog.
+      const named = await createMusicBrainzClient()
+        .getReleaseGroupSummary(id)
+        .catch(() => null)
+      catalogId = named
+        ? ((await findAlbum(named.artistName, named.title).catch(() => null))?.id ?? null)
         : null
     }
     const found = catalogId ? await getCatalogAlbum(catalogId).catch(() => null) : null
@@ -828,12 +680,12 @@ export function requestRoutes(deps: AppDependencies) {
       return apiError(c, 404, 'Request not found')
     }
 
-    // Added to Library: pure notification-style hide, never touches Lidarr --
-    // the content already arrived, there's nothing to cancel.
+    // Added to Library: pure notification-style hide -- the content already
+    // arrived, there's nothing to cancel.
     if (!request.libraryConfirmedAt) {
       const cancel = await cancelRequestInTargets(deps, request, auth.userId)
       if (!cancel.success) {
-        return apiError(c, 502, cancel.error ?? 'Failed to cancel in Lidarr')
+        return apiError(c, 502, cancel.error ?? 'Could not cancel the download')
       }
     }
 
@@ -864,7 +716,7 @@ export function requestRoutes(deps: AppDependencies) {
   // already submitted. Unlike recommendations (reconcile-fulfillment.ts
   // auto-rejects a still-pending one that turns out to be owned), requests
   // had no equivalent -- a fulfilled-before-approval request just sat in
-  // this queue forever, waiting to be approved into a redundant Lidarr add.
+  // this queue forever, waiting to be approved into a redundant download.
   // Sweep it here, on every load of this queue, using the same
   // already-owned check the search endpoint uses (exact mbid, or same
   // artist + normalized title -- see findAlreadyOwnedAlbums).
@@ -994,27 +846,22 @@ export function requestRoutes(deps: AppDependencies) {
     },
   )
 
-  // Requests Lidarr never finished, once the built-in downloader is the
-  // engine. Admin-only: it covers everyone's requests.
-  async function lidarrLeftovers() {
-    if (isLidarrActive(await deps.getSettings())) return []
-    return listLidarrLeftovers(deps.db)
-  }
-
-  router.get('/api/v1/requests/lidarr-leftovers', async (c) => {
+  // Older requests another engine never finished. Admin-only: it covers
+  // everyone's requests.
+  router.get('/api/v1/requests/stranded', async (c) => {
     const auth = await requireAdmin(c, deps.getUserById)
     if (!auth.ok) return auth.response
-    return c.json({ count: (await lidarrLeftovers()).length, handingOver: handingOver })
+    return c.json({ count: (await listStrandedRequests(deps.db)).length, handingOver })
   })
 
   // Sends each one to the downloader, one at a time in the background. Rows
   // update live through the usual 'request-updated' events.
   let handingOver = false
-  router.post('/api/v1/requests/lidarr-leftovers/handover', async (c) => {
+  router.post('/api/v1/requests/stranded/handover', async (c) => {
     const auth = await requireAdmin(c, deps.getUserById)
     if (!auth.ok) return auth.response
     if (handingOver) return apiError(c, 409, 'Already handing these over')
-    const leftovers = await lidarrLeftovers()
+    const leftovers = await listStrandedRequests(deps.db)
     if (leftovers.length === 0) return c.json({ handingOver: 0 })
 
     handingOver = true
@@ -1045,9 +892,9 @@ export function requestRoutes(deps: AppDependencies) {
   })
 
   // "Retry failed" on the Open Requests tab -- the caller's own failed rows
-  // only (same ownership scope as dismiss-all). Runs in the background: every
-  // add goes through the Lidarr throttle (targets/lidarr-throttle.ts), so a
-  // big backlog can take far longer than an HTTP request should stay open.
+  // only (same ownership scope as dismiss-all). Runs in the background: each
+  // one is looked up in the catalog and queued, so a big backlog can take far
+  // longer than an HTTP request should stay open.
   // Rows update live via the realtime 'request-updated' events.
   router.post('/api/v1/requests/retry-failed', async (c) => {
     const auth = requireUser(c)
@@ -1094,7 +941,7 @@ export function requestRoutes(deps: AppDependencies) {
   // playlist-import batch can leave a row 'pending' with no targetActions,
   // which otherwise sits stuck forever with nothing in the UI to act on it).
   // Usable by the request's own owner or an admin, not just an admin, since
-  // a 'failed' request (Lidarr timeout, transient network error, etc.) is
+  // a 'failed' request (a catalog timeout, transient network error, etc.) is
   // routine and the owner shouldn't have to find an admin to unstick it.
   router.post('/api/v1/requests/:id/retry', zParam(requestIdParamSchema), async (c) => {
     const auth = requireUser(c)

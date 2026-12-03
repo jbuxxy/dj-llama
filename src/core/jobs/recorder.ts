@@ -9,7 +9,7 @@ const STUCK_THRESHOLDS_MS: Record<string, number> = {
   quick_discover: 5 * 60 * 1000,
   target: 2 * 60 * 1000,
   // Generations run one at a time (see index.ts's executePlaylistGeneration)
-  // and an import with many missing tracks waits on the Lidarr add throttle,
+  // and an import with many missing tracks queues each one for download,
   // so a large playlist legitimately takes far longer than a few minutes.
   playlist: 60 * 60 * 1000,
   library_sync: 90 * 60 * 1000,

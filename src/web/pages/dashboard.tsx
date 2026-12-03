@@ -13,7 +13,6 @@ import type { MonitorOption } from '../components/monitoring-options'
 import { PagerBar } from '../components/pager-bar'
 import { PipelineProgress } from '../components/pipeline-progress'
 import { RecentlyApproved } from '../components/recently-approved'
-import { canApproveArtistToTarget } from '../components/target-utils'
 import { type Recommendation, TodaysPick } from '../components/todays-pick'
 import { Segmented } from '../components/ui/segmented'
 import { Skeleton } from '../components/ui/skeleton'
@@ -22,7 +21,6 @@ import { useCollapsedSections } from '../hooks/use-collapsed-sections'
 import {
   type ActivityEntry,
   approveRecommendation,
-  approveToTarget,
   type GenreCoverage,
   getAuthStatus,
   getDashboardActivity,
@@ -34,7 +32,6 @@ import {
   getTopArtists,
   type ListeningTopRange,
   listMyRequests,
-  listTargets,
   type RecentTrackEntry,
   type RequestRecord,
   rescanArtists,
@@ -549,7 +546,7 @@ export function Dashboard() {
     queryKey: queryKeys.dashboard.approved,
     queryFn: () =>
       getRecommendations({
-        status: 'added_to_lidarr,add_failed,approved',
+        status: 'added,add_failed,approved',
         sort: 'acted_on_desc',
         limit: '24',
       }),
@@ -612,18 +609,6 @@ export function Dashboard() {
     queryFn: () => getDashboardActivity(5),
     staleTime: 30_000,
   })
-
-  // Targets (for multi-target approve dropdown)
-  const { data: targetsData } = useQuery({
-    queryKey: ['targets'],
-    queryFn: listTargets,
-    staleTime: 60_000,
-  })
-
-  const targets = targetsData ?? []
-  const approveTargets = targets.filter(
-    (target) => target.enabled && target.owned && canApproveArtistToTarget(target.type),
-  )
 
   const [albumPickerRec, setAlbumPickerRec] = useState<Recommendation | null>(null)
 
@@ -763,23 +748,6 @@ export function Dashboard() {
     setAlbumPickerRec(rec)
   }
 
-  async function handleApproveToTarget(recId: number, targetId: string) {
-    setActedIds((prev) => new Set([...prev, recId]))
-    try {
-      const res = await approveToTarget(recId, targetId)
-      if (reportApprovalOutcome(res)) toast.success('Sent to target')
-      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.recs })
-    } catch {
-      toast.error('Failed to approve')
-    } finally {
-      setActedIds((prev) => {
-        const next = new Set(prev)
-        next.delete(recId)
-        return next
-      })
-    }
-  }
-
   function handleSkip(id: number) {
     setSkippedIds((prev) => new Set([...prev, id]))
   }
@@ -811,8 +779,6 @@ export function Dashboard() {
           onReject={(id) => handleAction(id, 'rejected')}
           onSkip={handleSkip}
           onRunScan={scan.start}
-          targets={approveTargets}
-          onApproveToTarget={handleApproveToTarget}
           onApproveWithOption={handleApproveWithOption}
           onOpenAlbumPicker={handleOpenAlbumPicker}
           onApproveWholeDiscography={handleApproveWholeDiscography}

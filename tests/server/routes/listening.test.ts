@@ -8,10 +8,6 @@ vi.mock('@/db/queries/users', () => ({
   getUserConnections: vi.fn(),
 }))
 
-vi.mock('@/core/clients/lidarr', () => ({
-  createLidarrClient: vi.fn(),
-}))
-
 vi.mock('@/core/clients/plex', () => ({
   createPlexClient: vi.fn(),
 }))
@@ -54,9 +50,6 @@ function makeDeps(
         ({
           id: 1,
           setupComplete: true,
-          lidarrUrl: null,
-          lidarrApiKey: null,
-          skipTlsVerify: false,
           plexAdminToken: null,
         }) as Awaited<ReturnType<AppDependencies['getSettings']>>,
     ),

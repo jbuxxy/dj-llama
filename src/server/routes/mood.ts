@@ -1,19 +1,17 @@
 import { Hono } from 'hono'
 import { envConfig } from '@/config/env'
-import { getSharedLidarrClient, type LidarrClient } from '@/core/clients/lidarr'
-import { normalizeAlbumTitle, normalizeArtistName } from '@/core/library/normalize'
+import { findAlbum, findArtistByName } from '@/core/catalog/browse'
 import { buildMoodPrompt } from '@/core/providers/prompt'
 import type { AiProviderRegistry } from '@/core/providers/registry'
 import type { RecommendationProvider } from '@/core/providers/types'
 import type { AiRecommendation, TasteProfile } from '@/core/types'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
-import { getLidarrAlbumTitlesByArtist } from '@/db/queries/lidarr-cache'
+import { findOwnedAlbumsByName } from '@/db/queries/library-ownership'
 import { apiError } from '@/server/helpers/problem'
 import { moodDiscoverSchema } from '@/server/schemas/mood'
 import { zJson } from '@/server/schemas/validator'
 import type { HonoEnv } from '@/server/types'
-import { rankSearchResults, resolveImageUrl, tokenize } from './requests'
 
 export type MoodDeps = {
   db: Database
@@ -41,80 +39,33 @@ type Enricher = {
   cover: (rec: AiRecommendation) => Promise<string | undefined>
 }
 
-const NO_ENRICHMENT: Enricher = {
-  owned: async () => false,
-  cover: async () => undefined,
-}
-
-function buildEnricher(db: Database, settings: Record<string, unknown>): Enricher {
-  const { lidarrUrl, lidarrApiKey, skipTlsVerify, preferences } = settings
-  if (!lidarrUrl || !lidarrApiKey) return NO_ENRICHMENT
-  const lidarr: LidarrClient = getSharedLidarrClient(
-    lidarrUrl as string,
-    lidarrApiKey as string,
-    (skipTlsVerify as boolean) ?? false,
-  )
-  // Lidarr's lookup responses carry cover art as paths relative to
-  // Lidarr's own origin -- same public/internal split getLidarrClient
-  // (requests.ts) uses.
-  const imageBaseUrl = (
-    (preferences as { lidarrPublicUrl?: string } | null)?.lidarrPublicUrl || (lidarrUrl as string)
-  ).replace(/\/+$/, '')
-
+function buildEnricher(db: Database): Enricher {
   return {
     // "Already have it" is checked at the album level, not the artist
     // level -- an artist you own three albums by can still surface a
-    // fourth one you don't. Only the specific suggestedAlbum matching an
-    // album already in Lidarr for that artist counts; a result with no
-    // suggestedAlbum (or an artist not in Lidarr at all) can't be checked
-    // this way and is left unmarked rather than guessed at. Read from the
-    // synced library snapshot rather than pulling Lidarr's entire artist
-    // list (and each artist's albums) live per search.
+    // fourth one you don't. A result with no suggestedAlbum can't be checked
+    // this way and is left unmarked rather than guessed at.
     owned: async (r) => {
       if (!r.suggestedAlbum) return false
       try {
-        const artist = normalizeArtistName(r.artistName)
-        const titles = await getLidarrAlbumTitlesByArtist(db, [artist])
-        return titles.get(artist)?.has(normalizeAlbumTitle(r.suggestedAlbum)) ?? false
+        const owned = await findOwnedAlbumsByName(db, [
+          { id: 'x', artistName: r.artistName, title: r.suggestedAlbum },
+        ])
+        return owned.size > 0
       } catch (err) {
         console.warn('[mood] ownership check failed:', errMsg(err))
         return false
       }
     },
-    // Cover art: search Lidarr's own metadata-server-backed lookup (works
-    // for anything resolvable in MusicBrainz, not just what's already in
-    // this Lidarr) and rank hits by how much of "artist + album" each one
-    // actually accounts for -- same scoring the live album/artist search in
-    // requests.ts uses, so a same-titled result by an unrelated artist
-    // doesn't win.
+    // Cover art from the music catalog: the suggested album's cover, else
+    // the artist's photo.
     cover: async (r) => {
       try {
         if (r.suggestedAlbum) {
-          const hits = await lidarr.lookupAlbum(r.suggestedAlbum)
-          const queryTokens = tokenize(`${r.artistName} ${r.suggestedAlbum}`)
-          const ranked = rankSearchResults(
-            hits.filter((a) => a.artist?.foreignArtistId),
-            queryTokens,
-            (a) => ({
-              tokens: [...tokenize(a.title), ...tokenize(a.artist?.artistName ?? '')],
-            }),
-          )
-          const best = ranked[0]
-          return resolveImageUrl(
-            best?.images.find((img) => img.coverType === 'cover')?.url ?? best?.images[0]?.url,
-            imageBaseUrl,
-          )
+          const album = await findAlbum(r.artistName, r.suggestedAlbum)
+          if (album?.coverUrl) return album.coverUrl
         }
-        const hits = await lidarr.lookupArtist(r.artistName)
-        const queryTokens = tokenize(r.artistName)
-        const ranked = rankSearchResults(hits, queryTokens, (a) => ({
-          tokens: tokenize(a.artistName),
-        }))
-        const best = ranked[0]
-        return resolveImageUrl(
-          best?.images?.find((img) => img.coverType === 'poster')?.url ?? best?.images?.[0]?.url,
-          imageBaseUrl,
-        )
+        return (await findArtistByName(r.artistName))?.imageUrl
       } catch (err) {
         console.warn(`[mood] cover art lookup failed for "${r.artistName}":`, errMsg(err))
         return undefined
@@ -196,13 +147,13 @@ export function moodRoutes(deps: MoodDeps) {
       { feature: 'mood', userId: c.get('userId') ?? null },
     )
     const profile = moodProfile(trimmedQuery)
-    const enricher = buildEnricher(deps.db, settings)
+    const enricher = buildEnricher(deps.db)
     const failureMessage = (err: unknown) =>
       `AI provider request failed (${aiProvider}/${aiModel}): ${errMsg(err)}`
 
     // Streamed: each card goes out the moment the model finishes writing it
     // (ownership is a quick DB read, sent with the card); cover art follows
-    // as its own event so a slow Lidarr lookup never holds a card back.
+    // as its own event so a slow cover lookup never holds a card back.
     if ((c.req.header('Accept') ?? '').includes('application/x-ndjson')) {
       const encoder = new TextEncoder()
       const body = new ReadableStream<Uint8Array>({

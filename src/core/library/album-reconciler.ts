@@ -19,7 +19,7 @@ export type ReconciledAlbum = {
 
 /**
  * Albums as their source reports them, with no MusicBrainz lookups: the
- * album id only when the source (file tags, Lidarr) already carries one.
+ * album id only when the source (file tags) already carries one.
  */
 export function albumsAsListed(
   artistMbid: string | null,

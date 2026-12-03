@@ -7,7 +7,7 @@ type PlexClient = ReturnType<typeof createPlexClient>
  * Wraps the existing Plex client as a LibrarySource. The default Plex
  * Music agent does not store MBIDs, so mbidQuality is 'low' - the
  * reconciler will name-match against MusicBrainz and anchor against
- * Lidarr rows when possible.
+ * music-folder rows when possible.
  *
  * Plex is per-user (each DJ Llama user can configure their own Plex server).
  */

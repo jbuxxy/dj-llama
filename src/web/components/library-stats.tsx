@@ -23,19 +23,6 @@ export function LibraryStatsDisplay({ stats }: Props) {
   type StatCard = { label: string; value: number | string; subValue?: string }
   const statCards: StatCard[] = [
     { label: 'Artists', value: stats.totalArtists },
-    // Lidarr's notion; the music folder has no "monitored" artists.
-    ...(stats.monitoredArtists > 0
-      ? [
-          {
-            label: 'Monitored',
-            value: stats.monitoredArtists,
-            subValue:
-              stats.totalArtists > 0
-                ? `${Math.round((stats.monitoredArtists / stats.totalArtists) * 100)}%`
-                : '--',
-          },
-        ]
-      : []),
     ...(stats.totalAlbums > 0 ? [{ label: 'Albums', value: stats.totalAlbums }] : []),
     {
       label: 'Free Space',

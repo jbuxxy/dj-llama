@@ -3,19 +3,21 @@
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/core/clients/lidarr', () => ({
-  getSharedLidarrClient: vi.fn(),
+vi.mock('@/core/catalog/browse', () => ({
+  findAlbum: vi.fn(async () => null),
+  findArtistByName: vi.fn(async () => null),
 }))
-vi.mock('@/db/queries/lidarr-cache', () => ({
-  getLidarrAlbumTitlesByArtist: vi.fn(async () => new Map()),
+vi.mock('@/db/queries/library-ownership', () => ({
+  findOwnedAlbumsByName: vi.fn(async () => new Set()),
 }))
 
-import { getSharedLidarrClient } from '@/core/clients/lidarr'
-import { getLidarrAlbumTitlesByArtist } from '@/db/queries/lidarr-cache'
+import { findAlbum, findArtistByName } from '@/core/catalog/browse'
+import { findOwnedAlbumsByName } from '@/db/queries/library-ownership'
 import { type MoodDeps, moodRoutes } from '@/server/routes/mood'
 
-const mockCreateLidarrClient = vi.mocked(getSharedLidarrClient)
-const mockOwnedTitles = vi.mocked(getLidarrAlbumTitlesByArtist)
+const mockFindAlbum = vi.mocked(findAlbum)
+const mockFindArtist = vi.mocked(findArtistByName)
+const mockOwned = vi.mocked(findOwnedAlbumsByName)
 
 function makeDeps(overrides: Partial<MoodDeps> = {}): MoodDeps {
   return {
@@ -123,14 +125,8 @@ describe('POST /api/v1/mood/discover', () => {
   })
 
   it('marks an already-owned suggestion instead of dropping it from the results', async () => {
-    // Ownership comes from the synced library snapshot, keyed by normalized names.
-    mockOwnedTitles.mockResolvedValueOnce(
-      new Map([['grouper', new Set(['dragging a dead deer up a hill'])]]),
-    )
-    mockCreateLidarrClient.mockReturnValue({
-      lookupAlbum: vi.fn(async () => []),
-      lookupArtist: vi.fn(async () => []),
-    } as never)
+    // Ownership comes from the synced library, matched by artist and album name.
+    mockOwned.mockResolvedValueOnce(new Set(['x']))
 
     const app = new Hono()
     app.route(
@@ -141,8 +137,6 @@ describe('POST /api/v1/mood/discover', () => {
             aiProvider: 'openai',
             aiModel: 'gpt-4o-mini',
             aiApiKey: 'test-key',
-            lidarrUrl: 'http://lidarr.local',
-            lidarrApiKey: 'lidarr-key',
           }),
         }),
       ),
@@ -163,25 +157,14 @@ describe('POST /api/v1/mood/discover', () => {
     expect(body.results[0]).toMatchObject({ artistName: 'Grouper', alreadyOwned: true })
   })
 
-  it('resolves cover art for a suggested album via Lidarr album lookup, ranked by relevance', async () => {
-    mockCreateLidarrClient.mockReturnValue({
-      lookupAlbum: vi.fn(async (term: string) => {
-        expect(term).toBe('Dragging a Dead Deer Up a Hill')
-        return [
-          {
-            title: 'Dragging a Dead Deer Up a Hill',
-            artist: { artistName: 'Someone Else', foreignArtistId: 'wrong-artist' },
-            images: [{ coverType: 'cover', url: '/MediaCover/9/wrong.jpg' }],
-          },
-          {
-            title: 'Dragging a Dead Deer Up a Hill',
-            artist: { artistName: 'Grouper', foreignArtistId: 'a-1' },
-            images: [{ coverType: 'cover', url: '/MediaCover/1/right.jpg' }],
-          },
-        ]
-      }),
-      lookupArtist: vi.fn(async () => []),
-    } as never)
+  it("uses the suggested album's cover from the music catalog", async () => {
+    mockFindAlbum.mockResolvedValueOnce({
+      id: 'apple:1',
+      title: 'Dragging a Dead Deer Up a Hill',
+      artistName: 'Grouper',
+      kind: 'album',
+      coverUrl: 'https://covers/right.jpg',
+    })
 
     const app = new Hono()
     app.route(
@@ -192,8 +175,6 @@ describe('POST /api/v1/mood/discover', () => {
             aiProvider: 'openai',
             aiModel: 'gpt-4o-mini',
             aiApiKey: 'test-key',
-            lidarrUrl: 'http://lidarr.local',
-            lidarrApiKey: 'lidarr-key',
           }),
         }),
       ),
@@ -206,20 +187,17 @@ describe('POST /api/v1/mood/discover', () => {
     })
 
     const body = (await res.json()) as { results: Array<{ coverUrl?: string }> }
-    expect(body.results[0]?.coverUrl).toBe('http://lidarr.local/MediaCover/1/right.jpg')
+    expect(body.results[0]?.coverUrl).toBe('https://covers/right.jpg')
+    expect(mockFindAlbum).toHaveBeenCalledWith('Grouper', 'Dragging a Dead Deer Up a Hill')
   })
 
-  it('falls back to Lidarr artist lookup for cover art when there is no suggestedAlbum', async () => {
-    mockCreateLidarrClient.mockReturnValue({
-      lookupAlbum: vi.fn(async () => []),
-      lookupArtist: vi.fn(async () => [
-        {
-          artistName: 'Grouper',
-          foreignArtistId: 'a-1',
-          images: [{ coverType: 'poster', url: '/MediaCover/2/poster.jpg' }],
-        },
-      ]),
-    } as never)
+  it("falls back to the artist's photo when there is no suggestedAlbum", async () => {
+    mockFindArtist.mockResolvedValueOnce({
+      id: 'apple:2',
+      name: 'Grouper',
+      genres: [],
+      imageUrl: 'https://photos/grouper.jpg',
+    })
 
     const app = new Hono()
     app.route(
@@ -243,8 +221,6 @@ describe('POST /api/v1/mood/discover', () => {
             aiProvider: 'openai',
             aiModel: 'gpt-4o-mini',
             aiApiKey: 'test-key',
-            lidarrUrl: 'http://lidarr.local',
-            lidarrApiKey: 'lidarr-key',
           }),
         }),
       ),
@@ -257,7 +233,7 @@ describe('POST /api/v1/mood/discover', () => {
     })
 
     const body = (await res.json()) as { results: Array<{ coverUrl?: string }> }
-    expect(body.results[0]?.coverUrl).toBe('http://lidarr.local/MediaCover/2/poster.jpg')
+    expect(body.results[0]?.coverUrl).toBe('https://photos/grouper.jpg')
   })
 
   it('streams NDJSON results as the provider produces them when asked', async () => {

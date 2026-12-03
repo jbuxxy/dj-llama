@@ -7,7 +7,6 @@ import type { DownloaderService } from '@/core/acquire/service'
 
 import type { GenreService } from '@/core/genre/service'
 import type { LibraryHealthService } from '@/core/library/health'
-import type { SkyHookWarmer } from '@/core/library/skyhook-warmer'
 import type { LibrarySyncStore } from '@/core/library/store'
 import type { SyncOrchestrator } from '@/core/library/sync'
 import type { CronScheduler } from '@/core/ops/cron-scheduler'
@@ -44,7 +43,7 @@ export interface DbDeps {
 export interface SettingsDeps {
   isSetupComplete: () => Promise<boolean>
   getSettings: () => Promise<SettingsRow | null>
-  /** Same, but with Lidarr's stored connection even while it's switched off (Settings screen only). */
+  /** Same, for the Settings screen. */
   getSettingsUnmasked?: () => Promise<SettingsRow | null>
   updateSettings: (partial: Record<string, unknown>) => Promise<void>
   completeSetup: (config: SetupConfig) => Promise<unknown>
@@ -144,9 +143,7 @@ export interface RecommendationDeps {
 
 // ---- Targets ----
 
-// Lidarr is a global, system-managed target now (see db/queries/targets.ts)
-// -- there is no more per-user target CRUD or generic test-by-type probe;
-// each connection has its own dedicated test/save flow in Settings instead.
+// Where approved requests go: the built-in downloader while it's on.
 export interface TargetDeps {
   getEnabledTargetsForUser: (
     userId: number,
@@ -158,7 +155,6 @@ export interface TargetDeps {
 export interface LibraryDeps {
   genreService: GenreService
   libraryHealth: LibraryHealthService
-  skyhookWarmer?: SkyHookWarmer | null
   librarySync: SyncOrchestrator
   librarySyncStore: LibrarySyncStore
   // Fire-and-forget: the Plex webhook (library.new) calls this when new

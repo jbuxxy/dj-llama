@@ -51,31 +51,6 @@ describe('TodaysPick', () => {
     vi.clearAllMocks()
   })
 
-  it('hides playlist-only targets from the approve dropdown', () => {
-    renderWithQuery(
-      <TodaysPick
-        rec={rec}
-        loading={false}
-        onApprove={vi.fn()}
-        onReject={vi.fn()}
-        onSkip={vi.fn()}
-        onRunScan={vi.fn()}
-        targets={[
-          { id: 1, type: 'lidarr', name: 'Main Lidarr' },
-          { id: 2, type: 'lidarr', name: 'Backup Lidarr' },
-          { id: 3, type: 'spotify-playlist', name: 'Spotify Mixes' },
-        ]}
-        onApproveToTarget={vi.fn()}
-      />,
-    )
-
-    fireEvent.click(screen.getByLabelText('Approve to specific target'))
-
-    expect(screen.getByText('Add to Main Lidarr')).toBeInTheDocument()
-    expect(screen.getByText('Add to Backup Lidarr')).toBeInTheDocument()
-    expect(screen.queryByText('Add to Spotify playlist')).not.toBeInTheDocument()
-  })
-
   it('shows popular albums in the approve menu when monitoring options are available', async () => {
     renderWithQuery(
       <TodaysPick

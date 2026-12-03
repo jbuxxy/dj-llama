@@ -31,9 +31,6 @@ export type AutoApproveMonitorOption = 'recommended' | 'all' | 'new'
 type AutoApproveConfig = {
   threshold: number
   monitorOption: AutoApproveMonitorOption
-  qualityProfileId: number
-  metadataProfileId: number
-  rootFolderId?: number
 }
 
 export async function autoApprove(
@@ -51,9 +48,6 @@ export async function autoApprove(
 
   const addOptions: TargetAddOptions = {
     monitorOption: config.monitorOption === 'recommended' ? 'none' : config.monitorOption,
-    qualityProfileId: config.qualityProfileId,
-    metadataProfileId: config.metadataProfileId,
-    rootFolderId: config.rootFolderId,
   }
 
   let approved = 0
@@ -85,8 +79,7 @@ export async function autoApprove(
     )
 
     const extra: StatusUpdateExtra = { targetActions: result.targetActions }
-    if (result.lidarrArtistId) extra.lidarrArtistId = result.lidarrArtistId as number
-    if (result.lidarrError) extra.lidarrError = result.lidarrError
+    if (result.dispatchError) extra.dispatchError = result.dispatchError
     await deps.updateRecommendationStatus(rec.id, result.status, extra)
     if (result.status === 'add_failed') failed++
     else approved++

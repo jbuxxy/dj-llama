@@ -123,8 +123,8 @@ export function largerCover(url: string | undefined): string | undefined {
 }
 
 /**
- * Apple titles singles/EPs "Song - Single" / "Song - EP"; Lidarr (and the
- * existing library) use the plain release title.
+ * Apple titles singles/EPs "Song - Single" / "Song - EP"; the library uses
+ * the plain release title.
  */
 export function plainAlbumTitle(title: string): string {
   return title.replace(/\s+-\s+(single|ep)$/i, '').trim() || title

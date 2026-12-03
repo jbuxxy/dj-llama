@@ -15,7 +15,8 @@ export const backupDataSchema = z.strictObject({
   users: tableArray,
   oauthTokens: tableArray,
   oidcTokens: tableArray.optional(),
-  targets: tableArray,
+  // Older backups only (the retired Lidarr connection); ignored on restore.
+  targets: tableArray.optional(),
   subscriptions: tableArray,
   jobRuns: tableArray,
   recommendationBatches: tableArray,

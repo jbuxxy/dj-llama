@@ -1,7 +1,7 @@
 import { createHttpClient } from './http'
 import { extractImages, type ImageResult } from './image-utils'
 
-type SkyHookArtistResponse = {
+type MusicinfoArtistResponse = {
   images?: Array<{ coverType: string; remoteUrl?: string }>
 }
 
@@ -16,7 +16,7 @@ export function createMusicinfoClient(baseUrl = 'https://api.musicinfo.pro') {
 
   return {
     async lookupArtistImages(mbid: string): Promise<ImageResult> {
-      const data = await http.get<SkyHookArtistResponse>(`/api/v0.4/artist/${mbid}`)
+      const data = await http.get<MusicinfoArtistResponse>(`/api/v0.4/artist/${mbid}`)
       if (!data.images?.length) return {}
       return extractImages(data.images)
     },

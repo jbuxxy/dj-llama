@@ -27,7 +27,6 @@ function emptyBackupData(): BackupData {
     settings: [],
     users: [],
     oauthTokens: [],
-    targets: [],
     subscriptions: [],
     jobRuns: [],
     recommendationBatches: [],
@@ -70,7 +69,7 @@ beforeEach(async () => {
   // were assigned a higher id.
   await db.execute(sql`TRUNCATE
     artist_blocks, playlist_tracks, recommendations, job_runs,
-    recommendation_batches, playlists, subscriptions, targets,
+    recommendation_batches, playlists, subscriptions,
     oauth_tokens, artist_metadata, genres, artists,
     users, settings
     RESTART IDENTITY CASCADE`)
@@ -114,13 +113,6 @@ describe('backup/restore integration', () => {
       username: 'test-backup',
       passwordHash: 'x',
       isAdmin: true,
-    })
-    await db.insert(schema.targets).values({
-      id: 1,
-      type: 'lidarr',
-      name: 'test-target',
-      userId: 1,
-      config: {},
     })
     await db.insert(schema.subscriptions).values({
       id: 1,
@@ -166,7 +158,6 @@ describe('backup/restore integration', () => {
     expect(backup.version).toBe(1)
     expect(backup.data.users).toHaveLength(1)
     expect(backup.data.recommendations).toHaveLength(1)
-    expect(backup.data.targets).toHaveLength(1)
 
     // 3. restoreBackup (clears + restores in a transaction)
     const result = await restoreBackup(db, backup, {})
@@ -180,9 +171,6 @@ describe('backup/restore integration', () => {
 
     const recs = await db.select({ count: sql<number>`count(*)::int` }).from(schema.recommendations)
     expect(recs[0]?.count).toBe(1)
-
-    const targets = await db.select({ count: sql<number>`count(*)::int` }).from(schema.targets)
-    expect(targets[0]?.count).toBe(1)
 
     // 5. Verify sequence reset: insert a new user, confirm no PK collision
     const newUsers = await db
@@ -204,7 +192,6 @@ describe('backup/restore integration', () => {
     await db.insert(schema.settings).values({
       id: 1,
       setupComplete: true,
-      lidarrApiKey: 'enc:v1:abc123',
     })
     await db.insert(schema.users).values({
       id: 1,
@@ -245,13 +232,6 @@ describe('backup/restore integration', () => {
       passwordHash: 'x',
       isAdmin: true,
     })
-    await db.insert(schema.targets).values({
-      id: 1,
-      type: 'lidarr',
-      name: 'idem-target',
-      userId: 1,
-      config: {},
-    })
 
     const backup = await createBackup(db, {})
 
@@ -265,8 +245,6 @@ describe('backup/restore integration', () => {
 
     const users = await db.select({ count: sql<number>`count(*)::int` }).from(schema.users)
     expect(users[0]?.count).toBe(1)
-    const targets = await db.select({ count: sql<number>`count(*)::int` }).from(schema.targets)
-    expect(targets[0]?.count).toBe(1)
   })
 
   // C2: old backups store job history under a `subscriptionRuns` key; restore
@@ -345,14 +323,14 @@ describe('backup/restore integration', () => {
     if (!pgAvailable) return
     initEncryption('round-trip-key')
 
-    const plaintext = 'super-secret-lidarr-key'
+    const plaintext = 'super-secret-ai-key'
     const cipher = encryptField(plaintext)
     expect(cipher).toMatch(/^enc:v1:/)
 
     await db.insert(schema.settings).values({
       id: 1,
       setupComplete: true,
-      lidarrApiKey: cipher,
+      aiApiKey: cipher,
     })
 
     const backup = await createBackup(db, {})
@@ -361,13 +339,11 @@ describe('backup/restore integration', () => {
     const result = await restoreBackup(db, backup, {})
     expect(result.encryptionMismatch).toBe(false)
 
-    const rows = await db
-      .select({ lidarrApiKey: schema.settings.lidarrApiKey })
-      .from(schema.settings)
+    const rows = await db.select({ aiApiKey: schema.settings.aiApiKey }).from(schema.settings)
     // Ciphertext is byte-identical after the round-trip...
-    expect(rows[0]?.lidarrApiKey).toBe(cipher)
+    expect(rows[0]?.aiApiKey).toBe(cipher)
     // ...and still decrypts to the original under the same key.
-    expect(decryptField(rows[0]?.lidarrApiKey)).toBe(plaintext)
+    expect(decryptField(rows[0]?.aiApiKey)).toBe(plaintext)
 
     initEncryption(undefined)
   })

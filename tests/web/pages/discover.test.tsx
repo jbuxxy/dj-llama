@@ -53,7 +53,6 @@ vi.mock('@/web/lib/api', () => ({
   approveRecommendation: vi.fn(),
   approveToTarget: vi.fn(),
   bulkAction: vi.fn(),
-  getWarmStatuses: vi.fn(),
   getPopularAlbums: vi.fn(),
   getPopularAlbumsAvailability: vi
     .fn()
@@ -68,14 +67,10 @@ vi.mock('@/web/lib/api', () => ({
   },
   rescanArtists: vi.fn(),
   triggerPipeline: vi.fn(),
-  listTargets: vi.fn().mockResolvedValue([]),
   exportRecommendations: vi.fn(),
   getUserPreferences: vi.fn().mockResolvedValue({}),
   getAuthStatus: vi.fn().mockResolvedValue({ authenticated: true, isAdmin: true }),
   getCurrentUser: vi.fn().mockResolvedValue({ id: 1, username: 'admin', isAdmin: true }),
-  getLidarrProfiles: vi.fn().mockResolvedValue([{ id: 1, name: 'Any' }]),
-  getLidarrMetadataProfiles: vi.fn().mockResolvedValue([{ id: 1, name: 'Standard' }]),
-  getLidarrRootFolders: vi.fn().mockResolvedValue([{ id: 1, path: '/music', freeSpace: 0 }]),
   // MoodPromptBar (rendered inside DiscoverPage) needs these three; no test
   // here exercises mood search, so an AI-unconfigured settings object (which
   // keeps the component hidden) is enough to satisfy the import.
@@ -90,8 +85,6 @@ import {
   getAuthStatus,
   getCurrentUser,
   getRecommendations,
-  getWarmStatuses,
-  listTargets,
   rescanArtists,
   updateRecommendation,
 } from '@/web/lib/api'
@@ -102,7 +95,6 @@ const mockApproveRecommendation = approveRecommendation as ReturnType<typeof vi.
 const mockBulkAction = bulkAction as ReturnType<typeof vi.fn>
 const mockGetAuthStatus = getAuthStatus as ReturnType<typeof vi.fn>
 const mockGetCurrentUser = getCurrentUser as ReturnType<typeof vi.fn>
-const mockListTargets = listTargets as ReturnType<typeof vi.fn>
 const mockRescanArtists = rescanArtists as ReturnType<typeof vi.fn>
 
 // ---------------------------------------------------------------------------
@@ -116,7 +108,7 @@ const makeRec = (
     status: string
     aiReasoning: string | null
     sources: Record<string, number> | null
-    lidarrError: string | null
+    dispatchError: string | null
   }> = {},
 ) => ({
   id: 1,
@@ -124,7 +116,7 @@ const makeRec = (
   status: 'pending',
   aiReasoning: 'Sounds like something you would enjoy.',
   sources: { listenbrainz: 0.8, lastfm: 0.7 },
-  lidarrError: null,
+  dispatchError: null,
   artist: {
     id: 10,
     name: 'Test Artist',
@@ -151,8 +143,6 @@ function setupMockApi(recs: ReturnType<typeof makeRec>[] = [makeRec()]) {
   mockGetRecommendations.mockResolvedValue(
     makeRes(recs) as unknown as { items: unknown[]; total: number },
   )
-  ;(getWarmStatuses as ReturnType<typeof vi.fn>).mockResolvedValue({ statuses: {} })
-  mockListTargets.mockResolvedValue([])
 }
 
 // ---------------------------------------------------------------------------
@@ -285,7 +275,7 @@ describe('DiscoverPage', () => {
     })
   })
 
-  it('approve button calls approveRecommendation without dialog when no Lidarr targets', async () => {
+  it('approve button calls approveRecommendation without a dialog', async () => {
     mockApproveRecommendation.mockResolvedValue(undefined as unknown as never)
     setupMockApi()
 
@@ -301,7 +291,7 @@ describe('DiscoverPage', () => {
     // biome-ignore lint/style/noNonNullAssertion: checked above
     fireEvent.click(approveButtons[0]!)
 
-    // No Lidarr targets -> no dialog, calls approveRecommendation directly with monitorOption
+    // No dialog: calls approveRecommendation directly with monitorOption
     await waitFor(() => {
       expect(mockApproveRecommendation).toHaveBeenCalledWith(
         1,
@@ -339,8 +329,6 @@ describe('DiscoverPage', () => {
       }
       return Promise.resolve(makeRes([makeRec()]))
     })
-    ;(getWarmStatuses as ReturnType<typeof vi.fn>).mockResolvedValue({ statuses: {} })
-    mockListTargets.mockResolvedValue([])
 
     renderWithQuery(<DiscoverPage />)
 

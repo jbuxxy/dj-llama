@@ -1,8 +1,8 @@
 // Provider-neutral music catalog: what DJ Llama needs to know about a
 // recording and the albums it appears on, from whichever service answers
 // (Apple Music first -- see the provider chain in ./index.ts). Recordings
-// are keyed by ISRC and albums by UPC so no single database (MusicBrainz,
-// Lidarr) has to know a song before it can be found or fetched.
+// are keyed by ISRC and albums by UPC so no single database (MusicBrainz)
+// has to know a song before it can be found or fetched.
 
 export type CatalogProviderId = 'apple' | 'tidal' | 'deezer' | 'youtube' | 'musicbrainz'
 

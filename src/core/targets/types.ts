@@ -2,20 +2,16 @@ import type { ServiceTestResult } from '@/core/types'
 
 export type TargetCapability = 'addArtist' | 'addAlbum' | 'createPlaylist' | 'deletePlaylist'
 
-export const TARGET_TYPES = ['lidarr', 'downloader', 'plex-playlist', 'export'] as const
+export const TARGET_TYPES = ['downloader', 'plex-playlist', 'export'] as const
 export type TargetType = (typeof TARGET_TYPES)[number]
 
 export type TargetAddOptions = {
   monitorOption?: 'all' | 'new' | 'none' | 'selected'
   selectedAlbumIds?: string[]
-  qualityProfileId?: number
-  metadataProfileId?: number
-  rootFolderId?: number
   userId?: number
   recommendationId?: number
   /** The request being dispatched, so the built-in downloader can link its downloads to it. */
   requestId?: number
-  lidarrArtistId?: number
 }
 
 export type TargetResult = {
@@ -80,17 +76,14 @@ export interface DestinationTarget {
     options?: TargetAddOptions,
   ): Promise<TargetResult>
 
-  /** Cancel a whole-discography request: removes the artist entirely (keeps files by default). */
-  removeArtist?(
-    externalId: number | string,
-    options?: { deleteFiles?: boolean; requestId?: number },
-  ): Promise<TargetResult>
-
-  /** Cancel a single-album request: stops Lidarr searching for it without touching the artist. */
-  unmonitorAlbum?(
+  /** Cancel a whole-artist request: stop following and stop its downloads (files stay). */
+  cancelArtist?(
     externalId: number | string,
     options?: { requestId?: number },
   ): Promise<TargetResult>
+
+  /** Cancel a single-album request: stop its download. */
+  cancelAlbum?(externalId: number | string, options?: { requestId?: number }): Promise<TargetResult>
 
   createPlaylist?(
     name: string,

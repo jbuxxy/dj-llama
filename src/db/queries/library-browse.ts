@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { Database } from '@/db'
 
 // Read-only browsing of what's in the library (Library page). Artists and
-// albums come from the synced library tables (Lidarr + this user's Plex),
+// albums come from the synced library tables (the music folder + this user's Plex),
 // de-duplicated across sources; per-file detail (quality) comes from
 // library_tracks, which the built-in downloader writes.
 
@@ -84,7 +84,7 @@ export async function listLibraryArtists(
       LEFT JOIN library_albums al ON al.source = la.source AND al.source_artist_id = la.source_artist_id
         AND al.user_id IS NOT DISTINCT FROM la.user_id
       GROUP BY 1
-      -- Lidarr also tracks artists with nothing on disk; the Library page
+      -- An artist row can exist with no albums left; the Library page
       -- shows only what's actually owned.
       HAVING count(al.id) > 0
     )

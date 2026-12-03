@@ -61,18 +61,18 @@ describe('target-aware approval', () => {
     )
   })
 
-  it('approves with Lidarr target - adds to Lidarr and sets added_to_lidarr', async () => {
+  it('approves with the downloader target and sets added', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
       artist: { mbid: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
-      id: 'lidarr-1',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
         externalId: 42,
       }),
@@ -87,29 +87,29 @@ describe('target-aware approval', () => {
     })
 
     const body = await res.json()
-    expect(body.status).toBe('added_to_lidarr')
+    expect(body.status).toBe('added')
     expect(mockTarget.addArtist).toHaveBeenCalledWith(
       { mbid: 'mbid-1', name: 'Radiohead' },
       expect.any(Object),
     )
   })
 
-  it('partial Lidarr add (artist added, album not monitored) persists the artist link and warns, not orphaned', async () => {
+  it('a partial add (some albums not found) is still added and warns', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
       artist: { mbid: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
-      id: 'lidarr-1',
-      name: 'Lidarr',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      name: 'Built-in Downloader',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
         externalId: 42,
-        warning: 'artist added, but the selected album was not found in Lidarr',
+        warning: '2 queued; 1 not found in any catalog',
       }),
     }
     mockDeps.getEnabledTargetsForUser.mockResolvedValue([mockTarget])
@@ -122,31 +122,30 @@ describe('target-aware approval', () => {
     })
 
     const body = await res.json()
-    // The artist link must persist (no orphan -> retry reconciles, no duplicate).
-    expect(body.status).toBe('added_to_lidarr')
+    expect(body.status).toBe('added')
     expect(mockDeps.updateRecommendationStatus).toHaveBeenCalledWith(
       1,
-      'added_to_lidarr',
-      expect.objectContaining({ lidarrArtistId: 42 }),
+      'added',
+      expect.objectContaining({
+        targetActions: { 'downloader-builtin': expect.objectContaining({ externalId: 42 }) },
+      }),
     )
     // The partial outcome is surfaced, not silent.
-    expect(body.targetSummary.warnings).toContain(
-      'artist added, but the selected album was not found in Lidarr',
-    )
+    expect(body.targetSummary.warnings).toContain('2 queued; 1 not found in any catalog')
   })
 
-  it('approves with failing Lidarr target - sets add_failed', async () => {
+  it('approves with a failing downloader target - sets add_failed', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
       artist: { mbid: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
-      id: 'lidarr-1',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: false,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
         error: 'Already exists',
       }),
@@ -200,44 +199,44 @@ describe('target-aware approval', () => {
       id: 1,
       artist: { mbid: 'mbid-1', name: 'Radiohead' },
     })
-    const lidarrTarget1 = {
-      id: 'lidarr-1',
-      type: 'lidarr',
+    const target1 = {
+      id: 'downloader-builtin',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
         externalId: 42,
       }),
       testConnection: vi.fn(),
     }
-    const lidarrTarget2 = {
-      id: 'lidarr-2',
-      type: 'lidarr',
+    const target2 = {
+      id: 'downloader-2',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 2,
         externalId: 99,
       }),
       testConnection: vi.fn(),
     }
-    mockDeps.getEnabledTargetsForUser.mockResolvedValue([lidarrTarget1, lidarrTarget2])
+    mockDeps.getEnabledTargetsForUser.mockResolvedValue([target1, target2])
 
     const app = createTestApp()
     const res = await app.request('/api/v1/recommendations/1', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'approved', targetId: 'lidarr-2' }),
+      body: JSON.stringify({ status: 'approved', targetId: 'downloader-2' }),
     })
 
     const body = await res.json()
-    expect(body.status).toBe('added_to_lidarr')
-    // Only lidarr-2 should be called
-    expect(lidarrTarget2.addArtist).toHaveBeenCalled()
-    expect(lidarrTarget1.addArtist).not.toHaveBeenCalled()
+    expect(body.status).toBe('added')
+    // Only downloader-2 should be called
+    expect(target2.addArtist).toHaveBeenCalled()
+    expect(target1.addArtist).not.toHaveBeenCalled()
   })
 
   it('handles multiple addArtist targets', async () => {
@@ -245,31 +244,31 @@ describe('target-aware approval', () => {
       id: 1,
       artist: { mbid: 'mbid-1', name: 'Radiohead' },
     })
-    const lidarrTarget1 = {
-      id: 'lidarr-1',
-      type: 'lidarr',
+    const target1 = {
+      id: 'downloader-builtin',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
         externalId: 42,
       }),
       testConnection: vi.fn(),
     }
-    const lidarrTarget2 = {
-      id: 'lidarr-2',
-      type: 'lidarr',
+    const target2 = {
+      id: 'downloader-2',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 2,
         externalId: 99,
       }),
       testConnection: vi.fn(),
     }
-    mockDeps.getEnabledTargetsForUser.mockResolvedValue([lidarrTarget1, lidarrTarget2])
+    mockDeps.getEnabledTargetsForUser.mockResolvedValue([target1, target2])
 
     const app = createTestApp()
     const res = await app.request('/api/v1/recommendations/1', {
@@ -279,11 +278,11 @@ describe('target-aware approval', () => {
     })
 
     const body = await res.json()
-    expect(body.status).toBe('added_to_lidarr')
-    expect(lidarrTarget1.addArtist).toHaveBeenCalled()
-    expect(lidarrTarget2.addArtist).toHaveBeenCalled()
-    expect(body.targetActions['lidarr-1'].status).toBe('added')
-    expect(body.targetActions['lidarr-2'].status).toBe('added')
+    expect(body.status).toBe('added')
+    expect(target1.addArtist).toHaveBeenCalled()
+    expect(target2.addArtist).toHaveBeenCalled()
+    expect(body.targetActions['downloader-builtin'].status).toBe('added')
+    expect(body.targetActions['downloader-2'].status).toBe('added')
   })
 
   it('bulk approve with addArtist targets', async () => {
@@ -292,12 +291,12 @@ describe('target-aware approval', () => {
       artist: { mbid: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
-      id: 'lidarr-1',
-      type: 'lidarr',
+      id: 'downloader-builtin',
+      type: 'downloader',
       capabilities: ['addArtist'],
       addArtist: vi.fn().mockResolvedValue({
         success: true,
-        targetType: 'lidarr',
+        targetType: 'downloader',
         targetId: 1,
         externalId: 42,
       }),
@@ -313,7 +312,7 @@ describe('target-aware approval', () => {
     })
 
     const body = await res.json()
-    expect(body.results[0].status).toBe('added_to_lidarr')
+    expect(body.results[0].status).toBe('added')
     expect(mockTarget.addArtist).toHaveBeenCalledWith(
       { mbid: 'mbid-1', name: 'Radiohead' },
       expect.any(Object),
@@ -390,16 +389,16 @@ describe('target-aware approval', () => {
     })
     mockDeps.getEnabledTargetsForUser.mockResolvedValue([
       {
-        id: 'lidarr-1',
-        type: 'lidarr',
-        name: 'Lidarr Primary',
+        id: 'downloader-builtin',
+        type: 'downloader',
+        name: 'Downloader Primary',
         capabilities: ['addArtist'],
         addArtist: vi.fn().mockResolvedValue({ success: true, externalId: 42 }),
       },
       {
-        id: 'lidarr-2',
-        type: 'lidarr',
-        name: 'Lidarr Backup',
+        id: 'downloader-2',
+        type: 'downloader',
+        name: 'Downloader Backup',
         capabilities: ['addArtist'],
         addArtist: vi.fn().mockResolvedValue({ success: false, error: 'connection refused' }),
       },
@@ -413,39 +412,38 @@ describe('target-aware approval', () => {
     })
 
     const body = await res.json()
-    expect(body.status).toBe('added_to_lidarr')
+    expect(body.status).toBe('added')
     expect(body.targetSummary).toEqual({
       total: 2,
       succeeded: 1,
       failed: 1,
-      failures: [{ id: 'lidarr-2', name: 'Lidarr Backup', error: 'connection refused' }],
+      failures: [{ id: 'downloader-2', name: 'Downloader Backup', error: 'connection refused' }],
       warnings: [],
     })
   })
 
   it('retrying a failed target keeps prior successes and does not regress status', async () => {
-    // Rec already has lidarr-1 succeeded, lidarr-2 failed.
+    // Rec already has downloader-builtin succeeded, downloader-2 failed.
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
       artist: { mbid: 'mbid-1', name: 'Radiohead' },
-      lidarrArtistId: 42,
       targetActions: {
-        'lidarr-1': { status: 'added', externalId: 42 },
-        'lidarr-2': { status: 'failed', error: 'connection refused' },
+        'downloader-builtin': { status: 'added', externalId: 42 },
+        'downloader-2': { status: 'failed', error: 'connection refused' },
       },
     })
     mockDeps.getEnabledTargetsForUser.mockResolvedValue([
       {
-        id: 'lidarr-1',
-        type: 'lidarr',
-        name: 'Lidarr Primary',
+        id: 'downloader-builtin',
+        type: 'downloader',
+        name: 'Downloader Primary',
         capabilities: ['addArtist'],
         addArtist: vi.fn().mockResolvedValue({ success: true, externalId: 42 }),
       },
       {
-        id: 'lidarr-2',
-        type: 'lidarr',
-        name: 'Lidarr Backup',
+        id: 'downloader-2',
+        type: 'downloader',
+        name: 'Downloader Backup',
         capabilities: ['addArtist'],
         // Retry fails again.
         addArtist: vi.fn().mockResolvedValue({ success: false, error: 'still down' }),
@@ -456,19 +454,19 @@ describe('target-aware approval', () => {
     const res = await app.request('/api/v1/recommendations/1', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'approved', targetId: 'lidarr-2' }),
+      body: JSON.stringify({ status: 'approved', targetId: 'downloader-2' }),
     })
 
     const body = await res.json()
-    // lidarr-1 still counts, so the rec is not regressed to add_failed.
-    expect(body.status).toBe('added_to_lidarr')
+    // downloader-builtin still counts, so the rec is not regressed to add_failed.
+    expect(body.status).toBe('added')
     expect(mockDeps.updateRecommendationStatus).toHaveBeenCalledWith(
       1,
-      'added_to_lidarr',
+      'added',
       expect.objectContaining({
         targetActions: expect.objectContaining({
-          'lidarr-1': { status: 'added', externalId: 42 },
-          'lidarr-2': expect.objectContaining({ status: 'failed' }),
+          'downloader-builtin': { status: 'added', externalId: 42 },
+          'downloader-2': expect.objectContaining({ status: 'failed' }),
         }),
       }),
     )
@@ -477,7 +475,7 @@ describe('target-aware approval', () => {
       total: 1,
       succeeded: 0,
       failed: 1,
-      failures: [{ id: 'lidarr-2', name: 'Lidarr Backup', error: 'still down' }],
+      failures: [{ id: 'downloader-2', name: 'Downloader Backup', error: 'still down' }],
       warnings: [],
     })
   })

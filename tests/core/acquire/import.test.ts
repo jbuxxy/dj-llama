@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { cleanName, libraryRelativePath, tagArgs, verifyDownloaded } from '@/core/acquire/import'
 import type { QualityRange } from '@/core/acquire/quality'
 
-describe('cleanName (Lidarr rules)', () => {
+describe('cleanName (the library naming rules)', () => {
   it('uses smart colon replacement and the bad-character table', () => {
     expect(cleanName('Spider-Man: Into the Spider-Verse')).toBe(
       'Spider-Man - Into the Spider-Verse',

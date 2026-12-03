@@ -73,9 +73,6 @@ export const notificationChannel = z.discriminatedUnion('type', [
 ]) satisfies z.ZodType<NotificationChannel>
 
 export const preferencesSchema = z.object({
-  qualityProfileId: z.number().int().optional(),
-  metadataProfileId: z.number().int().optional(),
-  rootFolderId: z.number().int().optional(),
   scheduleCron: z.string().optional(),
   digestCron: z.string().optional(),
   scoreThreshold: z.number().min(0).max(1).optional(),
@@ -86,7 +83,6 @@ export const preferencesSchema = z.object({
   topArtistsLimit: z.number().int().min(1).optional(),
   librarySeedRatio: z.number().min(0).max(1).optional(),
   webhookUrl: z.string().optional(),
-  lidarrPublicUrl: z.string().optional(),
   autoApproveEnabled: z.boolean().optional(),
   autoTuneWeights: z.boolean().optional(),
   autoApproveThreshold: z.number().min(0).max(1).optional(),
@@ -123,15 +119,10 @@ export const preferencesSchema = z.object({
 // behavior). Per-field types prevent accidental string-where-number bugs from
 // the UI or curl.
 export const updateSettingsSchema = z.object({
-  // Lidarr (global, admin-only in handler) -- required, never cleared via this route
-  lidarrUrl: z.string().optional(),
-  lidarrApiKey: z.string().optional(),
-  skipTlsVerify: z.boolean().optional(),
   librarySyncIntervalHours: z.number().int().min(1).max(24).optional(),
 
   // Built-in downloader (global, admin-only)
   downloaderEnabled: z.boolean().optional(),
-  lidarrEnabled: z.boolean().optional(),
   deezerArl: z.string().max(1000).nullable().optional(),
   slskdUrl: z.string().max(500).nullable().optional(),
   slskdApiKey: z.string().max(500).nullable().optional(),

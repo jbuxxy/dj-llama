@@ -19,11 +19,11 @@ export type FulfillmentReconciliationResult = {
 }
 
 /**
- * Checks this user's pending/dispatched requests and added_to_lidarr
+ * Checks this user's pending/dispatched requests and added
  * recommendations against library_artists/library_albums (already kept in
  * sync by the periodic/webhook-triggered library sync) and stamps
  * libraryConfirmedAt the moment a matching mbid shows up. Distinct from
- * `status`, which only ever reflected "Lidarr accepted the add" -- this is
+ * `status`, which only ever reflected "the download was queued" -- this is
  * "we asked for it, and it's actually here now," layered on top rather than
  * replacing the original status.
  *
@@ -37,13 +37,11 @@ export async function reconcileFulfillment(
   db: Database,
   userId: number,
 ): Promise<FulfillmentReconciliationResult> {
-  // library_artists/library_albums has userId=null rows for Lidarr (one
-  // global instance for the whole install, not per-user) and a non-null
-  // userId for Plex (per-user library scan) -- a request is fulfilled the
-  // moment Lidarr has actually downloaded it, which can well precede Plex
-  // ever rescanning and picking up the same mbid itself. Matching only this
-  // user's own rows meant a Lidarr-confirmed download could never surface
-  // here at all.
+  // library_artists/library_albums has userId=null rows for the music
+  // folder (one for the whole install, not per-user) and a non-null userId
+  // for Plex (per-user library scan) -- a request is fulfilled the moment
+  // its files are in the folder, which can well precede Plex ever
+  // rescanning. Matching only this user's own rows would miss that.
   // Matched by MusicBrainz id where both sides have one, otherwise by name
   // (artist) and artist + title (album) -- requests from Search and most
   // Plex artists have no MusicBrainz id.
@@ -89,16 +87,11 @@ export async function reconcileFulfillment(
     }
   }
 
-  // Includes 'failed', not just 'dispatched'/'pending': Lidarr's own add
-  // flow does a synchronous, sequential full-catalog metadata + cover-art
-  // refresh per artist before it responds to anything else (confirmed live
-  // -- a burst of approvals left Lidarr's own /api/v1/artist unresponsive
-  // for minutes while it churned through refreshes), which routinely
-  // outlasts this app's client-side timeout. The add call gets aborted and
-  // recorded as 'failed' while Lidarr keeps working in the background and
-  // completes it anyway moments later -- without 'failed' here, a request
-  // that actually succeeded stays mislabeled "failed" forever, since
-  // nothing else ever re-checks a failed request against the library.
+  // Includes 'failed', not just 'dispatched'/'pending': a request can be
+  // recorded as failed (a timeout, a source that gave up) and the music
+  // still arrive another way -- without 'failed' here it would stay
+  // mislabeled "failed" forever, since nothing else ever re-checks a failed
+  // request against the library.
   const pendingRequests = await db
     .select()
     .from(requests)
@@ -153,7 +146,7 @@ export async function reconcileFulfillment(
   }
 
   // A 'failed' request that turns out to already be in the library didn't
-  // actually fail -- Lidarr just finished after this app's client gave up.
+  // actually fail -- it arrived after the request gave up.
   // Correct the status too, not just libraryConfirmedAt, so it stops
   // showing as a failure (with a stale error message and a "Retry" button
   // that would only re-do already-finished work) once it's confirmed done.
@@ -178,7 +171,7 @@ export async function reconcileFulfillment(
     .where(
       and(
         eq(recommendations.userId, userId),
-        eq(recommendations.status, 'added_to_lidarr'),
+        eq(recommendations.status, 'added'),
         isNull(recommendations.libraryConfirmedAt),
       ),
     )

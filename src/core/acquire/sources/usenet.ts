@@ -10,8 +10,8 @@ import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../
 // Usenet, albums only: Prowlarr searches the Usenet indexers, SABnzbd
 // downloads and unpacks. A release name says the format ("WEB-FLAC",
 // "320kbps", "24BIT"); the importer checks the real files afterwards
-// anyway. Downloads go in their own SABnzbd category so Lidarr (which
-// watches "music") never tries to import them too.
+// anyway. Downloads go in their own SABnzbd category so nothing else
+// watching "music" tries to import them too.
 
 const AUDIO = /\.(mp3|flac|m4a|aac|ogg|opus|wav|alac)$/i
 const POLL_MS = 5_000

@@ -32,8 +32,8 @@ export async function getOverviewStats(db: Database): Promise<OverviewStats> {
     SELECT
       COUNT(r.id)::int AS total_recs,
       COALESCE(AVG(r.score), 0)::float AS avg_score,
-      COUNT(CASE WHEN r.status IN ('approved', 'added_to_lidarr') THEN 1 END)::int AS approved,
-      COUNT(CASE WHEN r.status IN ('approved', 'added_to_lidarr', 'rejected') THEN 1 END)::int AS acted
+      COUNT(CASE WHEN r.status IN ('approved', 'added') THEN 1 END)::int AS approved,
+      COUNT(CASE WHEN r.status IN ('approved', 'added', 'rejected') THEN 1 END)::int AS acted
     FROM recommendations r
   `)
   const row = rows.rows[0] as {
@@ -69,7 +69,7 @@ export async function getBatchesWithCounts(
       b.status,
       b.stats,
       COUNT(r.id)::int AS total,
-      COUNT(CASE WHEN r.status IN ('approved', 'added_to_lidarr') THEN 1 END)::int AS approved,
+      COUNT(CASE WHEN r.status IN ('approved', 'added') THEN 1 END)::int AS approved,
       COUNT(CASE WHEN r.status = 'rejected' THEN 1 END)::int AS rejected,
       COUNT(CASE WHEN r.status = 'pending' THEN 1 END)::int AS pending
     FROM recommendation_batches b
@@ -109,7 +109,7 @@ export async function getTopGenres(db: Database): Promise<GenreStat[]> {
     SELECT
       unnest(a.genres) AS genre,
       COUNT(*)::int AS count,
-      COUNT(CASE WHEN r.status IN ('approved', 'added_to_lidarr') THEN 1 END)::int AS approved
+      COUNT(CASE WHEN r.status IN ('approved', 'added') THEN 1 END)::int AS approved
     FROM recommendations r
     JOIN artists a ON a.id = r.artist_id
     WHERE a.genres IS NOT NULL
@@ -144,12 +144,12 @@ export async function getApprovalTrend(db: Database): Promise<ApprovalTrend[]> {
     SELECT
       b.id,
       b.created_at,
-      COUNT(CASE WHEN r.status IN ('approved', 'added_to_lidarr') THEN 1 END)::int AS approved,
-      COUNT(CASE WHEN r.status IN ('approved', 'added_to_lidarr', 'rejected') THEN 1 END)::int AS acted
+      COUNT(CASE WHEN r.status IN ('approved', 'added') THEN 1 END)::int AS approved,
+      COUNT(CASE WHEN r.status IN ('approved', 'added', 'rejected') THEN 1 END)::int AS acted
     FROM recommendation_batches b
     LEFT JOIN recommendations r ON r.batch_id = b.id
     GROUP BY b.id
-    HAVING COUNT(CASE WHEN r.status IN ('approved', 'added_to_lidarr', 'rejected') THEN 1 END) > 0
+    HAVING COUNT(CASE WHEN r.status IN ('approved', 'added', 'rejected') THEN 1 END) > 0
     ORDER BY b.created_at
   `)
   return (rows.rows as { id: number; created_at: string; approved: number; acted: number }[]).map(

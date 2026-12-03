@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useLidarrActive } from '../hooks/use-lidarr-active'
-import { getAlbums, getRequestArtistDetail } from '../lib/api'
+import { getRequestArtistDetail } from '../lib/api'
 import { ArtistThumb } from './artist-thumb'
 import { Button } from './ui/button'
 
@@ -61,26 +60,19 @@ export function AlbumPicker({
   onConfirm,
   onCancel,
 }: Props) {
-  // Apple Music's discography for the built-in downloader; Lidarr only
-  // knows MusicBrainz release groups, so it keeps those.
-  const lidarr = useLidarrActive()
+  // The artist's discography from the music catalog (Apple Music).
   const albumsQuery = useQuery({
-    queryKey: ['album-picker', lidarr ? 'mb' : 'catalog', artistMbid],
+    queryKey: ['album-picker', 'catalog', artistMbid],
     queryFn: async (): Promise<PickerAlbum[]> =>
-      lidarr
-        ? (await getAlbums(artistMbid)).map((a) => ({
-            ...a,
-            coverUrl: `https://coverartarchive.org/release-group/${a.id}/front-250`,
-          }))
-        : (await getRequestArtistDetail(artistMbid)).albums
-            .filter((a) => a.kind !== 'compilation')
-            .map((a) => ({
-              id: a.albumId,
-              title: a.title,
-              type: KIND_LABEL[a.kind] ?? 'Album',
-              firstReleaseDate: a.releaseDate,
-              coverUrl: a.coverUrl?.replace(/\/600x600/, '/200x200'),
-            })),
+      (await getRequestArtistDetail(artistMbid)).albums
+        .filter((a) => a.kind !== 'compilation')
+        .map((a) => ({
+          id: a.albumId,
+          title: a.title,
+          type: KIND_LABEL[a.kind] ?? 'Album',
+          firstReleaseDate: a.releaseDate,
+          coverUrl: a.coverUrl?.replace(/\/600x600/, '/200x200'),
+        })),
   })
 
   const sortedAlbums = [...(albumsQuery.data ?? [])].sort((a, b) => {

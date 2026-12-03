@@ -7,7 +7,6 @@ import { createSession } from '@/core/sessions'
 const mocks = vi.hoisted(() => ({
   audiodbClient: { getArtistImages: vi.fn(), searchArtistByName: vi.fn() },
   fanartClient: { getArtistImages: vi.fn() },
-  lidarrClient: { lookupArtist: vi.fn() },
   musicBrainzClient: { lookupArtist: vi.fn(), searchArtist: vi.fn() },
   musicinfoClient: { lookupArtistImages: vi.fn() },
   fetchArtistImage: vi.fn(),
@@ -21,11 +20,6 @@ vi.mock('@/core/clients/audiodb', async (importOriginal) => {
 
 vi.mock('@/core/clients/fanart', () => ({
   createFanartClient: vi.fn(() => mocks.fanartClient),
-}))
-
-vi.mock('@/core/clients/lidarr', () => ({
-  createLidarrClient: vi.fn(() => mocks.lidarrClient),
-  getSharedLidarrClient: vi.fn(() => mocks.lidarrClient),
 }))
 
 vi.mock('@/core/clients/musicbrainz', () => ({
@@ -105,8 +99,6 @@ function makeDeps(overrides: Partial<AppDependencies> = {}): AppDependencies {
       async () =>
         ({
           id: 1,
-          lidarrUrl: 'http://lidarr:8686',
-          lidarrApiKey: 'key',
           aiProvider: 'openai',
           aiModel: 'gpt-4o-mini',
           preferences: null,
@@ -339,8 +331,6 @@ describe('POST /api/v1/pipeline/quick-discover', () => {
           async () =>
             ({
               id: 1,
-              lidarrUrl: null,
-              lidarrApiKey: null,
               aiProvider: 'openai',
               aiModel: 'gpt-4o-mini',
               aiApiKey: 'test-key',
@@ -401,8 +391,6 @@ describe('POST /api/v1/pipeline/rescan', () => {
         async () =>
           ({
             id: 1,
-            lidarrUrl: 'http://lidarr:8686',
-            lidarrApiKey: 'key',
             audiodbApiKey: 'audiodb-key',
             preferences: {
               fanartApiKey: 'fanart-key',
@@ -514,7 +502,6 @@ describe('POST /api/v1/pipeline/rescan', () => {
       mbid,
       'Fallback Artist',
       mocks.audiodbClient,
-      mocks.lidarrClient,
       mocks.fanartClient,
       mocks.musicinfoClient,
     )

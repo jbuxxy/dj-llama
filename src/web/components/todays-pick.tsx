@@ -1,8 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown } from 'lucide-react'
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, useState } from 'react'
 import { albumCoverUrl as albumCoverUrl_ } from '@/core/catalog/cover'
-import { useClickOutside } from '../hooks/use-click-outside'
 import { usePopularAlbumsAvailability } from '../hooks/use-popular-albums-availability'
 import { getAlbumPreview } from '../lib/api'
 import { hueFromName } from '../lib/utils'
@@ -34,8 +32,6 @@ export type Recommendation = {
   }
 }
 
-import { canApproveArtistToTarget, TargetIcon, targetActionLabel } from './target-utils'
-
 type TodaysPickProps = {
   rec: Recommendation | null
   loading: boolean
@@ -43,8 +39,6 @@ type TodaysPickProps = {
   onReject: (id: number) => void
   onSkip: (id: number) => void
   onRunScan: () => void
-  targets?: Array<{ id: number; type: string; name: string }>
-  onApproveToTarget?: (recId: number, targetId: string) => void
   onApproveWithOption?: (recId: number, option: MonitorOption) => void
   onOpenAlbumPicker?: (recId: number) => void
   onApproveWholeDiscography?: (recId: number, scope?: 'all' | 'new') => void
@@ -57,21 +51,12 @@ export function TodaysPick({
   onReject,
   onSkip,
   onRunScan,
-  targets,
-  onApproveToTarget,
   onApproveWithOption,
   onOpenAlbumPicker,
   onApproveWholeDiscography,
 }: TodaysPickProps) {
   const [imgError, setImgError] = useState(false)
   const [coverError, setCoverError] = useState(false)
-  const [dropdownOpen, setDropdownOpen] = useState(false)
-  const dropdownRef = useRef<HTMLDivElement>(null)
-  const actionableTargets = (targets ?? []).filter((target) =>
-    canApproveArtistToTarget(target.type),
-  )
-
-  useClickOutside(dropdownRef, () => setDropdownOpen(false), dropdownOpen)
   const popularAvailable = usePopularAlbumsAvailability()
 
   const { data: albumPreview } = useQuery({
@@ -273,65 +258,17 @@ export function TodaysPick({
           >
             Skip
           </button>
-          {actionableTargets.length > 1 ? (
-            <div ref={dropdownRef} className="relative flex-1">
-              <div className="flex">
-                <button
-                  type="button"
-                  onClick={() => onApprove(rec.id)}
-                  className="flex-1 py-2 text-sm font-medium text-center rounded-l-lg border border-approve/30 text-approve bg-approve/5 hover:bg-approve/15 transition-colors"
-                >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDropdownOpen((v) => !v)}
-                  className="px-2 py-2 text-sm font-medium rounded-r-lg border border-l-0 border-approve/30 text-approve bg-approve/5 hover:bg-approve/15 transition-colors"
-                  aria-label="Approve to specific target"
-                >
-                  <ChevronDown size={14} />
-                </button>
-              </div>
-              {dropdownOpen && (
-                <div className="absolute right-0 bottom-full mb-1 z-20 rounded-lg border border-border bg-surface shadow-lg py-1 min-w-[180px]">
-                  {actionableTargets.map((target) => (
-                    <button
-                      key={target.id}
-                      type="button"
-                      onClick={() => {
-                        onApproveToTarget?.(rec.id, `${target.type}-${target.id}`)
-                        setDropdownOpen(false)
-                      }}
-                      className="w-full text-left px-3 py-1.5 text-sm text-text hover:bg-accent/10 flex items-center gap-2"
-                    >
-                      <TargetIcon type={target.type} />
-                      {targetActionLabel(target.type, target.name)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex-1">
-              {rec.kind === 'album' ? (
-                onApproveWholeDiscography ? (
-                  <AlbumApprove
-                    artistMbid={rec.artist.mbid ?? ''}
-                    artistName={rec.artist.name}
-                    fill
-                    onApprove={() => onApprove(rec.id)}
-                    onApproveWholeDiscography={(scope) => onApproveWholeDiscography(rec.id, scope)}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onApprove(rec.id)}
-                    className="w-full py-2 text-sm font-medium text-center rounded-lg border border-approve/30 text-approve bg-approve/5 hover:bg-approve/15 transition-colors"
-                  >
-                    Approve
-                  </button>
-                )
-              ) : !onApproveWithOption || !onOpenAlbumPicker ? (
+          <div className="flex-1">
+            {rec.kind === 'album' ? (
+              onApproveWholeDiscography ? (
+                <AlbumApprove
+                  artistMbid={rec.artist.mbid ?? ''}
+                  artistName={rec.artist.name}
+                  fill
+                  onApprove={() => onApprove(rec.id)}
+                  onApproveWholeDiscography={(scope) => onApproveWholeDiscography(rec.id, scope)}
+                />
+              ) : (
                 <button
                   type="button"
                   onClick={() => onApprove(rec.id)}
@@ -339,18 +276,26 @@ export function TodaysPick({
                 >
                   Approve
                 </button>
-              ) : (
-                <MonitoringOptions
-                  artistMbid={rec.artist.mbid ?? ''}
-                  artistName={rec.artist.name}
-                  fill
-                  popularAvailable={popularAvailable}
-                  onApprove={(option) => onApproveWithOption(rec.id, option)}
-                  onOpenAlbumPicker={() => onOpenAlbumPicker(rec.id)}
-                />
-              )}
-            </div>
-          )}
+              )
+            ) : !onApproveWithOption || !onOpenAlbumPicker ? (
+              <button
+                type="button"
+                onClick={() => onApprove(rec.id)}
+                className="w-full py-2 text-sm font-medium text-center rounded-lg border border-approve/30 text-approve bg-approve/5 hover:bg-approve/15 transition-colors"
+              >
+                Approve
+              </button>
+            ) : (
+              <MonitoringOptions
+                artistMbid={rec.artist.mbid ?? ''}
+                artistName={rec.artist.name}
+                fill
+                popularAvailable={popularAvailable}
+                onApprove={(option) => onApproveWithOption(rec.id, option)}
+                onOpenAlbumPicker={() => onOpenAlbumPicker(rec.id)}
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>

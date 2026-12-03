@@ -18,18 +18,18 @@ function makeSource(id: string, mbidQuality: 'high' | 'low' = 'high'): LibrarySo
 describe('LibrarySourceRegistry', () => {
   it('registers and retrieves sources by id', () => {
     const reg = new LibrarySourceRegistry()
-    const lidarr = makeSource('lidarr')
-    reg.register(lidarr)
-    expect(reg.get('lidarr')).toBe(lidarr)
+    const folder = makeSource('filesystem')
+    reg.register(folder)
+    expect(reg.get('filesystem')).toBe(folder)
   })
 
   it('returns all sources sorted by mbidQuality desc (high first)', () => {
     const reg = new LibrarySourceRegistry()
     reg.register(makeSource('plex', 'low'))
-    reg.register(makeSource('lidarr', 'high'))
+    reg.register(makeSource('filesystem', 'high'))
     reg.register(makeSource('jellyfin', 'high'))
     const ordered = reg.allOrdered()
-    expect(ordered.map((s) => s.id)).toEqual(['lidarr', 'jellyfin', 'plex'])
+    expect(ordered.map((s) => s.id)).toEqual(['filesystem', 'jellyfin', 'plex'])
   })
 
   it('returns empty array when no sources registered', () => {
@@ -39,7 +39,7 @@ describe('LibrarySourceRegistry', () => {
 
   it('clear removes all sources', () => {
     const reg = new LibrarySourceRegistry()
-    reg.register(makeSource('lidarr'))
+    reg.register(makeSource('filesystem'))
     reg.clear()
     expect(reg.allOrdered()).toEqual([])
   })

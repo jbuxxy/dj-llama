@@ -1,11 +1,8 @@
 import { type PopularAlbumCandidate, selectPopularReleaseGroups } from '@/core/albums/popular'
-import { realMbid } from '@/core/catalog/artist-id'
 import { findArtistByName, getArtist as getCatalogArtist } from '@/core/catalog/browse'
 import type { MBReleaseGroup } from '@/core/clients/musicbrainz'
-import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { findExactArtistByName, getPopularAlbumsForArtist } from '@/core/clients/spotify'
 import type { TargetAddOptions } from '@/core/targets/types'
-import { mergePreferences } from '@/db/schema'
 import type { AppDependencies } from '@/server'
 
 export type MonitorOption = 'all' | 'new' | 'none' | 'selected' | 'popular'
@@ -82,12 +79,8 @@ async function resolvePopularAlbumIds(
   }
 
   // What the popular titles are matched against: the artist's releases in
-  // the music catalog (catalog ids the built-in downloader fetches), or
-  // MusicBrainz release groups when Lidarr is the engine (it needs those).
-  const targets = await deps.getEnabledTargetsForUser(userId)
-  const releaseGroups = targets.some((t) => t.type === 'lidarr')
-    ? await createMusicBrainzClient().getReleaseGroups(realMbid(artist.mbid) ?? '')
-    : await catalogReleaseGroups(artist.name)
+  // the music catalog (catalog ids the downloader fetches).
+  const releaseGroups = await catalogReleaseGroups(artist.name)
 
   const candidates = await spotifyPopularCandidates(deps, userId, artist)
   if (candidates.length === 0) {
@@ -109,8 +102,9 @@ async function resolvePopularAlbumIds(
 }
 
 /**
- * Build Lidarr add options from per-user preferences (with global fallback).
- * Also used by the requests workflow (server/routes/requests.ts).
+ * Options for sending an artist or album to the downloader: which releases
+ * ('popular' resolves to a selection here). Also used by the requests
+ * workflow (server/routes/requests.ts).
  */
 export async function buildAddOptions(
   deps: AppDependencies,
@@ -119,19 +113,8 @@ export async function buildAddOptions(
   overrides: {
     monitorOption?: MonitorOption
     selectedAlbumIds?: string[]
-    qualityProfileId?: number
-    metadataProfileId?: number
-    rootFolderId?: number
   },
 ): Promise<TargetAddOptions> {
-  const settings = await deps.getSettings()
-  const globalPrefs = settings?.preferences ?? null
-  // Lidarr's quality/metadata profile and root folder are admin-only global
-  // defaults -- always read from global settings, never a per-user override
-  // (unlike the ad-hoc per-approval overrides below, which are a deliberate,
-  // separate feature: an explicit choice made at the moment of approving one
-  // specific item, not a standing preference).
-  const prefs = mergePreferences(globalPrefs)
   const popularAlbumIds =
     overrides.monitorOption === 'popular'
       ? await resolvePopularAlbumIds(deps, userId, artist)
@@ -149,8 +132,5 @@ export async function buildAddOptions(
       : overrides.selectedAlbumIds
         ? { selectedAlbumIds: overrides.selectedAlbumIds }
         : {}),
-    qualityProfileId: overrides.qualityProfileId ?? prefs.qualityProfileId,
-    metadataProfileId: overrides.metadataProfileId ?? prefs.metadataProfileId,
-    rootFolderId: overrides.rootFolderId ?? prefs.rootFolderId,
   }
 }

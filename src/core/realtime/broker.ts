@@ -30,7 +30,7 @@ export type RealtimeEvent =
   // same feed aren't wired to this yet; those still refresh on the existing
   // poll/focus cadence.
   | { type: 'activity-updated' }
-  // A background job for this user (scan, sync, playlist, Lidarr dispatch...)
+  // A background job for this user (scan, sync, playlist, download requests...)
   // was queued, progressed, or finished -- see core/jobs/activity.ts. Drives
   // the header activity indicator and live progress toasts.
   | { type: 'job'; job: ActivityJob }

@@ -25,25 +25,3 @@ export async function resolveUserPreferences(
   }
   return globalPrefs
 }
-
-/**
- * Lidarr's quality/metadata profile and root folder are admin-only global
- * defaults, unlike everything else resolveUserPreferences resolves (score
- * threshold, weights, auto-approve, etc, which genuinely are per-user).
- * Callers that build a merged preferences object for pipeline/dispatch
- * purposes should route the result through this so these 3 fields always
- * come from the global settings row, regardless of what a user's own stored
- * preferences contain (including stale values from before this was global).
- */
-export function withGlobalLidarrDefaults<T extends Partial<Preferences> | null>(
-  resolved: T,
-  globalPrefs: Partial<Preferences> | null,
-): T {
-  if (!resolved) return resolved
-  return {
-    ...resolved,
-    qualityProfileId: globalPrefs?.qualityProfileId,
-    metadataProfileId: globalPrefs?.metadataProfileId,
-    rootFolderId: globalPrefs?.rootFolderId,
-  }
-}

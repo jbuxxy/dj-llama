@@ -5,8 +5,8 @@ import { createHash } from 'node:crypto'
 // and the Taste Map are all keyed by one. These ids are UUID version 5
 // (SHA-1 of the catalog id under DJ Llama's own namespace); MusicBrainz ids
 // are version 4, so the two never collide and can always be told apart.
-// A synthetic id must never be sent to MusicBrainz, ListenBrainz, fanart.tv
-// or Lidarr, or written into file tags -- check isSyntheticArtistId.
+// A synthetic id must never be sent to MusicBrainz, ListenBrainz or
+// fanart.tv, or written into file tags -- check isSyntheticArtistId.
 
 const NAMESPACE = Buffer.from('6d6a6c6c616d612d617274697374730a', 'hex') // "djllama-artists\n"
 

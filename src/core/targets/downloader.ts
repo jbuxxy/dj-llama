@@ -4,8 +4,8 @@ import { errMsg } from '@/core/validation'
 import type { DestinationTarget, TargetAddOptions, TargetResult } from './types'
 
 // The built-in downloader as a request target: album requests and
-// recommendation approvals queue the album itself instead of handing an
-// artist to Lidarr. Artist approvals map Lidarr's monitor options:
+// recommendation approvals queue the album itself. Artist approvals take a
+// monitor option:
 //   none      -> nothing to fetch (discovery only)
 //   selected  -> those albums (also what "popular" resolves to)
 //   all       -> every studio album and EP
@@ -163,7 +163,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
       }
     },
 
-    async removeArtist(externalId, options) {
+    async cancelArtist(externalId, options) {
       // "artist:<mbid, catalog id or name>|<name>" (older rows: "artist:<mbid>").
       const [key = '', name = ''] = String(externalId)
         .replace(/^artist:/, '')
@@ -188,7 +188,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
       }
     },
 
-    async unmonitorAlbum(externalId, options) {
+    async cancelAlbum(externalId, options) {
       const id = Number(externalId)
       if (Number.isFinite(id)) await deps.cancelDownload(id, options?.requestId)
       return { success: true, targetType: 'downloader', targetId: 0 }

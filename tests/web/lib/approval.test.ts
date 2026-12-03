@@ -12,7 +12,7 @@ describe('reportApprovalOutcome', () => {
 
   it('returns true and shows nothing when every target succeeds', () => {
     const clean = reportApprovalOutcome({
-      status: 'added_to_lidarr',
+      status: 'added',
       targetSummary: { total: 2, succeeded: 2, failed: 0, failures: [] },
     })
     expect(clean).toBe(true)
@@ -22,12 +22,12 @@ describe('reportApprovalOutcome', () => {
 
   it('warns with counts and failed names on partial failure', () => {
     const clean = reportApprovalOutcome({
-      status: 'added_to_lidarr',
+      status: 'added',
       targetSummary: {
         total: 3,
         succeeded: 2,
         failed: 1,
-        failures: [{ id: 'lidarr-2', name: 'Backup', error: 'down' }],
+        failures: [{ id: 'downloader-2', name: 'Backup', error: 'down' }],
       },
     })
     expect(clean).toBe(false)
@@ -47,8 +47,8 @@ describe('reportApprovalOutcome', () => {
         succeeded: 0,
         failed: 2,
         failures: [
-          { id: 'lidarr-1', name: 'A' },
-          { id: 'lidarr-2', name: 'B' },
+          { id: 'downloader-builtin', name: 'A' },
+          { id: 'downloader-2', name: 'B' },
         ],
       },
     })

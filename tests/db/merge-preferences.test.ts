@@ -63,12 +63,10 @@ describe('mergePreferences', () => {
 
   it('preserves top-level scalar overrides', () => {
     const merged = mergePreferences({
-      qualityProfileId: 42,
       autoApproveEnabled: true,
       autoApproveThreshold: 0.95,
       scoreThreshold: 0.6,
     })
-    expect(merged.qualityProfileId).toBe(42)
     expect(merged.autoApproveEnabled).toBe(true)
     expect(merged.autoApproveThreshold).toBe(0.95)
     expect(merged.scoreThreshold).toBe(0.6)

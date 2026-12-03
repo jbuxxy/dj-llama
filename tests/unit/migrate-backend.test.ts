@@ -46,7 +46,7 @@ async function seedFullFixtures(db: TestDatabase) {
   })
   await db.insert(schema.libraryArtists).values({
     userId: user.id,
-    source: 'lidarr',
+    source: 'filesystem',
     sourceArtistId: 'migration-artist',
     name: artist.name,
     nameNormalized: 'migration artist',
@@ -182,7 +182,7 @@ describe('migrateBackend', () => {
                 {
                   id: 1,
                   userId: 999, // no such user -> FK violation
-                  source: 'lidarr',
+                  source: 'filesystem',
                   sourceAlbumId: 'invalid-album',
                   correctAlbumMbid: null,
                 },

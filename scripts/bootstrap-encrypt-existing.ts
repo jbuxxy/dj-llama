@@ -75,35 +75,6 @@ async function encryptNested(site: { table: string; column: string; path: string
   return { scanned: rows.length, encrypted }
 }
 
-// targets.config is an untyped jsonb blob (no fixed shape). Heuristically
-// encrypt string values under keys that look like secrets -- matches the
-// same key names the app itself writes when creating/updating a target.
-const SECRET_KEY_PATTERN = /apikey|password|token|secret/i
-
-async function encryptTargetsConfig(): Promise<Result> {
-  const rows = (await db.execute(sql`SELECT id, config FROM targets`)).rows as Array<{
-    id: number
-    config: Record<string, unknown> | null
-  }>
-  let encrypted = 0
-  for (const row of rows) {
-    if (!row.config || typeof row.config !== 'object') continue
-    let changed = false
-    const next: Record<string, unknown> = { ...row.config }
-    for (const [k, v] of Object.entries(row.config)) {
-      if (typeof v === 'string' && !v.startsWith('enc:v1:') && SECRET_KEY_PATTERN.test(k)) {
-        next[k] = encryptField(v)
-        changed = true
-      }
-    }
-    if (changed) {
-      await db.execute(sql`UPDATE targets SET config = ${next} WHERE id = ${row.id}`)
-      encrypted++
-    }
-  }
-  return { scanned: rows.length, encrypted }
-}
-
 async function main(): Promise<void> {
   let totalScanned = 0
   let totalEncrypted = 0
@@ -122,12 +93,6 @@ async function main(): Promise<void> {
     totalScanned += scanned
     totalEncrypted += encrypted
   }
-  process.stdout.write('targets.config ... ')
-  const { scanned, encrypted } = await encryptTargetsConfig()
-  console.log(`${scanned} rows checked, ${encrypted} encrypted`)
-  totalScanned += scanned
-  totalEncrypted += encrypted
-
   console.log(`\nDone. ${totalEncrypted} value(s) encrypted across ${totalScanned} row(s) checked.`)
   await closeDb()
 }

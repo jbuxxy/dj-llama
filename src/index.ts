@@ -18,13 +18,6 @@ import { setCatalogCacheStore } from './core/catalog/cache'
 import { getPlaylistTracks as getAppleMusicPlaylistTracks } from './core/clients/apple-music'
 import { createDeezerClient } from './core/clients/deezer'
 import { fetchDeezerPlaylistTracks } from './core/clients/deezer-playlist'
-import {
-  createLidarrClient,
-  getSharedLidarrClient,
-  type LidarrAlbum,
-  type LidarrAlbumLookupResult,
-} from './core/clients/lidarr'
-import { createMusicBrainzClient } from './core/clients/musicbrainz'
 import { createPlexClient } from './core/clients/plex'
 import { tryConsume } from './core/clients/rate-limiter'
 import {
@@ -45,17 +38,10 @@ import { startJobRetention } from './core/jobs/retention'
 import { startStuckDetector } from './core/jobs/stuck-detector'
 import { type FolderHealthDeps, LibraryHealthService } from './core/library/health'
 import { startLibraryHealthScheduler } from './core/library/health-scheduler'
-import {
-  normalizeAlbumTitle,
-  normalizeArtistName,
-  normalizeTrackTitle,
-} from './core/library/normalize'
 import { reconcileFulfillment } from './core/library/reconcile-fulfillment'
 import { createLibraryScanner, underRoot } from './core/library/scan'
 import { startLibrarySyncScheduler } from './core/library/scheduler'
-import { SkyHookWarmer } from './core/library/skyhook-warmer'
 import { createFilesystemLibrarySource } from './core/library/sources/filesystem'
-import { createLidarrLibrarySource } from './core/library/sources/lidarr'
 import { createPlexLibrarySource } from './core/library/sources/plex'
 import { createLibrarySyncStore } from './core/library/store'
 import { createSyncOrchestrator, type SyncOrchestrator } from './core/library/sync'
@@ -75,7 +61,6 @@ import {
 import { findGapFillCandidates } from './core/pipeline/gap-fill'
 import { waitForGenreWarmers } from './core/pipeline/genre-backfill'
 import { PipelineOrchestrator } from './core/pipeline/orchestrator'
-import { originalReleaseTier, pickBestReleaseGroup } from './core/pipeline/resolve'
 import type { StoreDb } from './core/pipeline/store'
 import { buildTrackTasteProfile } from './core/pipeline/track-taste'
 import { type ExternalTrack, importExternalPlaylistToPlex } from './core/playlists/external-import'
@@ -93,26 +78,12 @@ import type { ResolvedTrack } from './core/playlists/types'
 import { createPlexSource } from './core/plugins/plex'
 import { SourceRegistry } from './core/plugins/registry'
 import { AiBudgetExceededError, createBudgetGuard } from './core/providers/budget'
-import { buildAlbumResolutionPrompt, buildTasteProfilePrompt } from './core/providers/prompt'
+import { buildTasteProfilePrompt } from './core/providers/prompt'
 import { createDefaultRegistry } from './core/providers/registry'
 import { realtimeBroker } from './core/realtime/broker'
 import { freeDiscoverSlots, refillDiscover } from './core/recommendations/discover-queue'
-import { searchTrackAlbums } from './core/search/track-albums'
 import { setSessionStore } from './core/sessions'
-import { dispatchToTargets, isTargetSuccess } from './core/targets/dispatch'
-import { createLidarrTarget } from './core/targets/lidarr'
-import {
-  isAutoRepairable,
-  isStuckCandidate,
-  lidarrAlbumLookup,
-  STUCK_REQUEST_MIN_AGE_MS,
-  stuckInLidarrReason,
-} from './core/targets/lidarr-stuck'
-import {
-  normalize as normalizeForMatch,
-  stripSearchQualifier,
-  stripTrailingParenthetical,
-} from './core/targets/playlist-match'
+import { stripSearchQualifier } from './core/targets/playlist-match'
 import {
   createPlexPlaylistTarget,
   type SweepLiveTracksResult,
@@ -164,7 +135,6 @@ import {
   markLibraryHealthScanStarted,
   saveLibraryHealthState,
 } from './db/queries/library-health'
-import { getCachedLidarrIds } from './db/queries/lidarr-cache'
 import { getRecentPlays, getTrackSkipStats } from './db/queries/listening-events'
 import { getLearnedWeights } from './db/queries/outcomes'
 import {
@@ -203,26 +173,15 @@ import {
 } from './db/queries/recommendations'
 import {
   createRequest,
-  findRequestForAlbum,
   hasPlaylistRequest,
-  listDispatchedUnconfirmedAlbumRequests,
   listRequestsForUser,
-  resolveRequest,
   toRequestHistoryEntries,
 } from './db/queries/requests'
 import { getLastSignInByUser, sessionQueries } from './db/queries/sessions'
 import type { SetupConfig } from './db/queries/settings'
-import {
-  completeSetup,
-  getSettings,
-  isLidarrActive,
-  isSetupComplete,
-  updateSettings,
-} from './db/queries/settings'
-import { getSystemTarget, upsertSystemTarget } from './db/queries/targets'
+import { completeSetup, getSettings, isSetupComplete, updateSettings } from './db/queries/settings'
 import {
   getCachedTrackAlbumResolutions,
-  setCachedTrackAlbumResolution,
   trackAlbumCacheKey,
 } from './db/queries/track-album-resolution-cache'
 import { getTrackFeatures } from './db/queries/track-features'
@@ -451,8 +410,7 @@ bridgePipelineActivity(orchestrator, activityTracker)
 const scheduler = new CronScheduler('[scheduler]')
 const playlistScheduler = new PlaylistScheduler()
 
-// Built-in downloader (core/acquire): off until enabled in Settings; while
-// off, missing playlist songs keep going to Lidarr exactly as before.
+// Built-in downloader (core/acquire): fetches whatever is requested or missing.
 // Catalog answers (Apple Music, Deezer, YouTube Music) are kept in Postgres
 // so the same lookup isn't sent again while fresh; expired ones are dropped
 // every 6 hours.
@@ -541,61 +499,8 @@ const genreService = new GenreService({
   },
 })
 
-// LibraryHealthService uses a lazy Lidarr client that reads current settings per call.
-// This avoids the chicken-and-egg problem of needing settings at construction time.
-function makeLazyLidarrClient() {
-  async function getClient() {
-    const s = await getSettings(db)
-    if (s?.lidarrUrl && s?.lidarrApiKey) {
-      return getSharedLidarrClient(s.lidarrUrl, s.lidarrApiKey, s.skipTlsVerify ?? false)
-    }
-    return null
-  }
-
-  return {
-    getArtists: async () => (await getClient())?.getArtists() ?? [],
-    getAlbums: async (artistId: number) => (await getClient())?.getAlbums(artistId) ?? [],
-    lookupArtist: async (term: string) => (await getClient())?.lookupArtist(term) ?? [],
-    setArtistsMonitored: async (artistIds: number[], monitored: boolean) => {
-      const client = await getClient()
-      if (!client) throw new Error('Lidarr not configured')
-      return client.setArtistsMonitored(artistIds, monitored)
-    },
-    getAlbum: async (albumId: number) => {
-      const client = await getClient()
-      if (!client) throw new Error('Lidarr not configured')
-      return client.getAlbum(albumId)
-    },
-    getAlbumByForeignId: async (mbid: string) => {
-      const client = await getClient()
-      if (!client) throw new Error('Lidarr not configured')
-      return client.getAlbumByForeignId(mbid)
-    },
-    lookupAlbum: async (term: string) => {
-      const client = await getClient()
-      if (!client) throw new Error('Lidarr not configured')
-      return client.lookupAlbum(term)
-    },
-    setAlbumsMonitored: async (albumIds: number[], monitored: boolean) => {
-      const client = await getClient()
-      if (!client) throw new Error('Lidarr not configured')
-      return client.setAlbumsMonitored(albumIds, monitored)
-    },
-    triggerCommand: async (name: string, body?: Record<string, unknown>) => {
-      const client = await getClient()
-      if (!client) throw new Error('Lidarr not configured')
-      return client.triggerCommand(name, body)
-    },
-    getRootFolders: async () => (await getClient())?.getRootFolders() ?? [],
-  }
-}
-
-const lazyLidarrClient = makeLazyLidarrClient()
-
-// Library Health while Lidarr isn't the download engine: problems come from
-// DJ Llama's own downloads and the music folder's files.
+// Library Health: problems come from DJ Llama's own downloads and the music folder's files.
 const folderHealth: FolderHealthDeps = {
-  lidarrActive: async () => isLidarrActive(await getSettings(db)),
   failedDownloads: async () => {
     const res = await db.execute<{
       id: number
@@ -650,7 +555,6 @@ const folderHealth: FolderHealthDeps = {
       return {
         totalArtists: 0,
         totalAlbums: 0,
-        monitoredArtists: 0,
         genreDistribution: [],
         rootFolders: [],
       }
@@ -674,7 +578,6 @@ const folderHealth: FolderHealthDeps = {
     return {
       totalArtists: counts.rows[0]?.artists ?? 0,
       totalAlbums: counts.rows[0]?.albums ?? 0,
-      monitoredArtists: 0,
       genreDistribution: genres.rows,
       rootFolders: [{ path: root, freeSpace: free }],
     }
@@ -683,14 +586,6 @@ const folderHealth: FolderHealthDeps = {
 
 const libraryHealth = new LibraryHealthService({
   folder: folderHealth,
-  lidarrClient: lazyLidarrClient,
-  pendingRequests: {
-    list: () =>
-      listDispatchedUnconfirmedAlbumRequests(db, new Date(Date.now() - STUCK_REQUEST_MIN_AGE_MS)),
-  },
-  artistCache: {
-    getAll: async () => db.select({ mbid: artists.mbid, genres: artists.genres }).from(artists),
-  },
   stateStore: {
     get: () => getLibraryHealthState(db),
     markScanStarted: () => markLibraryHealthScanStarted(db),
@@ -698,8 +593,6 @@ const libraryHealth = new LibraryHealthService({
       saveLibraryHealthState(db, { checks, lastCompletedAt, lastError }),
   },
 })
-
-const skyhookWarmer = new SkyHookWarmer({ lookupArtist: lazyLidarrClient.lookupArtist })
 
 // ---------------------------------------------------------------------------
 // Library sync orchestrator + per-source factories
@@ -724,11 +617,11 @@ async function buildPerUserLibrarySources(userId: number) {
 const libraryScanner = createLibraryScanner({ db })
 
 /**
- * Once the music folder has been read, Lidarr's global rows are only a
- * stale copy of the same library (and keep albums since deleted from disk)
- * -- drop them so the folder is the single record of what's owned.
+ * Library rows from the old Lidarr connection (source 'lidarr') are a stale
+ * copy of the same library; once the music folder has been read they go, so
+ * the folder is the single record of what's owned.
  */
-async function retireLidarrLibraryRows(musicRoot: string) {
+async function dropLegacyLibraryRows(musicRoot: string) {
   const indexed = await db
     .select({ id: libraryTracks.id })
     .from(libraryTracks)
@@ -743,30 +636,18 @@ async function retireLidarrLibraryRows(musicRoot: string) {
     .delete(libraryArtists)
     .where(and(eq(libraryArtists.source, 'lidarr'), isNull(libraryArtists.userId)))
   if (gone.length > 0) {
-    console.log(
-      `[library] music folder is now the library record; dropped ${gone.length} Lidarr album rows`,
-    )
+    console.log(`[library] music folder read; dropped ${gone.length} old Lidarr album rows`)
   }
 }
 
+/** What's owned globally: the music folder's files. */
 async function buildGlobalLibrarySources() {
   const s = await getSettings(db)
-  // With the built-in downloader running things, the music folder itself is
-  // the record of what's owned; Lidarr is only consulted while it's off.
-  if (s?.musicRootPath && (s.downloaderEnabled || !isLidarrActive(s))) {
-    await retireLidarrLibraryRows(s.musicRootPath)
-    return [
-      createFilesystemLibrarySource({ db, scanner: libraryScanner, musicRoot: s.musicRootPath }),
-    ]
-  }
-  if (s?.lidarrUrl && s?.lidarrApiKey) {
-    return [
-      createLidarrLibrarySource(
-        createLidarrClient(s.lidarrUrl, s.lidarrApiKey, s.skipTlsVerify ?? false),
-      ),
-    ]
-  }
-  return []
+  if (!s?.musicRootPath) return []
+  await dropLegacyLibraryRows(s.musicRootPath)
+  return [
+    createFilesystemLibrarySource({ db, scanner: libraryScanner, musicRoot: s.musicRootPath }),
+  ]
 }
 
 const librarySyncOrchestrator: SyncOrchestrator = createSyncOrchestrator({
@@ -780,17 +661,16 @@ const librarySyncOrchestrator: SyncOrchestrator = createSyncOrchestrator({
 })
 
 // Coalesces Plex library.new events into as few forced resyncs as possible:
-// one album import fires the webhook once per track, and Lidarr imports a
-// batch of albums minutes apart. Events wait for a quiet minute, and any that
+// one album import fires the webhook once per track, and downloads finish
+// minutes apart. Events wait for a quiet minute, and any that
 // arrive while a resync is already running fold into a single follow-up run
 // instead of each starting another full round. The library is shared:
-// every user sees the same Plex server, plus the Lidarr-global source, so a
+// every user sees the same Plex server, plus the music folder, so a
 // new album must flip to "In Library" for everyone, not just the account that
 // owns the Plex server (which is the only one Plex sends library.new for).
 // So: resync the global source and every user's sources, reconcile every
 // user's requests/recommendations, and broadcast right away -- before the
-// slower imported-playlist re-syncs, which can now queue behind Lidarr's
-// add throttle for a long time.
+// slower imported-playlist re-syncs.
 const LIBRARY_WEBHOOK_DEBOUNCE_MS = 60_000
 let libraryWebhookTimer: ReturnType<typeof setTimeout> | null = null
 let libraryWebhookRunning = false
@@ -914,83 +794,10 @@ const runPipeline = async () => {
   if (run) orchestrator.enqueue(run)
 }
 
-// createLidarrTarget()'s underlying client caches Lidarr's quality/metadata
-// profiles and root folders in memory (see clients/lidarr.ts), but that
-// cache only lives as long as the client instance -- and a fresh instance
-// was being built on every single call to getEnabledTargets
-// (i.e. every approve), throwing the cache away immediately after it was
-// populated. A 50-item Approve All was refetching those 3 endpoints ~50
-// times over instead of once. Memoize the target across calls, keyed by the
-// exact config that went into building it -- any settings change (a new
-// API key, a different default quality profile, etc.) produces a different
-// key and transparently rebuilds a fresh target+client on next use.
-//
-// That key only covers changes made through DJ Llama's own settings, though
-// -- renaming/deleting a quality profile or adding a root folder directly in
-// Lidarr's UI doesn't touch this app's config at all, so it wouldn't be
-// noticed. A generous TTL bounds how long the cached profile/folder list can
-// stay stale from that kind of out-of-band change, without undoing the
-// point of caching by refetching constantly.
-const LIDARR_TARGET_CACHE_TTL_MS = 24 * 60 * 60 * 1000
-let cachedLidarrTarget: {
-  key: string
-  builtAt: number
-  target: import('./core/targets/types').DestinationTarget
-} | null = null
-
-function getCachedOrFreshLidarrTarget(
-  lidarrRow: NonNullable<Awaited<ReturnType<typeof getSystemTarget>>>,
-  prefs: Record<string, unknown>,
-): import('./core/targets/types').DestinationTarget {
-  const config = {
-    id: lidarrRow.id,
-    url: lidarrRow.config.url as string,
-    apiKey: lidarrRow.config.apiKey as string,
-    skipTlsVerify: (lidarrRow.config.skipTlsVerify as boolean) ?? false,
-    qualityProfileId: Number(prefs.qualityProfileId ?? 1),
-    metadataProfileId: Number(prefs.metadataProfileId ?? 1),
-    rootFolderId: prefs.rootFolderId != null ? Number(prefs.rootFolderId) : undefined,
-  }
-  const key = JSON.stringify(config)
-  const isFresh =
-    cachedLidarrTarget?.key === key &&
-    Date.now() - cachedLidarrTarget.builtAt < LIDARR_TARGET_CACHE_TTL_MS
-  if (isFresh && cachedLidarrTarget) {
-    return cachedLidarrTarget.target
-  }
-
-  const target = createLidarrTarget(config.id, {
-    ...config,
-    warmArtist: (mbid) => skyhookWarmer.warm(mbid),
-    lookupCachedIds: (artistMbid, albumMbid) => getCachedLidarrIds(db, artistMbid, albumMbid),
-  })
-  cachedLidarrTarget = { key, builtAt: Date.now(), target }
-  return target
-}
-
-// Lidarr is a global, admin-configured connection (settings), not a
-// per-user manual target -- every user gets the SAME target here, via
-// the system target row (see db/queries/targets.ts).
+// Album/artist requests and recommendation approvals go to the built-in
+// downloader while it's switched on.
 async function getEnabledTargets(): Promise<import('./core/targets/types').DestinationTarget[]> {
-  const settings = await getSettings(db)
-  const prefs = (settings?.preferences ?? {}) as Record<string, unknown>
-
-  const targets: import('./core/targets/types').DestinationTarget[] = []
-
-  // The built-in downloader takes album/artist requests while it's on;
-  // Lidarr only gets them when it's off.
-  if (await downloaderService.isEnabled()) {
-    targets.push(downloaderService.target)
-    return targets
-  }
-
-  // Lidarr only while it's switched on (getSettings reports it unset otherwise).
-  const lidarrRow = await getSystemTarget(db, 'lidarr')
-  if (lidarrRow?.enabled && isLidarrActive(settings)) {
-    targets.push(getCachedOrFreshLidarrTarget(lidarrRow, prefs))
-  }
-
-  return targets
+  return (await downloaderService.isEnabled()) ? [downloaderService.target] : []
 }
 
 // How far back track skips count against a track in playlist picks.
@@ -1125,161 +932,12 @@ async function previewPlaylistFilterCount(
   return candidates.length
 }
 
-// Missing playlist tracks get auto-requested album-by-album (not per-track
-// -- several missing songs off the same album collapse into one request)
-// through the exact same trust rules as a manual request: admin/owner/
-// auto-approve-trusted users dispatch immediately, everyone else lands in
-// the admin approval queue. Skips anything without an album title (can't
-// request a bare track) and anything already pending/dispatched for this
-// user so re-syncing a still-missing album doesn't pile up duplicates.
-// Batches every still-unresolved track from one sync into a single AI call
-// (see buildAlbumResolutionPrompt) rather than one request per track --
-// keeps the cost/latency bounded regardless of how many misses a playlist
-// has. Returns a Map keyed by trackAlbumCacheKey so callers can look up an
-// individual track's suggested album, or an empty Map if AI isn't
-// configured or the call fails for any reason -- this is a best-effort
-// enrichment, never something a sync should fail over.
-async function resolveAlbumsWithAi(
-  tracks: Array<{ artistName: string; trackName: string }>,
-  settings: {
-    aiProvider: string | null
-    aiModel: string | null
-    aiApiKey: string | null
-    aiBaseUrl: string | null
-  },
-): Promise<Map<string, string>> {
-  const result = new Map<string, string>()
-  if (!settings.aiProvider || !settings.aiModel || tracks.length === 0) return result
-  try {
-    const provider = await providerRegistry.create(
-      settings.aiProvider,
-      {
-        apiKey: settings.aiApiKey ?? null,
-        model: settings.aiModel,
-        baseUrl: settings.aiBaseUrl ?? null,
-        timeoutSeconds: envConfig.aiTimeoutSeconds ?? null,
-      },
-      { feature: 'album_resolve' },
-    )
-    const recs = await provider.getRecommendations({
-      topArtists: [],
-      topGenres: [],
-      listeningPatterns: { totalListens: 0, recentTrend: 'stable' },
-      _rawPrompt: buildAlbumResolutionPrompt(tracks),
-    })
-    for (const rec of recs) {
-      if (!rec.trackName || !rec.suggestedAlbum) continue
-      result.set(trackAlbumCacheKey(rec.artistName, rec.trackName), rec.suggestedAlbum)
-    }
-  } catch (err) {
-    console.warn('[playlist-import] AI album resolution failed:', errMsg(err))
-  }
-  return result
-}
-
-// Verifies a resolved album target actually contains the song being
-// searched for, not just that Lidarr has an album by that name for the
-// artist. Confirmed live (2026-08): Rufus "Ain't Nobody" resolved to the
-// real Lidarr album "Numbers" for that artist -- exists, verified,
-// dispatched, downloaded -- but "Numbers" only has the similarly-titled
-// "Ain't Nobody Like You", a different song; the real hit is on "Masterjam".
-// Same for Tina Turner "What's Love Got to Do with It" resolving to "Break
-// Every Rule" instead of "Private Dancer". Both slipped through the existing
-// verification because it only checked the album existed in the artist's
-// catalog, never that the track was actually on it.
-async function albumHasTrack(
-  lidarr: ReturnType<typeof createLidarrClient>,
-  albumId: number,
-  trackName: string,
-): Promise<boolean> {
-  const tracks = await lidarr.getTracks(albumId).catch(() => [])
-  const normalizedTarget = normalizeTrackTitle(trackName)
-  return tracks.some((t) => normalizeTrackTitle(t.title) === normalizedTarget)
-}
-
-// Before requesting a *different* album for a "missing" track, check whether
-// the artist's existing Lidarr catalog already has a downloaded file for the
-// plain song -- on any album, not just the one the source playlist tagged or
-// the one resolution would pick. Confirmed live (2026-08): three separate
-// "missing" tracks (Taylor Dayne "Tell It to My Heart", Huey Lewis "The
-// Power of Love", Eurythmics "Sweet Dreams (Are Made of This)") were already
-// fully downloaded in Lidarr -- the real gap was Plex's library scan being
-// stale, not a missing acquisition. Requesting again in that situation would
-// just pile a redundant/wrong-edition download on top of a file already on
-// disk.
-// Deliberately stricter than albumHasTrack: uses normalizeForMatch (keeps
-// parenthetical content) rather than normalizeTrackTitle (strips it), and
-// requires hasFile -- an album can list "Song (Remix)"/"Song (Instrumental)"
-// as tracks in its metadata without ever having downloaded the plain
-// version, and a normalizeTrackTitle-style paren-stripped compare would
-// wrongly treat those as "already have it" (confirmed live: Miami Sound
-// Machine's downloaded "Conga!" single is exactly this -- two remix-only
-// files, no plain "Conga").
-// Also checks a second, generic-parenthetical-stripped form of the *source*
-// trackName only (never the Lidarr file's own title) -- confirmed live,
-// 2026-08: Daryl Hall & John Oates "You Make My Dreams (Come True)" was
-// already downloaded on "Voices" under Lidarr's plain "You Make My Dreams"
-// tag, but the strict compare missed it since the source's "(Come True)"
-// isn't a recognized stripSearchQualifier keyword. Only stripping the
-// source side (never the file side) preserves the remix/instrumental
-// rejection above: a file's own extra parenthetical still disqualifies it.
-//
-// Each call used to re-list the artist's albums and every album's tracks, so
-// a playlist missing several songs by one artist repeated the same Lidarr
-// calls per song. The checker caches album lists and per-album titles for
-// one run, and still stops at the first album that has the song.
-function createExistingTrackFileChecker(lidarr: ReturnType<typeof createLidarrClient>) {
-  // Only successful lookups are cached: a Lidarr hiccup shouldn't make every
-  // later track by that artist look "not downloaded" for the rest of the run.
-  const albumsByArtist = new Map<number, LidarrAlbum[]>()
-  const titlesByAlbum = new Map<number, Set<string>>()
-
-  async function albumsWithFiles(lidarrArtistId: number): Promise<LidarrAlbum[]> {
-    const cached = albumsByArtist.get(lidarrArtistId)
-    if (cached) return cached
-    const albums = (await lidarr.getAlbums(lidarrArtistId)).filter(
-      (a) => a.statistics?.trackFileCount,
-    )
-    albumsByArtist.set(lidarrArtistId, albums)
-    return albums
-  }
-
-  async function downloadedTitles(albumId: number): Promise<Set<string>> {
-    const cached = titlesByAlbum.get(albumId)
-    if (cached) return cached
-    const tracks = await lidarr.getTracks(albumId)
-    const titles = new Set(tracks.filter((t) => t.hasFile).map((t) => normalizeForMatch(t.title)))
-    titlesByAlbum.set(albumId, titles)
-    return titles
-  }
-
-  return async function hasExistingTrackFile(
-    lidarrArtistId: number,
-    trackName: string,
-  ): Promise<boolean> {
-    const stripped = stripSearchQualifier(trackName)
-    const target = normalizeForMatch(stripped)
-    const genericStripped = stripTrailingParenthetical(stripped)
-    const targetGeneric = genericStripped !== stripped ? normalizeForMatch(genericStripped) : null
-    const albums = await albumsWithFiles(lidarrArtistId).catch(() => [])
-    for (const album of albums) {
-      const titles = await downloadedTitles(album.id).catch(() => new Set<string>())
-      if (titles.has(target) || (targetGeneric !== null && titles.has(targetGeneric))) return true
-    }
-    return false
-  }
-}
-
 async function autoRequestMissingPlaylistTracks(
   ownerId: number,
   playlistId: number,
   onProgress?: (message: string, current?: number, total?: number) => void,
 ): Promise<{ missing: number; requested: number; awaitingApproval?: boolean; songs?: boolean }> {
-  const settings = await getSettings(db)
-  const useDownloader = await downloaderService.isEnabled()
-  if (!useDownloader && (!settings?.lidarrUrl || !settings?.lidarrApiKey)) {
-    return { missing: 0, requested: 0 }
-  }
+  if (!(await downloaderService.isEnabled())) return { missing: 0, requested: 0 }
 
   const missing = await listPlaylistMissingTracks(db, playlistId)
   if (missing.length === 0) return { missing: 0, requested: 0 }
@@ -1314,633 +972,33 @@ async function autoRequestMissingPlaylistTracks(
     return { missing: missing.length, requested: 0, awaitingApproval: true }
   }
 
-  // Built-in downloader: queue each missing song itself (original album
-  // first, then the single) instead of resolving albums for Lidarr.
-  if (useDownloader) {
-    let queued = 0
-    let checked = 0
-    for (const track of missing) {
-      checked++
-      onProgress?.(`Queuing "${track.trackName}"`, checked, missing.length)
-      try {
-        const res = await downloaderService.downloader.planMissingSong({
-          artistName: track.artistName,
-          title: track.trackName,
-          // What the playlist itself says, for songs no catalog lists.
-          albumTitle: track.albumTitle ?? undefined,
-          coverUrl: track.coverUrl ?? undefined,
-          playlistId,
-        })
-        if (res.outcome === 'queued') queued++
-      } catch (err) {
-        console.warn(
-          `[downloader] could not plan '${track.artistName} - ${track.trackName}':`,
-          errMsg(err),
-        )
-      }
-    }
-    console.log(
-      `[downloader] playlist ${playlistId}: ${missing.length} missing, ${queued} newly queued`,
-    )
-    return { missing: missing.length, requested: queued, songs: true }
-  }
-
-  if (!settings?.lidarrUrl || !settings.lidarrApiKey)
-    return { missing: missing.length, requested: 0 }
-  const owner = await getUserById(db, ownerId)
-  if (!owner) return { missing: missing.length, requested: 0 }
-
-  const lidarr = getSharedLidarrClient(
-    settings.lidarrUrl,
-    settings.lidarrApiKey,
-    settings.skipTlsVerify ?? false,
-  )
-  const hasExistingTrackFile = createExistingTrackFileChecker(lidarr)
-
-  const mbClient = createMusicBrainzClient()
-  const prefs = mergePreferences(settings.preferences)
-  const addOptions = {
-    qualityProfileId: prefs.qualityProfileId,
-    metadataProfileId: prefs.metadataProfileId,
-    rootFolderId: prefs.rootFolderId,
-  }
-
-  // Resolve each missing track to the real release-group it originally came
-  // from via MusicBrainz (recording -> release-groups, same "earliest
-  // original studio/EP/single, never a compilation/deluxe reissue/live
-  // album" logic track-based discovery uses -- see pickBestReleaseGroup)
-  // instead of trusting the source playlist's own albumTitle tag. That tag
-  // is very often a "Greatest Hits"/deluxe/expanded/remaster edition rather
-  // than the album the song actually first appeared on, which sent Lidarr
-  // requests after the wrong release (confirmed against real playlist-import
-  // data: e.g. a "Danger Zone" miss tagged with albumTitle "...The Greatest
-  // Hits Of Kenny Loggins" instead of its real source).
-  //
-  // The lookup itself is searchTrackAlbums (core/search/track-albums.ts),
-  // shared with the manual Tracks search -- see the comment at its call
-  // below for why it replaced sampling the top few recording-search hits.
-  //
-  // Falls back to the source's reported albumTitle (fuzzy text search) only
-  // when MusicBrainz can't resolve any candidate -- still better than
-  // skipping the track entirely.
-  //
-  // A still-missing track stays missing across most resyncs, so without a
-  // cache this whole resolution redoes the same rate-limited MusicBrainz
-  // work every single sync -- measured live at ~6 minutes for one ~30-track
-  // playlist. track_album_resolution_cache persists the outcome (including a
-  // deliberate negative-cache entry when no candidate resolves, so a
-  // permanently-unresolvable classic isn't retried from scratch either) so
-  // only genuinely new misses ever hit the API.
-  type AlbumTarget = {
-    artistName: string
-    albumTitle: string
-    releaseGroupMbid?: string
-    artistMbid?: string
-    // The song that produced this target -- needed so the dispatch loop's
-    // artist-wide "best tier" guess (used when there's no verified
-    // releaseGroupMbid at all) can confirm the guessed album actually has
-    // this track on it, instead of picking blind by type tier alone.
-    // Confirmed live (2026-08): Katrina & The Waves "Walking On Sunshine"
-    // guessed "Katrina and the Waves 2" -- a real album, correctly tiered,
-    // just the wrong one; it doesn't have that song at all.
-    trackName: string
-  }
-  const albumTargets = new Map<string, AlbumTarget>()
-  const resolutionCache = await getCachedTrackAlbumResolutions(db, missing)
-
-  // Fetched once up front -- a full-library fetch is slow enough on its own
-  // (see getArtists' own comment) that repeating it per missing track would
-  // multiply that cost across a whole playlist's worth of misses for no
-  // benefit; the artist roster doesn't change mid-run.
-  const knownLidarrArtists = await lidarr.getArtists().catch(() => [])
-  const knownArtistsByMbid = new Map(knownLidarrArtists.map((a) => [a.foreignArtistId, a] as const))
-  const knownArtistsByName = new Map(
-    knownLidarrArtists.map((a) => [normalizeArtistName(a.artistName), a] as const),
-  )
-  const stuckLookup = lidarrAlbumLookup(lidarr)
-
-  // Tracks that need the AI resolution pass below instead of an MB-resolved
-  // target: either MusicBrainz couldn't resolve anything usable at all
-  // (this run or a prior negative-cached one), or it resolved to *something*
-  // that isn't actually confirmable in Lidarr's own catalog for that artist
-  // (see the verification step at the end of this loop) -- confirmed live
-  // that trusting an MB resolution just because it exists, without checking
-  // it against Lidarr, produced "Def Leppard -> Live Archive" and similar:
-  // real MusicBrainz release-groups, just not ones Lidarr can actually add
-  // for that artist.
-  const unresolvedTracks: typeof missing = []
-  let resolvedViaMusicBrainzCount = 0
-  let resolvedFromCacheCount = 0
-  let alreadyDownloadedCount = 0
-  let checkedCount = 0
+  // Queue each missing song itself (original album first, then the single).
+  let queued = 0
+  let checked = 0
   for (const track of missing) {
-    checkedCount++
-    onProgress?.(`Finding the album for "${track.trackName}"`, checkedCount, missing.length)
-    // Skip resolution entirely when the artist's Lidarr catalog already has
-    // a real downloaded file for this exact song -- see createExistingTrackFileChecker's
-    // doc comment. Only checked when the artist is already known to Lidarr;
-    // nothing to check against otherwise.
-    const knownArtist = knownArtistsByName.get(normalizeArtistName(track.artistName))
-    if (knownArtist && (await hasExistingTrackFile(knownArtist.id, track.trackName))) {
-      alreadyDownloadedCount++
-      continue
-    }
-
-    let resolved: AlbumTarget | null = null
-    const cacheKey = trackAlbumCacheKey(track.artistName, track.trackName)
-    const cached = resolutionCache.get(cacheKey)
-    if (cached) {
-      resolvedFromCacheCount++
-      if (cached.releaseGroupMbid && cached.albumTitle) {
-        resolved = {
-          artistName: track.artistName,
-          albumTitle: cached.albumTitle,
-          releaseGroupMbid: cached.releaseGroupMbid,
-          artistMbid: cached.artistMbid ?? undefined,
-          trackName: track.trackName,
-        }
-        resolvedViaMusicBrainzCount++
-      }
-      // A null cached releaseGroupMbid is the negative-cache case -- `resolved`
-      // stays null and falls through to the albumTitle text-search fallback
-      // below, same as an uncached resolution failure would.
-    } else {
-      let releaseGroupMbid: string | null = null
-      let albumTitle: string | null = null
-      let artistMbid: string | null = null
-      try {
-        // Same resolver as the manual Tracks search (core/search/
-        // track-albums.ts), limited to this track's artist. It replaced
-        // pooling the top few recording-search hits: a hit song has hundreds
-        // of equally-scored copies, mostly on compilations, so those few
-        // hits routinely missed the studio album and requested a
-        // compilation instead ("The Essential Alabama", Doug Stone's "Super
-        // Hits"). It asks which of the artist's studio albums/EPs carry the
-        // song first, then falls back to everywhere it appears. Ranked
-        // best-first; live albums are never an acceptable stand-in here.
-        const albums = await searchTrackAlbums(mbClient, `${track.artistName} ${track.trackName}`, {
-          artistName: track.artistName,
-          trackName: track.trackName,
-        })
-        const best = albums.find(
-          (a) =>
-            originalReleaseTier(
-              {
-                id: a.releaseGroupMbid,
-                title: a.albumTitle,
-                type: a.primaryType,
-                secondaryTypes: a.secondaryTypes,
-              },
-              { excludeLive: true },
-            ) !== undefined,
-        )
-        if (best) {
-          releaseGroupMbid = best.releaseGroupMbid
-          albumTitle = best.albumTitle
-          artistMbid = best.artistMbid
-        }
-        // Only cache a definite outcome (found or genuinely not found) --
-        // an exception below (network/API failure) leaves this track
-        // uncached so the next sync retries it instead of permanently
-        // treating a transient MusicBrainz outage as "unresolvable."
-        await setCachedTrackAlbumResolution(db, {
-          artistName: track.artistName,
-          trackName: track.trackName,
-          releaseGroupMbid,
-          artistMbid,
-          albumTitle,
-        })
-        if (releaseGroupMbid && albumTitle) {
-          resolved = {
-            artistName: track.artistName,
-            albumTitle,
-            releaseGroupMbid,
-            artistMbid: artistMbid ?? undefined,
-            trackName: track.trackName,
-          }
-          resolvedViaMusicBrainzCount++
-        }
-      } catch (err) {
-        console.warn(
-          `[playlist-import] MusicBrainz lookup failed for '${track.artistName} - ${track.trackName}':`,
-          errMsg(err),
-        )
-      }
-    }
-    // An MB resolution is only as good as whether Lidarr can actually act on
-    // it -- if the artist is already known to Lidarr, confirm the resolved
-    // release-group is really in their catalog before trusting it. Skipped
-    // when the artist isn't known to Lidarr at all: nothing to check against,
-    // and the existing new-artist-bootstrap path (in the dispatch loop below)
-    // still gets a chance to add them fresh.
-    if (resolved?.releaseGroupMbid && resolved.artistMbid) {
-      const lidarrArtist = knownArtistsByMbid.get(resolved.artistMbid)
-      if (lidarrArtist) {
-        const albums = await lidarr.getAlbums(lidarrArtist.id).catch(() => [])
-        const matchedAlbum = albums.find((a) => a.foreignAlbumId === resolved?.releaseGroupMbid)
-        const hasTrack =
-          matchedAlbum && (await albumHasTrack(lidarr, matchedAlbum.id, track.trackName))
-        if (!hasTrack) resolved = null
-      }
-    }
-
-    if (!resolved) {
-      unresolvedTracks.push(track)
-      continue
-    }
-    const key =
-      resolved.releaseGroupMbid ??
-      `${resolved.artistName.toLowerCase()}::${resolved.albumTitle.toLowerCase()}`
-    if (!albumTargets.has(key)) {
-      albumTargets.set(key, resolved)
-    }
-  }
-
-  // MusicBrainz found nothing usable for these -- ask the AI for the real
-  // original album instead of trusting the source playlist's own tag, which
-  // is frequently a budget reissue/bundle/compilation rather than the actual
-  // source album (confirmed live: Spotify tagging "Sweet Child O' Mine" with
-  // a "2 for 1: Appetite for Destruction + G N'R Lies" bundle). The AI's
-  // answer is only ever used as a *lookup key* into Lidarr's own already-
-  // known catalog for that artist -- verified by exact title match, never
-  // trusted blindly -- for the same reason established earlier in this
-  // function: an unverified title fed straight into Lidarr's free-text
-  // album search can find something that exists in MusicBrainz but isn't
-  // actually part of that artist's synced Lidarr catalog, which then fails
-  // at the add step no matter how good the title is. Falls back to the old
-  // source-tag behavior when AI isn't configured, fails, or its answer
-  // doesn't match anything in the artist's real catalog and the artist
-  // isn't even known to Lidarr yet (nothing to verify against).
-  const aiAlbums = await resolveAlbumsWithAi(unresolvedTracks, settings)
-  for (const track of unresolvedTracks) {
-    const aiAlbumTitle = aiAlbums.get(trackAlbumCacheKey(track.artistName, track.trackName))
-    let resolved: AlbumTarget | null = null
-
-    if (aiAlbumTitle) {
-      const lidarrArtist = knownArtistsByName.get(normalizeArtistName(track.artistName))
-      if (lidarrArtist) {
-        const albums = await lidarr.getAlbums(lidarrArtist.id).catch(() => [])
-        const normalizedAiTitle = normalizeAlbumTitle(aiAlbumTitle)
-        const matchedAlbum = albums.find((a) => normalizeAlbumTitle(a.title) === normalizedAiTitle)
-        if (matchedAlbum && (await albumHasTrack(lidarr, matchedAlbum.id, track.trackName))) {
-          resolved = {
-            artistName: track.artistName,
-            albumTitle: matchedAlbum.title,
-            releaseGroupMbid: matchedAlbum.foreignAlbumId,
-            artistMbid: lidarrArtist.foreignArtistId,
-            trackName: track.trackName,
-          }
-          // Persist into the same cache the MB pass uses (and checks first,
-          // above) -- overwrites a stale MB negative-cache entry for this
-          // track with the AI's verified answer, so a subsequent sync reuses
-          // it directly instead of re-asking the AI for the same still-
-          // missing track every single regen. Only the verified case is
-          // cached: the unverified albumTitle-only fallback below hasn't
-          // been checked against Lidarr's real catalog at all, so caching it
-          // as if it were confirmed could propagate a bad guess indefinitely
-          // instead of getting a fresh AI attempt next time.
-          await setCachedTrackAlbumResolution(db, {
-            artistName: track.artistName,
-            trackName: track.trackName,
-            releaseGroupMbid: matchedAlbum.foreignAlbumId,
-            artistMbid: lidarrArtist.foreignArtistId,
-            albumTitle: matchedAlbum.title,
-          })
-        }
-      }
-      // Artist unknown to Lidarr, none of their known albums match the AI's
-      // title, or the matched album doesn't actually have the track on it --
-      // still better than the source tag on its own merits (an AI-identified
-      // real original vs. Spotify's often-wrong bundle), so use it unverified
-      // rather than discarding it outright.
-      if (!resolved) {
-        resolved = {
-          artistName: track.artistName,
-          albumTitle: aiAlbumTitle,
-          trackName: track.trackName,
-        }
-      }
-    } else if (track.albumTitle) {
-      resolved = {
-        artistName: track.artistName,
-        albumTitle: track.albumTitle,
-        trackName: track.trackName,
-      }
-    }
-
-    if (!resolved) continue
-    const key =
-      resolved.releaseGroupMbid ??
-      `${resolved.artistName.toLowerCase()}::${resolved.albumTitle.toLowerCase()}`
-    if (!albumTargets.has(key)) {
-      albumTargets.set(key, resolved)
-    }
-  }
-
-  if (albumTargets.size === 0) {
-    if (alreadyDownloadedCount > 0) {
-      console.log(
-        `[playlist-import] Auto-request for playlist ${playlistId}: ${alreadyDownloadedCount} missing track(s) already have a downloaded Lidarr file (skipped -- likely just needs a Plex library rescan), 0 requested`,
-      )
-    }
-    return { missing: missing.length, requested: 0 }
-  }
-
-  // Counts logged once at the end (see below) -- this function previously had
-  // zero output on a normal run, so a whole batch silently doing nothing
-  // (Lidarr lookup timing out, or every result failing the artist-name
-  // match) was indistinguishable from "nothing was actually missing."
-  let requestedCount = 0
-  let unmatchedCount = 0
-  let skippedExistingCount = 0
-
-  let anyChanged = false
-  for (const {
-    artistName,
-    albumTitle,
-    releaseGroupMbid,
-    artistMbid,
-    trackName,
-  } of albumTargets.values()) {
-    let requestId: number | null = null
+    checked++
+    onProgress?.(`Queuing "${track.trackName}"`, checked, missing.length)
     try {
-      let match: LidarrAlbumLookupResult | undefined
-
-      // Prefer resolving straight against Lidarr's own knowledge of the
-      // artist (MBID-keyed, reliable) over a free-text album search.
-      // Confirmed live against a real import: an exact "lidarr:<mbid>"
-      // release-group lookup came back empty even though the album already
-      // existed -- unmonitored, 0 files -- in this same Lidarr's own library
-      // for that artist (Salt-N-Pepa's "Hot, Cool & Vicious"); the text
-      // fallback below then matched an unrelated single instead of ever
-      // finding it. Once the artist is known to Lidarr, its own album list
-      // is ground truth -- no text matching involved -- so search that
-      // first: an exact release-group id if MusicBrainz resolved one, else
-      // the best-tier real album from their discography (same
-      // Album > Compilation > EP > Single > Live ordering as
-      // pickBestReleaseGroup, applied to what Lidarr itself already has).
-      const lidarrArtist = artistMbid ? knownArtistsByMbid.get(artistMbid) : undefined
-      if (lidarrArtist) {
-        const albums = await lidarr.getAlbums(lidarrArtist.id).catch((err) => {
-          console.warn(
-            `[playlist-import] Lidarr getAlbums failed for '${artistName}' (artist id ${lidarrArtist.id}):`,
-            errMsg(err),
-          )
-          return []
-        })
-        // When MusicBrainz already resolved *this specific track* to a
-        // release-group, only ever accept that exact one from the artist's
-        // Lidarr discography -- never substitute a different "best tier"
-        // album just because the exact id isn't there. Confirmed live this
-        // silently requested unrelated albums by the right artist (e.g. The
-        // Rolling Stones' "Bridges to Babylon" instead of "Start Me Up"'s
-        // real "Tattoo You", Def Leppard's "Slang" instead of "Hysteria")
-        // when the resolved id didn't happen to match one of Lidarr's own
-        // entries. The artist-wide best-tier guess below is only safe when
-        // there's no specific resolution to contradict -- i.e. no
-        // releaseGroupMbid at all.
-        let albumRow = releaseGroupMbid
-          ? albums.find((a) => a.foreignAlbumId === releaseGroupMbid)
-          : undefined
-        if (!albumRow && !releaseGroupMbid) {
-          // Tier alone isn't enough here -- confirmed live (2026-08):
-          // Katrina & The Waves "Walking On Sunshine" picked "Katrina and
-          // the Waves 2" as the best-tier Album-type candidate, a perfectly
-          // real album that simply doesn't have that song on it. Narrow to
-          // only candidates that actually have the track before tiering,
-          // same verification the MB/AI resolution passes above already do.
-          const candidatesWithTrack: LidarrAlbum[] = []
-          for (const a of albums) {
-            if (await albumHasTrack(lidarr, a.id, trackName)) candidatesWithTrack.push(a)
-          }
-          const bestReleaseGroup = pickBestReleaseGroup(
-            candidatesWithTrack.map((a) => ({
-              id: a.foreignAlbumId,
-              title: a.title,
-              type: a.albumType,
-              secondaryTypes: a.secondaryTypes,
-            })),
-            { excludeLive: true },
-          )
-          albumRow = bestReleaseGroup
-            ? candidatesWithTrack.find((a) => a.foreignAlbumId === bestReleaseGroup.id)
-            : undefined
-        }
-        if (albumRow) {
-          match = {
-            title: albumRow.title,
-            foreignAlbumId: albumRow.foreignAlbumId,
-            artist: {
-              artistName: lidarrArtist.artistName,
-              foreignArtistId: lidarrArtist.foreignArtistId,
-            },
-            images: [],
-          }
-        } else if (releaseGroupMbid) {
-          // getAlbums() is ground truth for an album Lidarr has already
-          // synced (see the Salt-N-Pepa case above), but it isn't
-          // exhaustive -- Lidarr only backfills an artist's full catalog
-          // into that list on its own refresh schedule, so a real,
-          // correctly-attributed release-group can be resolvable and
-          // addable well before it shows up there. Confirmed live (2026-08):
-          // Brooks & Dunn "Honky Tonk Truth" resolved via MusicBrainz to
-          // "The Greatest Hits Collection" -- absent from getAlbums()'s
-          // synced list for this same already-known artist, yet Lidarr's own
-          // exact "lidarr:<mbid>" lookup (its metadata backend, not a text
-          // search) returned that exact album under the same artist. Still
-          // an exact-id lookup, not the fuzzy text search this whole branch
-          // exists to avoid, so it carries none of that risk -- and the
-          // artist-id check below guards against the specific failure mode
-          // (id lookup returning something credited elsewhere) that a raw
-          // id match alone wouldn't catch.
-          const idMatches = await lidarr.lookupAlbum(`lidarr:${releaseGroupMbid}`).catch((err) => {
-            console.warn(
-              `[playlist-import] Lidarr MBID lookup failed for '${artistName} - ${albumTitle}' (${releaseGroupMbid}):`,
-              errMsg(err),
-            )
-            return []
-          })
-          match = idMatches.find((m) => m.artist?.foreignArtistId === lidarrArtist.foreignArtistId)
-        }
-      }
-
-      // Only fall back to Lidarr's separate metadata-lookup/text-search when
-      // the artist is genuinely new to this Lidarr instance. Confirmed live
-      // this was firing even for already-known artists (Guns N' Roses, The
-      // Rolling Stones, Def Leppard, ...) whenever the resolved
-      // releaseGroupMbid wasn't in their synced album list -- but that
-      // lookup uses the exact same per-artist getAlbums() data addAlbum
-      // itself later checks, so whatever it finds is, by construction, ALSO
-      // not in that list and addAlbum's own findSelectedAlbums poll was
-      // therefore guaranteed to fail every time ("album not found in
-      // Lidarr"), producing a permanently-failing request instead of an
-      // honest "unmatched." Skipping this fallback for a known artist trades
-      // a few fewer auto-requests for zero guaranteed-broken ones.
-      if (!match && !lidarrArtist) {
-        let matches = releaseGroupMbid
-          ? await lidarr.lookupAlbum(`lidarr:${releaseGroupMbid}`).catch((err) => {
-              console.warn(
-                `[playlist-import] Lidarr MBID lookup failed for '${artistName} - ${albumTitle}' (${releaseGroupMbid}):`,
-                errMsg(err),
-              )
-              return []
-            })
-          : []
-        if (matches.length === 0) {
-          const strippedTitle = albumTitle.replace(/\s*\([^)]*\)\s*$/, '').trim() || albumTitle
-          matches = await lidarr.lookupAlbum(`${artistName} ${strippedTitle}`).catch((err) => {
-            console.warn(
-              `[playlist-import] Lidarr lookup failed for '${artistName} - ${strippedTitle}':`,
-              errMsg(err),
-            )
-            return []
-          })
-          if (matches.length === 0 && strippedTitle !== albumTitle) {
-            matches = await lidarr.lookupAlbum(`${artistName} ${albumTitle}`).catch((err) => {
-              console.warn(
-                `[playlist-import] Lidarr lookup failed for '${artistName} - ${albumTitle}':`,
-                errMsg(err),
-              )
-              return []
-            })
-          }
-        }
-
-        const normalizedArtist = normalizeArtistName(artistName)
-        match = releaseGroupMbid
-          ? (matches.find((m) => m.foreignAlbumId === releaseGroupMbid) ??
-            matches.find(
-              (m) =>
-                m.artist?.artistName &&
-                normalizeArtistName(m.artist.artistName) === normalizedArtist,
-            ))
-          : matches.find(
-              (m) =>
-                m.artist?.artistName &&
-                normalizeArtistName(m.artist.artistName) === normalizedArtist,
-            )
-      }
-
-      // A brand-new artist matched only by the unverified AI/source-tag
-      // album title (no releaseGroupMbid from MusicBrainz) has had nothing
-      // check that the album actually has the song -- confirmed live
-      // (2026-11): Playboi Carti "AHH YEA" requested the unrelated
-      // self-titled "Playboi Carti". Check the matched release-group's
-      // tracklist on MusicBrainz before requesting it. A MusicBrainz error
-      // keeps the match (same as before) rather than dropping the request.
-      if (match?.foreignAlbumId && !releaseGroupMbid && !lidarrArtist) {
-        const mbTracks = await mbClient.getReleaseTracks(match.foreignAlbumId).catch(() => null)
-        const target = normalizeTrackTitle(trackName)
-        if (mbTracks && !mbTracks.some((t) => normalizeTrackTitle(t.title) === target)) {
-          console.warn(
-            `[playlist-import] '${artistName} - ${match.title}' doesn't contain '${trackName}', skipping unverified match`,
-          )
-          match = undefined
-        }
-      }
-
-      if (!match?.artist?.foreignArtistId || !match.foreignAlbumId) {
-        unmatchedCount++
-        console.warn(`[playlist-import] No Lidarr match for '${artistName} - ${albumTitle}'`)
-        continue
-      }
-
-      const autoDispatches = owner.isAdmin || owner.isOwner || owner.autoApproveRequests === true
-      const existing = await findRequestForAlbum(db, ownerId, match.foreignAlbumId)
-
-      // A prior attempt for this exact album is still in flight (pending
-      // review, or already dispatched) or was explicitly rejected by an
-      // admin -- leave it alone instead of piling on a duplicate. Only a
-      // failed attempt, or one that got created but never actually reached
-      // dispatch (e.g. the app restarted mid-batch -- see the catch block
-      // below), is worth retrying in place.
-      //
-      // Also retried: a 'dispatched' request that Lidarr will never grab --
-      // its album/artist left unmonitored (see core/targets/
-      // lidarr-stuck.ts). Re-dispatching goes back through addAlbum, which
-      // re-monitors and searches; without this such requests stayed stuck
-      // forever, since 'dispatched' used to count as done.
-      const stuckInLidarr =
-        !!existing &&
-        autoDispatches &&
-        isStuckCandidate(existing) &&
-        isAutoRepairable(
-          (await stuckInLidarrReason(existing, knownArtistsByMbid, stuckLookup))?.reason ??
-            'album_missing',
-        )
-      const retryable =
-        !!existing &&
-        (existing.status === 'failed' ||
-          stuckInLidarr ||
-          (existing.status === 'pending' && autoDispatches && existing.targetActions == null))
-      if (existing && !retryable) {
-        skippedExistingCount++
-        continue
-      }
-
-      const requestRow = existing
-        ? existing
-        : await createRequest(db, {
-            requestedByUserId: ownerId,
-            kind: 'album',
-            artistMbid: match.artist.foreignArtistId,
-            artistName: match.artist.artistName ?? artistName,
-            releaseGroupMbid: match.foreignAlbumId,
-            albumTitle: match.title ?? albumTitle,
-            sourcePlaylistId: playlistId,
-          })
-      requestId = requestRow.id
-      if (!existing) anyChanged = true
-
-      if (!autoDispatches) {
-        requestedCount++
-        continue
-      }
-
-      const targets = await getEnabledTargets()
-      const result = await dispatchToTargets(
-        {
-          kind: 'album',
-          artistMbid: requestRow.artistMbid,
-          artistName: requestRow.artistName,
-          releaseGroupMbid: requestRow.releaseGroupMbid as string,
-        },
-        targets,
-        addOptions,
-        { jobRecorder, userId: ownerId },
-      )
-      const anySuccess = Object.values(result.targetActions).some(isTargetSuccess)
-      await resolveRequest(db, requestRow.id, {
-        status: anySuccess ? 'dispatched' : 'failed',
-        targetActions: result.targetActions,
+      const res = await downloaderService.downloader.planMissingSong({
+        artistName: track.artistName,
+        title: track.trackName,
+        // What the playlist itself says, for songs no catalog lists.
+        albumTitle: track.albumTitle ?? undefined,
+        coverUrl: track.coverUrl ?? undefined,
+        playlistId,
       })
-      requestedCount++
-      anyChanged = true
+      if (res.outcome === 'queued') queued++
     } catch (err) {
-      console.error(
-        `[playlist-import] Auto-request failed for '${artistName} - ${albumTitle}':`,
-        err,
+      console.warn(
+        `[downloader] could not plan '${track.artistName} - ${track.trackName}':`,
+        errMsg(err),
       )
-      // The request row was already created/found before this failure hit --
-      // don't leave it silently stuck at 'pending' with no recorded reason.
-      // This is exactly what produced permanently-stuck "pending approval"
-      // entries for admins in practice: an exception (or the app restarting)
-      // mid-dispatch used to leave the row exactly as createRequest left it,
-      // forever.
-      if (requestId != null) {
-        await resolveRequest(db, requestId, {
-          status: 'failed',
-          targetActions: { error: errMsg(err) },
-        }).catch(() => {})
-      }
     }
   }
-
   console.log(
-    `[playlist-import] Auto-request for playlist ${playlistId}: ${albumTargets.size} missing album(s) considered (${resolvedViaMusicBrainzCount} resolved via MusicBrainz, ${resolvedFromCacheCount} from cache), ${requestedCount} requested, ${skippedExistingCount} already in flight, ${unmatchedCount} not found in Lidarr, ${alreadyDownloadedCount} already downloaded (skipped)`,
+    `[downloader] playlist ${playlistId}: ${missing.length} missing, ${queued} newly queued`,
   )
-  if (anyChanged) realtimeBroker.publish(ownerId, { type: 'library-updated' })
-  return { missing: missing.length, requested: requestedCount }
+  return { missing: missing.length, requested: queued, songs: true }
 }
 
 // Every source returns the same entry shape (artist/track/album, plus the
@@ -1957,7 +1015,7 @@ function fetchImportSource(source: string, playlistId: string) {
 
 // Fills in cover art for imported playlists (every user's) synced before
 // covers were stored, without a full re-sync -- one source fetch per
-// playlist, no Plex search or Lidarr requests. Only touches what's missing:
+// playlist, no Plex search or downloads. Only touches what's missing:
 // a playlist with no cover, and missing-track rows with no album art. Runs
 // once at boot, sequentially, best-effort per playlist.
 async function backfillImportedPlaylistArt(): Promise<void> {
@@ -2005,8 +1063,7 @@ async function backfillImportedPlaylistArt(): Promise<void> {
 // into Plex -- it has no artist-selection step, so it bypasses
 // generatePlaylist() entirely rather than shoehorning into the
 // selectArtists -> resolveTracks shape every other strategy uses.
-// One at a time (they all funnel into the same Lidarr write throttle and
-// MusicBrainz queue anyway), deduped per playlist.
+// One at a time, deduped per playlist.
 let missingTrackRequestTail: Promise<unknown> = Promise.resolve()
 const queuedMissingTrackRequests = new Set<number>()
 
@@ -2018,7 +1075,7 @@ function scheduleMissingTrackRequests(ownerId: number, playlistId: number, name:
     return trackActivity(
       ownerId,
       {
-        kind: 'lidarr_dispatch',
+        kind: 'request_dispatch',
         ref: `playlist-missing:${playlistId}`,
         label: `Requesting missing songs: ${name}`,
         message: 'Checking which songs are missing...',
@@ -2075,8 +1132,7 @@ async function executePlaylistImport(playlist: PlaylistRow, jobId: number | null
   // (playlist-match.ts) then prefers a studio release among same-titled
   // Plex candidates, and rejects a match outright if only a live/acoustic/
   // demo release is on hand, reporting the track missing so
-  // autoRequestMissingPlaylistTracks below requests the real studio album
-  // from Lidarr.
+  // autoRequestMissingPlaylistTracks below fetches the real studio version.
   tracks = tracks.map((t) => ({ ...t, trackName: stripSearchQualifier(t.trackName) }))
 
   // The source's real title, once known, replaces the "<Source> Playlist"
@@ -2125,8 +1181,7 @@ async function executePlaylistImport(playlist: PlaylistRow, jobId: number | null
     pushedToPlex: playlist.autoPushToPlex === true,
   })
 
-  // Requesting the misses from Lidarr (MusicBrainz resolution at ~1 req/s
-  // plus serialized Lidarr adds) can take many minutes. It used to run inside
+  // Queuing the misses (a catalog lookup per song) can take minutes. It used to run inside
   // the playlist queue, so one big import held up every other playlist's
   // Generate. The import itself is done here, so hand that off to its own
   // background chain and free the playlist queue now.
@@ -3186,7 +2241,7 @@ const appDeps: AppDependencies = {
   providerRegistry,
   isSetupComplete: () => isSetupComplete(db),
   getSettings: () => getSettings(db),
-  getSettingsUnmasked: () => getSettings(db, { includeDisabledLidarr: true }),
+  getSettingsUnmasked: () => getSettings(db),
   updateSettings: (partial) => updateSettings(db, partial),
   completeSetup: (config) => completeSetup(db, config),
   getLastBatch: async () => {
@@ -3239,7 +2294,6 @@ const appDeps: AppDependencies = {
   genreService,
   libraryHealth,
   downloaderService,
-  skyhookWarmer,
   librarySync: librarySyncOrchestrator,
   librarySyncStore,
   handleLibraryWebhookEvent,
@@ -3296,9 +2350,7 @@ const server = serve({ fetch: app.fetch, port })
     const done = await isSetupComplete(db)
     if (!done && canAutoSetup()) {
       const config: SetupConfig = {
-        lidarrUrl: envConfig.lidarrUrl ?? '',
-        lidarrApiKey: envConfig.lidarrApiKey ?? '',
-        skipTlsVerify: envConfig.skipTlsVerify,
+        downloaderEnabled: true,
         aiProvider: envConfig.aiProvider,
         aiApiKey: envConfig.aiApiKey,
         aiModel: envConfig.aiModel,
@@ -3311,23 +2363,7 @@ const server = serve({ fetch: app.fetch, port })
       console.log('Setup auto-completed from environment variables')
     }
 
-    // Backfill: keep the system Lidarr target (see db/queries/targets.ts) in
-    // sync with settings for existing installations, including ones still on
-    // the old per-user manual target model.
     const settings = await getSettings(db)
-    if (settings?.lidarrUrl && settings?.lidarrApiKey) {
-      const systemLidarrTarget = await getSystemTarget(db, 'lidarr')
-      if (!systemLidarrTarget) {
-        await upsertSystemTarget(db, 'lidarr', 'Lidarr', {
-          url: settings.lidarrUrl as string,
-          apiKey: settings.lidarrApiKey as string,
-          skipTlsVerify: (settings.skipTlsVerify as boolean) ?? false,
-        })
-        console.log(
-          '[boot] Created system Lidarr target from existing settings (migration backfill)',
-        )
-      }
-    }
 
     // Start schedulers - single getSettings() call shared across all
     const prefs = mergePreferences(settings?.preferences)
@@ -3357,7 +2393,7 @@ const server = serve({ fetch: app.fetch, port })
     libraryHealth.startScan()
 
     // Scheduled artist-image cache warming for Listening Activity -- resolves
-    // images for reconciled library artists through the same AudioDB/Lidarr/
+    // images for reconciled library artists through the same AudioDB/
     // fanart/musicinfo chain the discovery pipeline uses, so the dashboard
     // normally just reads a warm cache instead of live-calling on page load.
     // 15min offset after the library-sync cadence so newly-reconciled MBIDs
