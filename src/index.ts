@@ -462,8 +462,9 @@ const downloaderService = createDownloaderService({
   db,
   // Through the same one-at-a-time queue as scheduled runs: playlists
   // generated in parallel overload Plex.
-  resyncPlaylist: (playlistId) => executePlaylistGeneration(playlistId),
-  playlistsBusy: () => playlistQueueDepth > 0,
+  resyncPlaylist: (playlistId) =>
+    executePlaylistGeneration(playlistId, undefined, { resync: true }),
+  playlistsBusy: () => downloadHoldDepth > 0,
 })
 
 const providerRegistry = createDefaultRegistry()
@@ -1543,10 +1544,15 @@ let playlistGenerationTail: Promise<unknown> = Promise.resolve()
 const queuedPlaylistGenerations = new Map<number, Promise<void>>()
 // Runs waiting or in progress, so a newly queued one knows its place in line.
 let playlistQueueDepth = 0
+// Runs that hold new downloads (scheduled and manual ones). Post-import
+// re-syncs don't: they're already paced, and holding during them starved the
+// downloader (each import queued re-syncs, which paused the next import).
+let downloadHoldDepth = 0
 
 function executePlaylistGeneration(
   playlistId: number,
   owner?: { userId: number; name: string },
+  opts: { resync?: boolean } = {},
 ): Promise<void> {
   const pending = queuedPlaylistGenerations.get(playlistId)
   if (pending) return pending
@@ -1566,6 +1572,8 @@ function executePlaylistGeneration(
     })
   }
   playlistQueueDepth++
+  const holds = !opts.resync
+  if (holds) downloadHoldDepth++
   const run = playlistGenerationTail
     .then(() => {
       // Leaves the queue map when it starts, so a Generate tapped mid-run
@@ -1575,6 +1583,7 @@ function executePlaylistGeneration(
     })
     .finally(() => {
       playlistQueueDepth--
+      if (holds) downloadHoldDepth--
     })
   queuedPlaylistGenerations.set(playlistId, run)
   playlistGenerationTail = run.catch(() => undefined)
