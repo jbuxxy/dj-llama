@@ -46,16 +46,24 @@ export async function enqueueDownload(
 ): Promise<{ row: DownloadRow; created: boolean }> {
   const releaseGroupId = (input.catalog?.musicbrainz as { releaseGroupId?: string } | undefined)
     ?.releaseGroupId
+  const album = input.catalog?.album as { id?: string; provider?: string } | undefined
+  // Albums from YouTube Music or Deezer often carry no UPC: without a fallback
+  // key every playlist re-sync queued the same album again.
   const key =
     input.kind === 'album' && input.upc
       ? eq(downloads.upc, input.upc)
       : input.kind === 'album' && releaseGroupId
         ? sql`${downloads.catalog}->'musicbrainz'->>'releaseGroupId' = ${releaseGroupId}`
-        : input.isrc
-          ? eq(downloads.isrc, input.isrc)
-          : input.kind === 'album' && input.catalog?.uncatalogued
-            ? and(eq(downloads.artistName, input.artistName), eq(downloads.title, input.title))
-            : null
+        : input.kind === 'album' && album?.id
+          ? sql`${downloads.catalog}->'album'->>'id' = ${album.id}`
+          : input.kind === 'album'
+            ? and(
+                sql`lower(${downloads.artistName}) = lower(${input.artistName})`,
+                sql`lower(${downloads.title}) = lower(${input.title})`,
+              )
+            : input.isrc
+              ? eq(downloads.isrc, input.isrc)
+              : null
   if (key) {
     const [existing] = await db
       .select()

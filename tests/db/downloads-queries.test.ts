@@ -115,6 +115,29 @@ describe('the download queue', () => {
     ).toBe(true)
   })
 
+  it('reuses an album with no UPC by its catalog album id, then by artist and title', async () => {
+    const yt = { album: { id: 'MPREb_x', provider: 'youtube' } }
+    const a = await enqueueDownload(db, {
+      kind: 'album',
+      artistName: 'JD',
+      title: 'Classics',
+      catalog: yt,
+    })
+    expect(
+      await enqueueDownload(db, {
+        kind: 'album',
+        artistName: 'JD',
+        title: 'Classics',
+        catalog: yt,
+      }),
+    ).toMatchObject({ created: false, row: { id: a.row.id } })
+
+    const b = await enqueueDownload(db, { kind: 'album', artistName: 'Eels', title: 'Daisies' })
+    expect(
+      await enqueueDownload(db, { kind: 'album', artistName: 'EELS', title: 'daisies' }),
+    ).toMatchObject({ created: false, row: { id: b.row.id } })
+  })
+
   it('reuses a song by ISRC; a song with no ISRC is always new', async () => {
     const s = await enqueueDownload(db, {
       kind: 'track',
