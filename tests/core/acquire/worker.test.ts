@@ -668,6 +668,20 @@ describe('downloader planning', () => {
     )
   })
 
+  it("fetches a listed album by name when its tracklist won't load", async () => {
+    const d = planner({
+      ...byTitle(async () => [albumOf({ title: 'Parklife', artistName: 'Blur' })]),
+      albumTracks: vi.fn(async () => []),
+    })
+    expect(await d.planAlbumByTitle({ artistName: 'Blur', title: 'Parklife' })).toMatchObject({
+      outcome: 'queued',
+    })
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ title: 'Parklife', catalog: { uncatalogued: true } }),
+    )
+  })
+
   it('queues an upgrade that remembers how the old file was tagged', async () => {
     const d = planner({})
     expect(

@@ -295,24 +295,26 @@ export function createDownloader(deps: DownloaderDeps) {
     downloadId?: number
     albumTitle?: string
   }> {
+    // A catalog album whose tracklist won't load (its service rate-limited or
+    // the album pulled) is still worth fetching by name from Soulseek/Usenet.
+    const planFound = async (album: CatalogAlbum | null, title: string) => {
+      const res = album ? await planCatalogAlbum(album, req) : { outcome: 'unknown' as const }
+      return res.outcome === 'unknown' ? queueUncatalogued({ ...req, title }) : res
+    }
     const found = await findAlbumByTitle(req.artistName, req.title)
-    if (found) return planCatalogAlbum(found, req)
+    if (found) return planFound(found, req.title)
 
     // A bundle ("2 for 1: A + B") is the albums inside it.
     const parts = splitBundle(req.title)
     if (parts) {
       const results = []
       for (const part of parts) {
-        const album = await findAlbumByTitle(req.artistName, part)
-        results.push(
-          album
-            ? await planCatalogAlbum(album, req)
-            : await queueUncatalogued({ ...req, title: part }),
-        )
+        results.push(await planFound(await findAlbumByTitle(req.artistName, part), part))
       }
       const queued = results.find((r) => r.outcome === 'queued' || r.outcome === 'already-queued')
       if (queued) return { ...queued, albumTitle: parts.join(' / ') }
-      return results.every((r) => r.outcome === 'owned') ? { outcome: 'owned' } : results[0]!
+      // Every part is planned or queued by name, so nothing queued means all owned.
+      return { outcome: 'owned' }
     }
     return queueUncatalogued(req)
   }
