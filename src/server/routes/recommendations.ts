@@ -223,7 +223,7 @@ export function recommendationRoutes(deps: AppDependencies) {
             : null) ?? item.artist.imageUrl,
         score: item.score,
         kind: item.kind,
-        artistMbid: item.artist.mbid,
+        artistMbid: item.artist.musicbrainzId ?? '',
         releaseGroupMbid: item.kind === 'album' ? item.recommendedReleaseGroupId : null,
       })),
     })
@@ -308,7 +308,7 @@ export function recommendationRoutes(deps: AppDependencies) {
           const request = wholeArtist
             ? await submitRequest(deps, user, {
                 kind: 'artist',
-                artistMbid: rec.artist.mbid,
+                artistMbid: rec.artist.musicbrainzId ?? '',
                 artistName: rec.artist.name,
                 coverUrl: rec.artist.imageUrl ?? undefined,
                 monitorOption: monitorOption === 'new' ? 'new' : 'all',
@@ -316,7 +316,7 @@ export function recommendationRoutes(deps: AppDependencies) {
             : albumMbid
               ? await submitRequest(deps, user, {
                   kind: 'album',
-                  artistMbid: rec.artist.mbid,
+                  artistMbid: rec.artist.musicbrainzId ?? '',
                   artistName: rec.artist.name,
                   ...(isCatalogId(albumMbid)
                     ? { catalogAlbumId: albumMbid }
@@ -363,7 +363,7 @@ export function recommendationRoutes(deps: AppDependencies) {
             deps,
             userId,
             {
-              mbid: rec.artist.mbid,
+              mbid: rec.artist.musicbrainzId ?? '',
               name: rec.artist.name,
               streamingUrls: rec.artist.streamingUrls,
             },
@@ -386,12 +386,17 @@ export function recommendationRoutes(deps: AppDependencies) {
           isAlbumRec && rec.recommendedReleaseGroupId
             ? {
                 kind: 'album',
-                artistMbid: rec.artist.mbid,
+                artistMbid: rec.artist.musicbrainzId ?? '',
                 artistName: rec.artist.name,
                 releaseGroupMbid: rec.recommendedReleaseGroupId,
                 title: rec.recommendedReleaseGroupTitle ?? undefined,
               }
-            : { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
+            : {
+                kind: 'artist',
+                mbid: rec.artist.musicbrainzId ?? '',
+                name: rec.artist.name,
+                catalogId: rec.artist.catalogArtistId ?? undefined,
+              },
           effectiveTargets,
           addOptions,
           { jobRecorder: deps.jobRecorder, userId, recommendationId: id },
@@ -539,7 +544,7 @@ export function recommendationRoutes(deps: AppDependencies) {
           if (albumMbid) {
             request = await submitRequest(deps, user, {
               kind: 'album',
-              artistMbid: rec.artist.mbid,
+              artistMbid: rec.artist.musicbrainzId ?? '',
               artistName: rec.artist.name,
               ...(isCatalogId(albumMbid)
                 ? { catalogAlbumId: albumMbid }
@@ -563,12 +568,17 @@ export function recommendationRoutes(deps: AppDependencies) {
           albumMbid
             ? {
                 kind: 'album',
-                artistMbid: rec.artist.mbid,
+                artistMbid: rec.artist.musicbrainzId ?? '',
                 artistName: rec.artist.name,
                 releaseGroupMbid: albumMbid,
                 title: rec.recommendedReleaseGroupTitle ?? undefined,
               }
-            : { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
+            : {
+                kind: 'artist',
+                mbid: rec.artist.musicbrainzId ?? '',
+                name: rec.artist.name,
+                catalogId: rec.artist.catalogArtistId ?? undefined,
+              },
           effectiveTargets,
           addOptions,
           { jobRecorder: deps.jobRecorder, userId, recommendationId: id },

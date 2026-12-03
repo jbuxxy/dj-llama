@@ -25,7 +25,7 @@ describe('admin cache backup round trip', () => {
     try {
       const mbid = '00000000-0000-0000-0000-000000000051'
       await db.insert(schema.artists).values({
-        mbid,
+        artistKey: mbid,
         name: 'Round Trip',
         genres: ['ambient'],
         genresCachedAt: new Date(),
@@ -33,7 +33,7 @@ describe('admin cache backup round trip', () => {
       await db.insert(schema.artistGenreAliases).values({
         source: 'subsonic',
         nameNormalized: 'round trip',
-        mbid,
+        artistKey: mbid,
       })
       const { app } = createTestApp({ db: db as never })
 

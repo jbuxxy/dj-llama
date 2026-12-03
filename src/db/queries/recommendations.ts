@@ -397,17 +397,17 @@ export async function getRejectedArtistMbids(
   const cutoff = new Date(Date.now() - cooldownDays * 24 * 60 * 60 * 1000)
 
   const rows = await db
-    .select({ mbid: artists.mbid })
+    .select({ key: artists.artistKey })
     .from(recommendations)
     .innerJoin(artists, eq(recommendations.artistId, artists.id))
     .where(and(eq(recommendations.status, 'rejected'), gte(recommendations.actedOnAt, cutoff)))
 
-  return new Set(rows.map((r) => r.mbid))
+  return new Set(rows.map((r) => r.key))
 }
 
 export type GenreArtistResult = {
   name: string
-  mbid: string
+  artistKey: string
   imageUrl: string | null
   score: number
   genres: string[] | null
@@ -439,7 +439,7 @@ export async function getGenreArtists(
     const rows = await db
       .select({
         name: artists.name,
-        mbid: artists.mbid,
+        artistKey: artists.artistKey,
         imageUrl: artists.imageUrl,
         score: recommendations.score,
         genres: artists.genres,
@@ -459,7 +459,7 @@ export async function getGenreArtists(
     const rows = await db
       .select({
         name: artists.name,
-        mbid: artists.mbid,
+        artistKey: artists.artistKey,
         imageUrl: artists.imageUrl,
         score: recommendations.score,
         genres: artists.genres,
@@ -479,7 +479,7 @@ export async function getGenreArtists(
   const rows = await db
     .select({
       name: artists.name,
-      mbid: artists.mbid,
+      artistKey: artists.artistKey,
       imageUrl: artists.imageUrl,
       score: recommendations.score,
       genres: artists.genres,
@@ -617,7 +617,7 @@ export async function reviveExpiredPicks(
       rg: recommendations.recommendedReleaseGroupId,
       title: recommendations.recommendedReleaseGroupTitle,
       artistName: artists.name,
-      artistMbid: artists.mbid,
+      artistKey: artists.artistKey,
     })
     .from(recommendations)
     .innerJoin(artists, eq(recommendations.artistId, artists.id))
@@ -661,7 +661,7 @@ export async function reviveExpiredPicks(
         c.rg &&
         !liveRgs.has(c.rg) &&
         !blockedAlbums.has(c.rg) &&
-        !(c.artistMbid && blockedArtists.has(c.artistMbid)) &&
+        !blockedArtists.has(c.artistKey) &&
         !owned.has(String(c.id)),
     )
     .slice(0, slots)

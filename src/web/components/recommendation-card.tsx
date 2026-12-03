@@ -30,7 +30,10 @@ export type Recommendation = {
   artist: {
     id: number
     name: string
-    mbid: string
+    /** DJ Llama's artist id. */
+    artistKey: string
+    /** Only for MusicBrainz-keyed links and lookups; often absent. */
+    musicbrainzId?: string | null
     disambiguation: string | null
     genres: string[] | null
     tags: string[] | null
@@ -40,6 +43,30 @@ export type Recommendation = {
     beginYear?: number | null
     endYear?: number | null
   }
+}
+
+/** Where to read more: the album in Apple Music, else MusicBrainz when it has a real id. */
+function sourceLink(rec: Recommendation): { href: string; label: string } | null {
+  const album = rec.kind === 'album' ? rec.recommendedReleaseGroupId : null
+  if (album?.startsWith('apple:')) {
+    return {
+      href: `https://music.apple.com/us/album/${album.slice(6)}`,
+      label: 'View Album in Apple Music',
+    }
+  }
+  if (album && /^[0-9a-f-]{36}$/i.test(album)) {
+    return {
+      href: `https://musicbrainz.org/release-group/${album}`,
+      label: 'View Album on MusicBrainz',
+    }
+  }
+  if (rec.artist.musicbrainzId) {
+    return {
+      href: `https://musicbrainz.org/artist/${rec.artist.musicbrainzId}`,
+      label: 'View on MusicBrainz',
+    }
+  }
+  return null
 }
 
 type RecommendationCardProps = {
@@ -681,7 +708,10 @@ export function RecommendationCard({
             <WhyRecommendedButton
               reasoning={rec.aiReasoning}
               sources={rec.sources}
-              artist={{ mbid: rec.artist.mbid, name: rec.artist.name }}
+              artist={{
+                mbid: rec.artist.musicbrainzId ?? rec.artist.artistKey,
+                name: rec.artist.name,
+              }}
             />
             <div className="shrink-0">
               <ActionButtons
@@ -713,7 +743,10 @@ export function RecommendationCard({
                 <WhyRecommendedButton
                   reasoning={rec.aiReasoning}
                   sources={rec.sources}
-                  artist={{ mbid: rec.artist.mbid, name: rec.artist.name }}
+                  artist={{
+                    mbid: rec.artist.musicbrainzId ?? rec.artist.artistKey,
+                    name: rec.artist.name,
+                  }}
                   variant="hero"
                 />
               }
@@ -777,29 +810,28 @@ export function RecommendationCard({
 
         {expanded && (
           <div className="border-t border-border pb-4 space-y-4">
-            <div className="px-4 flex items-center gap-2">
-              <a
-                href={
-                  rec.kind === 'album' && rec.recommendedReleaseGroupId
-                    ? `https://musicbrainz.org/release-group/${rec.recommendedReleaseGroupId}`
-                    : `https://musicbrainz.org/artist/${rec.artist.mbid}`
-                }
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs text-accent underline"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {rec.kind === 'album' && rec.recommendedReleaseGroupId
-                  ? 'View Album on MusicBrainz'
-                  : 'View on MusicBrainz'}
-              </a>
-            </div>
+            {(() => {
+              const link = sourceLink(rec)
+              return link ? (
+                <div className="px-4 flex items-center gap-2">
+                  <a
+                    href={link.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-accent underline"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {link.label}
+                  </a>
+                </div>
+              ) : null
+            })()}
 
             {/* Wikidata enrichment: bio + external links */}
             <div className="px-4">
               <ArtistEnrichmentPanel
                 artistId={rec.artist.id}
-                mbid={rec.artist.mbid}
+                musicbrainzId={rec.artist.musicbrainzId}
                 artistName={rec.artist.name}
                 releaseGroupId={
                   rec.kind === 'album' ? (rec.recommendedReleaseGroupId ?? undefined) : undefined

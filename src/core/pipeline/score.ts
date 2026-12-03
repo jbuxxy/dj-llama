@@ -145,7 +145,7 @@ export function score(
 
     // Popularity: normalized 0-1 from artist_metadata, 0 if not found
     const popularity = popularityMap?.get(artist.name.trim().toLowerCase()) ?? 0
-    const semantic = (artist.mbid ? semanticMap?.get(artist.mbid) : undefined) ?? 0.5
+    const semantic = semanticMap?.get(artist.artistKey) ?? 0.5
 
     const baseScore = computeWeightedScore(weights, {
       consensus,

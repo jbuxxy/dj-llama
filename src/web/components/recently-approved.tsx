@@ -11,7 +11,12 @@ type RecentlyApprovedProps = {
     recommendedReleaseGroupId?: string | null
     recommendedCoverUrl?: string | null
     recommendedReleaseGroupTitle?: string | null
-    artist: { name: string; mbid?: string; imageUrl?: string | null; genres?: string[] | null }
+    artist: {
+      name: string
+      artistKey?: string
+      imageUrl?: string | null
+      genres?: string[] | null
+    }
   }>
   loading: boolean
 }

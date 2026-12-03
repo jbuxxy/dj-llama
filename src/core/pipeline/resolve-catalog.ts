@@ -22,7 +22,8 @@ export type CatalogResolverDeps = {
   recordingNames?: (mbids: string[]) => Promise<Map<string, { artistName: string; title: string }>>
   /** An artist photo when the catalog had none (AudioDB, fanart.tv...). */
   image?: (
-    mbid: string,
+    /** The artist's MusicBrainz id when known, else its DJ Llama key. */
+    id: string,
     name: string,
   ) => Promise<{ url?: string; logoUrl?: string; failed?: boolean }>
 }
@@ -36,7 +37,8 @@ async function withImage(
 ): Promise<{ imageUrl?: string; logoUrl?: string; imageFailed?: boolean }> {
   if (who.imageUrl) return { imageUrl: who.imageUrl }
   if (!deps.image) return {}
-  const img = await deps.image(who.mbid, who.name).catch(() => null)
+  // A MusicBrainz id lets fanart.tv/musicinfo help; otherwise by name.
+  const img = await deps.image(who.musicbrainzId ?? who.artistKey, who.name).catch(() => null)
   return { imageUrl: img?.url, logoUrl: img?.logoUrl, imageFailed: img?.failed }
 }
 
@@ -47,7 +49,9 @@ function resolvedFrom(
   discoveries: DiscoveredArtist[],
 ): ResolvedArtist {
   return {
-    mbid: who.mbid,
+    artistKey: who.artistKey,
+    musicbrainzId: who.musicbrainzId,
+    catalogArtistId: who.catalogArtistId,
     name: who.name,
     disambiguation: who.disambiguation,
     tags: who.genres,
@@ -56,7 +60,7 @@ function resolvedFrom(
     streamingUrls: who.streamingUrls,
     beginYear: who.beginYear,
     endYear: who.endYear,
-    discoveries: discoveries.map((d) => ({ ...d, mbid: who.mbid })),
+    discoveries: discoveries.map((d) => ({ ...d, musicbrainzId: who.musicbrainzId })),
     kind: 'album',
     releaseGroupMbid: album.id,
     releaseDate: album.releaseDate,
@@ -84,7 +88,7 @@ export async function resolveViaCatalog(
   for (const d of discovered) {
     const key = d.releaseGroupMbid
       ? `album:${d.releaseGroupMbid}`
-      : `artist:${d.mbid ?? d.name.toLowerCase()}`
+      : `artist:${d.musicbrainzId ?? d.name.toLowerCase()}`
     groups.set(key, [...(groups.get(key) ?? []), d])
   }
 
@@ -102,7 +106,7 @@ export async function resolveViaCatalog(
     try {
       const who = await deps.identity.identify(
         first.name,
-        first.mbid,
+        first.musicbrainzId,
         discoveries.flatMap((d) => d.genres ?? []),
       )
       if (!who) continue
@@ -159,7 +163,7 @@ export async function resolveTrackViaCatalog(
     return resolvedFrom(who, await withImage(who, deps), album, [
       {
         name: who.name,
-        mbid: who.mbid,
+        musicbrainzId: who.musicbrainzId,
         similarityScore: track.similarityScore,
         aiReasoning: track.aiReasoning,
         source: track.source,

@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto'
 
-// Artists Discover finds through Apple Music/Deezer rather than MusicBrainz
-// still need a stable uuid: the artists table, blocks, rejections, images
-// and the Taste Map are all keyed by one. These ids are UUID version 5
-// (SHA-1 of the catalog id under DJ Llama's own namespace); MusicBrainz ids
-// are version 4, so the two never collide and can always be told apart.
-// A synthetic id must never be sent to MusicBrainz, ListenBrainz or
-// fanart.tv, or written into file tags -- check isSyntheticArtistId.
+// DJ Llama's own artist ids (artists.artist_key): the artists table, blocks,
+// rejections, images and the Taste Map are keyed by one. New ones are UUID
+// version 5 (SHA-1 of the catalog id under DJ Llama's own namespace); rows
+// created before this kept the MusicBrainz id they were made with as their
+// key. A MusicBrainz id lives separately in artists.musicbrainz_id, and only
+// that is ever sent to MusicBrainz-keyed services.
 
 const NAMESPACE = Buffer.from('6d6a6c6c616d612d617274697374730a', 'hex') // "djllama-artists\n"
 
@@ -28,3 +27,14 @@ export function isSyntheticArtistId(id: string | null | undefined): boolean {
 /** The id to hand to anything MusicBrainz-based: a real MBID, or undefined. */
 export const realMbid = (id: string | null | undefined): string | undefined =>
   id && !isSyntheticArtistId(id) ? id : undefined
+
+/** A new artist's key: from its catalog id, else its MusicBrainz id, else its name. */
+export function artistKeyFor(input: {
+  catalogArtistId?: string | null
+  musicbrainzId?: string | null
+  name: string
+}): string {
+  if (input.catalogArtistId) return syntheticArtistId(input.catalogArtistId)
+  if (input.musicbrainzId) return syntheticArtistId(`musicbrainz:${input.musicbrainzId}`)
+  return syntheticArtistId(`name:${input.name}`)
+}

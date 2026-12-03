@@ -5,7 +5,7 @@ import type { ScoredArtist } from '@/core/types'
 
 function makeArtist(mbid: string, score = 0.75): ScoredArtist {
   return {
-    mbid,
+    artistKey: mbid,
     name: `Artist ${mbid}`,
     tags: ['rock'],
     genres: ['rock'],
@@ -53,8 +53,8 @@ describe('store()', () => {
     await store(artists, db)
 
     expect(db.upsertArtist).toHaveBeenCalledTimes(2)
-    expect(db.upsertArtist).toHaveBeenCalledWith(expect.objectContaining({ mbid: 'mbid-a' }))
-    expect(db.upsertArtist).toHaveBeenCalledWith(expect.objectContaining({ mbid: 'mbid-b' }))
+    expect(db.upsertArtist).toHaveBeenCalledWith(expect.objectContaining({ artistKey: 'mbid-a' }))
+    expect(db.upsertArtist).toHaveBeenCalledWith(expect.objectContaining({ artistKey: 'mbid-b' }))
   })
 
   it('creates a recommendation row for each artist linked to the batch', async () => {
@@ -196,7 +196,7 @@ describe('store()', () => {
 
   it('passes all artist fields to upsertArtist', async () => {
     const artist: ScoredArtist = {
-      mbid: 'mbid-full',
+      artistKey: 'mbid-full',
       name: 'Full Artist',
       disambiguation: 'the band',
       tags: ['electronic', 'ambient'],
@@ -218,7 +218,7 @@ describe('store()', () => {
     await store([artist], db)
 
     expect(db.upsertArtist).toHaveBeenCalledWith({
-      mbid: 'mbid-full',
+      artistKey: 'mbid-full',
       name: 'Full Artist',
       disambiguation: 'the band',
       tags: ['electronic', 'ambient'],

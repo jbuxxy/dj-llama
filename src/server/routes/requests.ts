@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { realMbid } from '@/core/catalog/artist-id'
 import {
@@ -128,12 +128,12 @@ export async function findAlreadyOwnedAlbums(
 const isMbid = (v: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
 
-/** A name for an artist MusicBrainz id: what DJ Llama already knows, else MusicBrainz. */
+/** A name for an artist id (DJ Llama key or MusicBrainz id): what DJ Llama already knows, else MusicBrainz. */
 async function artistNameForMbid(db: Database, mbid: string): Promise<string | null> {
   const [known] = await db
     .select({ name: artists.name })
     .from(artists)
-    .where(eq(artists.mbid, mbid))
+    .where(or(eq(artists.artistKey, mbid), eq(artists.musicbrainzId, mbid)))
     .limit(1)
   if (known) return known.name
   const [owned] = await db

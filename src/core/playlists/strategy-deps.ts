@@ -45,7 +45,7 @@ export function buildStrategyDeps(
     const rows = await db
       .select({
         name: artists.name,
-        mbid: artists.mbid,
+        mbid: artists.musicbrainzId,
         score: recommendations.score,
         genres: artists.genres,
       })
@@ -60,7 +60,12 @@ export function buildStrategyDeps(
       .orderBy(desc(recommendations.score))
       .limit(limit)
 
-    return rows.map((r) => ({ name: r.name, mbid: r.mbid, score: r.score, genres: r.genres ?? [] }))
+    return rows.map((r) => ({
+      name: r.name,
+      mbid: r.mbid ?? undefined,
+      score: r.score,
+      genres: r.genres ?? [],
+    }))
   }
 
   async function buildCandidatePool(): Promise<StrategyArtist[]> {
@@ -316,7 +321,7 @@ export function buildStrategyDeps(
       const rows = await db
         .select({
           name: artists.name,
-          mbid: artists.mbid,
+          mbid: artists.musicbrainzId,
           score: recommendations.score,
           genres: artists.genres,
         })
@@ -334,7 +339,7 @@ export function buildStrategyDeps(
 
       let result: StrategyArtist[] = rows.map((r) => ({
         name: r.name,
-        mbid: r.mbid,
+        mbid: r.mbid ?? undefined,
         score: r.score,
         genres: r.genres ?? [],
       }))
@@ -351,7 +356,7 @@ export function buildStrategyDeps(
       const rows = await db
         .select({
           name: artists.name,
-          mbid: artists.mbid,
+          mbid: artists.musicbrainzId,
           score: recommendations.score,
           genres: artists.genres,
         })
@@ -369,7 +374,7 @@ export function buildStrategyDeps(
 
       return rows.map((r) => ({
         name: r.name,
-        mbid: r.mbid,
+        mbid: r.mbid ?? undefined,
         score: r.score,
         genres: r.genres ?? [],
       }))

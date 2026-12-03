@@ -5,7 +5,7 @@ import type { ResolvedArtist } from '@/core/types'
 
 function makeArtist(overrides: Partial<ResolvedArtist> = {}): ResolvedArtist {
   return {
-    mbid: 'mbid-test',
+    artistKey: 'mbid-test',
     name: 'Test Artist',
     tags: [],
     genres: [],

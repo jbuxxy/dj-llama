@@ -22,7 +22,9 @@ export interface StoreDb {
   failBatch: (id: number) => Promise<void>
 
   upsertArtist: (data: {
-    mbid: string
+    artistKey: string
+    musicbrainzId?: string
+    catalogArtistId?: string
     name: string
     disambiguation?: string
     tags: string[]
@@ -165,7 +167,9 @@ export async function store(
   try {
     for (const artist of artists) {
       const artistData = {
-        mbid: artist.mbid,
+        artistKey: artist.artistKey,
+        musicbrainzId: artist.musicbrainzId,
+        catalogArtistId: artist.catalogArtistId,
         name: artist.name,
         disambiguation: artist.disambiguation,
         tags: artist.tags,
@@ -200,7 +204,7 @@ export async function store(
         added++
       } catch (err: unknown) {
         failed++
-        console.error(`Failed to store artist ${artist.mbid}:`, err)
+        console.error(`Failed to store artist ${artist.name}:`, err)
       }
     }
 

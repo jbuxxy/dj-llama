@@ -5,7 +5,7 @@ import { resolveTrackViaCatalog, resolveViaCatalog } from '@/core/pipeline/resol
 
 const identity: ArtistIdentityService = {
   identify: vi.fn(async (name: string) => ({
-    mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711',
+    artistKey: 'a74b1b7f-71a5-4011-9441-d0b5e4122711',
     name,
     genres: ['rock'],
     imageUrl: 'https://img/a.jpg',
@@ -77,7 +77,7 @@ describe('resolveViaCatalog', () => {
       [
         {
           name: 'Radiohead',
-          mbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711',
+          musicbrainzId: 'a74b1b7f-71a5-4011-9441-d0b5e4122711',
           similarityScore: 0.7,
           source: 'gap-fill',
           suggestedAlbum: 'Kid A',

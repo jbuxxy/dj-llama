@@ -69,7 +69,8 @@ export type AiRecommendation = {
 
 export type DiscoveredArtist = {
   name: string
-  mbid?: string
+  /** A real MusicBrainz id, when the source (ListenBrainz) gave one. */
+  musicbrainzId?: string
   similarityScore: number
   aiReasoning?: string
   suggestedAlbum?: string
@@ -85,7 +86,12 @@ export type DiscoveredArtist = {
 }
 
 export type ResolvedArtist = {
-  mbid: string
+  /** DJ Llama's own artist id (artists.artist_key). */
+  artistKey: string
+  /** Optional: only for services keyed by MusicBrainz (ListenBrainz, fanart.tv). */
+  musicbrainzId?: string
+  /** "apple:123": the artist in the music catalog. */
+  catalogArtistId?: string
   name: string
   disambiguation?: string
   tags: string[]

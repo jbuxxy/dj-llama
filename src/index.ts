@@ -304,15 +304,16 @@ const storeDb: StoreDb = {
   upsertArtistGenres: (data) => upsertArtistGenres(db, data),
   upsertArtistGenreAlias: (data) => upsertArtistGenreAlias(db, data),
   getExistingRecommendationMbids: async (userId) => {
+    // Keys, plus MusicBrainz ids so tagged library artists match too.
     const base = db
-      .select({ mbid: artists.mbid })
+      .select({ key: artists.artistKey, mbid: artists.musicbrainzId })
       .from(recommendations)
       .innerJoin(artists, eq(recommendations.artistId, artists.id))
     const rows =
       userId !== undefined
         ? await base.where(or(eq(recommendations.userId, userId), isNull(recommendations.userId)))
         : await base
-    return new Set(rows.map((r) => r.mbid))
+    return new Set(rows.flatMap((r) => [r.key, r.mbid]).filter((m): m is string => !!m))
   },
   insertBatch: async (data) => {
     const rows = await db

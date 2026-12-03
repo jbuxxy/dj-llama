@@ -161,7 +161,7 @@ export async function reconcileFulfillment(
   const pendingRecs = await db
     .select({
       id: recommendations.id,
-      artistMbid: artists.mbid,
+      artistMbid: artists.musicbrainzId,
       artistName: artists.name,
       recommendedReleaseGroupId: recommendations.recommendedReleaseGroupId,
       recommendedTitle: recommendations.recommendedReleaseGroupTitle,
@@ -194,7 +194,7 @@ export async function reconcileFulfillment(
   const stillPendingRecs = await db
     .select({
       id: recommendations.id,
-      artistMbid: artists.mbid,
+      artistMbid: artists.musicbrainzId,
       artistName: artists.name,
       recommendedReleaseGroupId: recommendations.recommendedReleaseGroupId,
       recommendedTitle: recommendations.recommendedReleaseGroupTitle,

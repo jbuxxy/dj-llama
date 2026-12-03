@@ -252,7 +252,16 @@ export const artists = pgTable(
   'artists',
   {
     id: serial('id').primaryKey(),
-    mbid: uuid('mbid').unique().notNull(),
+    // DJ Llama's own id for the artist: stable, opaque, never sent anywhere.
+    // New artists get one made from their catalog id (catalog/artist-id.ts);
+    // older rows keep the value they were created with.
+    artistKey: uuid('artist_key').unique().notNull(),
+    // Only for services keyed by MusicBrainz (ListenBrainz, fanart.tv,
+    // musicinfo); nothing depends on it being set.
+    musicbrainzId: uuid('musicbrainz_id'),
+    // "apple:123" (or "deezer:456"): the artist in the music catalog.
+    catalogArtistId: text('catalog_artist_id'),
+    catalogCheckedAt: timestamp('catalog_checked_at', { withTimezone: true }),
     name: text('name').notNull(),
     disambiguation: text('disambiguation'),
     tags: text('tags').array(),
@@ -275,6 +284,8 @@ export const artists = pgTable(
   (table) => ({
     // getArtistGenresByNames matches on lower(name)
     nameLowerIdx: index('artists_name_lower_idx').on(sql`lower(${table.name})`),
+    musicbrainzIdIdx: index('artists_musicbrainz_id_idx').on(table.musicbrainzId),
+    catalogArtistIdIdx: index('artists_catalog_artist_id_idx').on(table.catalogArtistId),
     // Created by migration 0029; declared here so schema and DB agree.
     genresGinIdx: index('artists_genres_gin_idx').using('gin', table.genres),
     tagsGinIdx: index('artists_tags_gin_idx').using('gin', table.tags),
@@ -287,8 +298,8 @@ export const artistGenreAliases = pgTable(
     id: serial('id').primaryKey(),
     source: text('source').notNull(),
     nameNormalized: text('name_normalized').notNull(),
-    mbid: uuid('mbid')
-      .references(() => artists.mbid, { onDelete: 'cascade' })
+    artistKey: uuid('artist_key')
+      .references(() => artists.artistKey, { onDelete: 'cascade' })
       .notNull(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -297,7 +308,7 @@ export const artistGenreAliases = pgTable(
       table.source,
       table.nameNormalized,
     ),
-    mbidIdx: index('artist_genre_aliases_mbid_idx').on(table.mbid),
+    artistKeyIdx: index('artist_genre_aliases_artist_key_idx').on(table.artistKey),
   }),
 )
 

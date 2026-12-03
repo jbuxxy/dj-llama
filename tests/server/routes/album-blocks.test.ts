@@ -27,7 +27,7 @@ describe('GET /api/v1/album-blocks', () => {
       id: 1,
       artistId: 10,
       artistName: 'Artist A',
-      artistMbid: 'aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa',
+      artistKey: 'aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa',
       releaseGroupMbid: 'bbbbbbbb-2222-2222-2222-bbbbbbbbbbbb',
       reason: 'already_own',
       reasonText: null,

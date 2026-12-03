@@ -99,7 +99,7 @@ describe('hydrateArtistGenres()', () => {
     const cached = {
       source: 'subsonic',
       nameNormalized: 'name only',
-      mbid: '00000000-0000-0000-0000-000000000023',
+      artistKey: '00000000-0000-0000-0000-000000000023',
       name: 'Name Only',
       genres: ['Ambient'],
       cachedAt: FRESH,
@@ -148,7 +148,7 @@ describe('hydrateArtistGenres()', () => {
         {
           source: 'subsonic',
           nameNormalized: 'sparse alias',
-          mbid: '00000000-0000-0000-0000-000000000025',
+          artistKey: '00000000-0000-0000-0000-000000000025',
           name: 'Sparse Alias',
           genres: [],
           cachedAt: FRESH,
@@ -228,10 +228,15 @@ describe('hydrateArtistGenres()', () => {
 type Identify = (
   name: string,
   mbid?: string,
-) => Promise<{ mbid: string; name: string; genres: string[] } | null>
+) => Promise<{ artistKey: string; musicbrainzId?: string; name: string; genres: string[] } | null>
 
 const identifyAs = (name: string, genres: string[], mbid?: string) =>
-  vi.fn<Identify>(async (_n, hint) => ({ mbid: mbid ?? hint ?? 'x', name, genres }))
+  vi.fn<Identify>(async (_n, hint) => ({
+    artistKey: `key:${mbid ?? hint ?? 'x'}`,
+    musicbrainzId: mbid ?? hint,
+    name,
+    genres,
+  }))
 
 describe('warmArtistGenres()', () => {
   it('enforces the ten-artist external fetch cap', async () => {
@@ -283,7 +288,7 @@ describe('warmArtistGenres()', () => {
     expect(db.upsertArtistGenreAlias).toHaveBeenCalledWith({
       source: 'lastfm',
       nameNormalized: 'recovered',
-      mbid: resolvedMbid,
+      artistKey: `key:${resolvedMbid}`,
     })
   })
 
@@ -294,7 +299,7 @@ describe('warmArtistGenres()', () => {
         {
           source: 'subsonic',
           nameNormalized: 'already warm',
-          mbid: '00000000-0000-0000-0000-000000000028',
+          artistKey: '00000000-0000-0000-0000-000000000028',
           name: 'Already Warm',
           genres: ['Jazz'],
           cachedAt: FRESH,
@@ -322,11 +327,13 @@ describe('warmArtistGenres()', () => {
       now: NOW,
     })
 
-    expect(db.upsertArtistGenres).toHaveBeenCalledWith({
-      mbid,
-      name: 'Canonical Artist',
-      genres: ['ambient'],
-    })
+    expect(db.upsertArtistGenres).toHaveBeenCalledWith(
+      expect.objectContaining({
+        musicbrainzId: mbid,
+        name: 'Canonical Artist',
+        genres: ['ambient'],
+      }),
+    )
   })
 
   it('writes a fresh empty array after a successful lookup with no genres', async () => {
@@ -339,7 +346,9 @@ describe('warmArtistGenres()', () => {
     )
 
     expect(result.updated).toBe(1)
-    expect(db.upsertArtistGenres).toHaveBeenCalledWith({ mbid, name: 'Sparse', genres: [] })
+    expect(db.upsertArtistGenres).toHaveBeenCalledWith(
+      expect.objectContaining({ musicbrainzId: mbid, name: 'Sparse', genres: [] }),
+    )
   })
 
   it('does not poison the negative cache after an upstream failure', async () => {

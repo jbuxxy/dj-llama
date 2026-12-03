@@ -43,9 +43,13 @@ beforeEach(async () => {
     .returning({ id: users.id })
   userId = u?.id as number
   await db.insert(artists).values([
-    { mbid: '11111111-1111-1111-1111-111111111111', name: 'Grouper', genres: ['ambient'] },
-    { mbid: '22222222-2222-2222-2222-222222222222', name: 'Stars of the Lid', genres: ['ambient'] },
-    { mbid: '33333333-3333-3333-3333-333333333333', name: 'Slayer', genres: ['thrash metal'] },
+    { artistKey: '11111111-1111-1111-1111-111111111111', name: 'Grouper', genres: ['ambient'] },
+    {
+      artistKey: '22222222-2222-2222-2222-222222222222',
+      name: 'Stars of the Lid',
+      genres: ['ambient'],
+    },
+    { artistKey: '33333333-3333-3333-3333-333333333333', name: 'Slayer', genres: ['thrash metal'] },
   ])
   await db.insert(libraryArtists).values({
     userId,

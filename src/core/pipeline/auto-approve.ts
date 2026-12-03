@@ -8,7 +8,7 @@ export type AutoApproveDeps = {
       id: number
       score: number
       status: string
-      artist: { mbid: string; name: string }
+      artist: { musicbrainzId: string | null; catalogArtistId: string | null; name: string }
       /** The rec's suggested album -- what 'recommended' monitor mode adds. */
       recommendedReleaseGroupId?: string | null
       recommendedReleaseGroupTitle?: string | null
@@ -67,12 +67,17 @@ export async function autoApprove(
       releaseGroupMbid
         ? {
             kind: 'album',
-            artistMbid: rec.artist.mbid,
+            artistMbid: rec.artist.musicbrainzId ?? '',
             artistName: rec.artist.name,
             releaseGroupMbid,
             title: rec.recommendedReleaseGroupTitle ?? undefined,
           }
-        : { kind: 'artist', mbid: rec.artist.mbid, name: rec.artist.name },
+        : {
+            kind: 'artist',
+            mbid: rec.artist.musicbrainzId ?? '',
+            name: rec.artist.name,
+            catalogId: rec.artist.catalogArtistId ?? undefined,
+          },
       targets,
       addOptions,
       { jobRecorder: deps.jobRecorder, userId: deps.userId, recommendationId: rec.id },

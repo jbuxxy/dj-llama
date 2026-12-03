@@ -26,7 +26,7 @@ describe('GET /api/v1/artist-blocks', () => {
     const row: BlockedArtistRow = {
       artistId: 10,
       name: 'Artist A',
-      mbid: 'aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa',
+      artistKey: 'aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa',
       reason: 'already_own',
       reasonText: null,
       blockedAt: new Date('2026-04-25T12:00:00Z'),

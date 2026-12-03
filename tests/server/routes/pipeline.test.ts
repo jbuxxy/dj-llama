@@ -409,7 +409,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
 
   it('rejects non-admin users before shared artist metadata can be changed', async () => {
     const deps = rescanDeps({
-      mbid,
+      artistKey: mbid,
       name: 'Shared Artist',
       imageUrl: null,
       imageFailedAt: null,
@@ -435,7 +435,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
     mocks.upsertArtist.mockResolvedValue({})
     const app = createApp(
       rescanDeps({
-        mbid,
+        artistKey: mbid,
         name: 'Slow Artist',
         imageUrl: null,
         imageFailedAt: null,
@@ -456,7 +456,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
     mocks.fetchArtistImage.mockResolvedValue({ failed: false })
     const app = createApp(
       rescanDeps({
-        mbid,
+        artistKey: mbid,
         name: 'Repeated Rescan Artist',
         imageUrl: null,
         imageFailedAt: null,
@@ -488,7 +488,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
 
     const app = createApp(
       rescanDeps({
-        mbid,
+        artistKey: mbid,
         name: 'Fallback Artist',
         imageUrl: null,
         imageFailedAt: null,
@@ -508,7 +508,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
     expect(mocks.upsertArtist).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        mbid,
+        artistKey: mbid,
         imageUrl: 'https://images.example.test/artist.jpg',
         logoUrl: 'https://images.example.test/logo.png',
       }),
@@ -529,7 +529,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
     const app = createApp(
       rescanDeps(
         {
-          mbid,
+          artistKey: mbid,
           name: 'Missing Image',
           imageUrl: null,
           imageFailedAt: null,
@@ -544,7 +544,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
     expect(mocks.upsertArtist).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        mbid,
+        artistKey: mbid,
         imageFailed: true,
       }),
     )
@@ -557,7 +557,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
 
     const app = createApp(
       rescanDeps({
-        mbid,
+        artistKey: mbid,
         name: 'User Provider Artist',
         imageUrl: null,
         imageFailedAt: recentFailure,
@@ -577,7 +577,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
 
     const app = createApp(
       rescanDeps({
-        mbid,
+        artistKey: mbid,
         name: 'Retry Later',
         imageUrl: null,
         imageFailedAt: null,
@@ -594,7 +594,7 @@ describe('POST /api/v1/pipeline/rescan', () => {
     mocks.fetchArtistImage.mockResolvedValue({ failed: true })
     mocks.upsertArtist.mockResolvedValue({})
     const artist = {
-      mbid,
+      artistKey: mbid,
       name: 'Repeated Artist',
       imageUrl: null,
       imageFailedAt: null,

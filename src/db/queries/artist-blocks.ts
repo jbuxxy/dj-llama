@@ -8,7 +8,7 @@ export type BlockSource = 'rejection' | 'manual'
 export type BlockedArtistRow = {
   artistId: number
   name: string
-  mbid: string | null
+  artistKey: string
   reason: RejectionReason | null
   reasonText: string | null
   blockedAt: Date
@@ -80,7 +80,7 @@ export async function listBlocks(
       id: artistBlocks.id,
       artistId: artistBlocks.artistId,
       name: artists.name,
-      mbid: artists.mbid,
+      artistKey: artists.artistKey,
       reason: artistBlocks.reason,
       reasonText: artistBlocks.reasonText,
       blockedAt: artistBlocks.blockedAt,
@@ -95,7 +95,7 @@ export async function listBlocks(
   const items: BlockedArtistRow[] = sliced.map((r) => ({
     artistId: r.artistId,
     name: r.name,
-    mbid: r.mbid,
+    artistKey: r.artistKey,
     reason: r.reason as RejectionReason | null,
     reasonText: r.reasonText,
     blockedAt: r.blockedAt,
@@ -111,11 +111,12 @@ export async function listBlocks(
   return { items, nextCursor }
 }
 
+/** Keys (and MusicBrainz ids, for library matching) of this user's blocked artists. */
 export async function getBlockedMbids(db: Database, userId: number): Promise<Set<string>> {
   const rows = await db
-    .select({ mbid: artists.mbid })
+    .select({ key: artists.artistKey, mbid: artists.musicbrainzId })
     .from(artistBlocks)
     .innerJoin(artists, eq(artists.id, artistBlocks.artistId))
-    .where(and(eq(artistBlocks.userId, userId), isNotNull(artists.mbid)))
-  return new Set(rows.map((r) => r.mbid).filter((m): m is string => m != null))
+    .where(eq(artistBlocks.userId, userId))
+  return new Set(rows.flatMap((r) => [r.key, r.mbid]).filter((m): m is string => !!m))
 }

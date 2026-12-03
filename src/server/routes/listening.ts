@@ -175,13 +175,13 @@ async function backfillListeningImages(
       if (image.url) {
         found++
         await upsertArtist(deps.db, {
-          mbid,
+          musicbrainzId: mbid,
           name: entry.artist,
           imageUrl: image.url,
           logoUrl: image.logoUrl,
         })
       } else if (image.failed) {
-        await upsertArtist(deps.db, { mbid, name: entry.artist, imageFailed: true })
+        await upsertArtist(deps.db, { musicbrainzId: mbid, name: entry.artist, imageFailed: true })
       }
     } catch (err) {
       console.warn(`[listening] image lookup failed for ${entry.artist}:`, err)

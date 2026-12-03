@@ -15,7 +15,8 @@ export type ArtistGenreCacheEntry = {
   cachedAt: Date | null
 }
 
-export type ArtistGenreAliasCacheEntry = ArtistGenreCacheEntry & {
+export type ArtistGenreAliasCacheEntry = Omit<ArtistGenreCacheEntry, 'mbid'> & {
+  artistKey: string
   source: string
   nameNormalized: string
 }
@@ -25,11 +26,17 @@ export type GenreBackfillDb = {
   getArtistGenreCacheByAliases(
     aliases: Array<{ source: string; nameNormalized: string }>,
   ): Promise<ArtistGenreAliasCacheEntry[]>
-  upsertArtistGenres(data: { mbid: string; name: string; genres: string[] }): Promise<unknown>
+  upsertArtistGenres(data: {
+    artistKey: string
+    musicbrainzId?: string
+    catalogArtistId?: string
+    name: string
+    genres: string[]
+  }): Promise<unknown>
   upsertArtistGenreAlias(data: {
     source: string
     nameNormalized: string
-    mbid: string
+    artistKey: string
   }): Promise<unknown>
 }
 
@@ -52,11 +59,14 @@ function hasGenres(genres: string[] | null | undefined): genres is string[] {
   return Array.isArray(genres) && genres.length > 0
 }
 
-function isFresh(entry: ArtistGenreCacheEntry, now: Date): boolean {
+function isFresh(entry: { cachedAt: Date | null }, now: Date): boolean {
   return entry.cachedAt !== null && now.getTime() - entry.cachedAt.getTime() < GENRE_CACHE_TTL_MS
 }
 
-function cacheEntryIsPending(entry: ArtistGenreCacheEntry | undefined, now: Date): boolean {
+function cacheEntryIsPending(
+  entry: { genres: string[] | null; cachedAt: Date | null } | undefined,
+  now: Date,
+): boolean {
   if (!entry || entry.genres === null) return true
   return !isFresh(entry, now)
 }
@@ -167,7 +177,13 @@ export async function warmArtistGenres(
     identify: (
       name: string,
       mbid?: string,
-    ) => Promise<{ mbid: string; name: string; genres: string[] } | null>
+    ) => Promise<{
+      artistKey: string
+      musicbrainzId?: string
+      catalogArtistId?: string
+      name: string
+      genres: string[]
+    } | null>
     now?: Date
     limit?: number
   },
@@ -219,12 +235,18 @@ export async function warmArtistGenres(
           continue
         }
         if (isMaintenance()) break
-        await options.db.upsertArtistGenres({ mbid: who.mbid, name: who.name, genres: who.genres })
+        await options.db.upsertArtistGenres({
+          artistKey: who.artistKey,
+          musicbrainzId: who.musicbrainzId,
+          catalogArtistId: who.catalogArtistId,
+          name: who.name,
+          genres: who.genres,
+        })
         if (!known) {
           await options.db.upsertArtistGenreAlias({
             source: artist.source,
             nameNormalized: artistKey(artist.name),
-            mbid: who.mbid,
+            artistKey: who.artistKey,
           })
         }
         result.updated++

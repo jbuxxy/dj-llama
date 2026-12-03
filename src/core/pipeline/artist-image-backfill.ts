@@ -84,7 +84,7 @@ export async function runArtistImageBackfill(
         )
         if (image.url) {
           await upsertArtist(deps.db, {
-            mbid: candidate.mbid,
+            musicbrainzId: candidate.mbid,
             name: candidate.name,
             imageUrl: image.url,
             logoUrl: image.logoUrl,
@@ -92,7 +92,7 @@ export async function runArtistImageBackfill(
           result.updated++
         } else if (image.failed) {
           await upsertArtist(deps.db, {
-            mbid: candidate.mbid,
+            musicbrainzId: candidate.mbid,
             name: candidate.name,
             imageFailed: true,
           })

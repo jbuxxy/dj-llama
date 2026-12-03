@@ -1,14 +1,17 @@
-import { realMbid, syntheticArtistId } from './artist-id'
+import { artistKeyFor } from './artist-id'
 import type { BrowseArtist } from './browse'
 
 // Who an artist Discover found is, without MusicBrainz: what DJ Llama
-// already knows (the artists table, the library -- tagged files carry real
-// MusicBrainz ids), otherwise the music catalog (Apple Music, then Deezer).
-// A real MusicBrainz id handed over by ListenBrainz is kept; an
-// artist found only in the catalog gets a stable DJ Llama id (artist-id.ts).
+// already knows (the artists table, the library), otherwise the music
+// catalog (Apple Music, then Deezer). New artists get a DJ Llama key from
+// their catalog id (artist-id.ts); a MusicBrainz id handed over by
+// ListenBrainz or a tagged file is kept alongside, never as the key.
 
 export type KnownArtist = {
-  mbid: string
+  /** Set when the artist is already in the artists table. */
+  artistKey?: string
+  musicbrainzId?: string | null
+  catalogArtistId?: string | null
   name: string
   genres?: string[] | null
   imageUrl?: string | null
@@ -19,7 +22,9 @@ export type KnownArtist = {
 }
 
 export type ArtistIdentity = {
-  mbid: string
+  artistKey: string
+  musicbrainzId?: string
+  catalogArtistId?: string
   name: string
   genres: string[]
   imageUrl?: string
@@ -30,7 +35,12 @@ export type ArtistIdentity = {
 }
 
 export type ArtistIdentityDeps = {
-  knownByMbid: (mbid: string) => Promise<KnownArtist | null>
+  /** An artists-table row by catalog id or MusicBrainz id. */
+  knownByIds: (ids: {
+    catalogArtistId?: string
+    musicbrainzId?: string
+  }) => Promise<KnownArtist | null>
+  /** An artists-table row by name, else a tagged library artist (no artistKey yet). */
   knownByName: (name: string) => Promise<KnownArtist | null>
   findCatalogArtist: (name: string) => Promise<BrowseArtist | null>
   /**
@@ -61,9 +71,11 @@ function catalogLinks(artist: BrowseArtist): Record<string, string> {
   return {}
 }
 
-function fromKnown(k: KnownArtist, genres: string[]): ArtistIdentity {
+function fromKnown(k: KnownArtist & { artistKey: string }, genres: string[]): ArtistIdentity {
   return {
-    mbid: k.mbid,
+    artistKey: k.artistKey,
+    musicbrainzId: k.musicbrainzId ?? undefined,
+    catalogArtistId: k.catalogArtistId ?? undefined,
     name: k.name,
     genres,
     imageUrl: k.imageUrl ?? undefined,
@@ -77,8 +89,8 @@ function fromKnown(k: KnownArtist, genres: string[]): ArtistIdentity {
 export function createArtistIdentity(deps: ArtistIdentityDeps) {
   const memo = new Map<string, Promise<ArtistIdentity | null>>()
 
-  async function tags(name: string, mbid?: string): Promise<string[]> {
-    return deps.tagsFor ? await deps.tagsFor(name, realMbid(mbid)).catch(() => []) : []
+  async function tags(name: string, musicbrainzId?: string | null): Promise<string[]> {
+    return deps.tagsFor ? await deps.tagsFor(name, musicbrainzId ?? undefined).catch(() => []) : []
   }
 
   async function identifyNow(
@@ -87,24 +99,47 @@ export function createArtistIdentity(deps: ArtistIdentityDeps) {
     suggestedGenres: string[],
   ): Promise<ArtistIdentity | null> {
     const known =
-      (mbidHint ? await deps.knownByMbid(mbidHint).catch(() => null) : null) ??
+      (mbidHint ? await deps.knownByIds({ musicbrainzId: mbidHint }).catch(() => null) : null) ??
       (await deps.knownByName(name).catch(() => null))
-    if (known) {
-      const genres = known.genres?.length ? known.genres : await tags(known.name, known.mbid)
-      return fromKnown(known, genres)
+    if (known?.artistKey) {
+      const genres = known.genres?.length
+        ? known.genres
+        : await tags(known.name, known.musicbrainzId)
+      return fromKnown({ ...known, artistKey: known.artistKey }, genres)
     }
+    // A tagged library artist not stored yet brings its MusicBrainz id along.
+    const musicbrainzId = mbidHint ?? known?.musicbrainzId ?? undefined
 
-    const found = await deps.findCatalogArtist(name).catch(() => null)
-    const specific = await tags(found?.name ?? name, mbidHint)
+    const found = await deps.findCatalogArtist(known?.name ?? name).catch(() => null)
+    if (found) {
+      const stored = await deps.knownByIds({ catalogArtistId: found.id }).catch(() => null)
+      if (stored?.artistKey) {
+        const genres = stored.genres?.length
+          ? stored.genres
+          : await tags(stored.name, stored.musicbrainzId ?? musicbrainzId)
+        return fromKnown({ ...stored, artistKey: stored.artistKey }, genres)
+      }
+    }
+    const specific = await tags(found?.name ?? name, musicbrainzId)
     const genres = specific.length > 0 ? specific : (found?.genres ?? [])
     if (!found) {
       // Not in any catalog: nothing could be downloaded anyway, unless a
-      // real MusicBrainz id came with it (ListenBrainz).
-      return mbidHint ? { mbid: mbidHint, name, genres, streamingUrls: {} } : null
+      // real MusicBrainz id came with it (ListenBrainz, a tagged file).
+      return musicbrainzId
+        ? {
+            artistKey: artistKeyFor({ musicbrainzId, name }),
+            musicbrainzId,
+            name,
+            genres,
+            streamingUrls: {},
+          }
+        : null
     }
     if (genresDisagree(suggestedGenres, genres)) return null
     return {
-      mbid: mbidHint ?? syntheticArtistId(found.id),
+      artistKey: artistKeyFor({ catalogArtistId: found.id, name: found.name }),
+      musicbrainzId,
+      catalogArtistId: found.id,
       name: found.name,
       genres,
       imageUrl: found.imageUrl,

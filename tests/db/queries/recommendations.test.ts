@@ -172,8 +172,8 @@ describe('getGenreFeedbackHistory', () => {
 })
 
 describe('getRejectedArtistMbids', () => {
-  it('returns a Set of MBIDs from the query result', async () => {
-    const rows = [{ mbid: 'mbid-1' }, { mbid: 'mbid-2' }, { mbid: 'mbid-3' }]
+  it('returns a Set of artist keys from the query result', async () => {
+    const rows = [{ key: 'mbid-1' }, { key: 'mbid-2' }, { key: 'mbid-3' }]
     const db = makeMockDb(rows)
 
     const result = await getRejectedArtistMbids(db, 90)

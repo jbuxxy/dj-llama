@@ -177,7 +177,7 @@ export type OutcomeListItem = {
   id: number
   artistId: number
   artistName: string
-  artistMbid: string
+  artistKey: string
   imageUrl: string | null
   albumTitle: string | null
   kind: string
@@ -196,7 +196,7 @@ export async function listByOutcome(
       id: recommendations.id,
       artistId: artists.id,
       artistName: artists.name,
-      artistMbid: artists.mbid,
+      artistKey: artists.artistKey,
       imageUrl: artists.imageUrl,
       albumTitle: recommendations.recommendedReleaseGroupTitle,
       kind: recommendations.kind,

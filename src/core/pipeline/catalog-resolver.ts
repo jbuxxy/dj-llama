@@ -7,7 +7,7 @@ import { createYoutubeCatalogProvider } from '@/core/catalog/providers/youtube'
 import { createAlbumCatalog } from '@/core/catalog/recommend'
 import { createListenBrainzClient } from '@/core/clients/listenbrainz'
 import type { Database } from '@/db'
-import { findKnownArtistByMbid, findKnownArtistByName } from '@/db/queries/artists'
+import { findKnownArtist, findKnownArtistByName } from '@/db/queries/artists'
 import type { CatalogResolverDeps } from './resolve-catalog'
 
 /**
@@ -30,11 +30,11 @@ export function buildCatalogResolver(opts: {
     ])
   return {
     identity: createArtistIdentity({
-      knownByMbid: (mbid) => findKnownArtistByMbid(opts.db, mbid),
+      knownByIds: (ids) => findKnownArtist(opts.db, ids),
       knownByName: (name) => findKnownArtistByName(opts.db, name),
       findCatalogArtist: (name) => findArtistByName(name),
-      tagsFor: async (_name, mbid) =>
-        mbid ? await listenbrainz.getArtistGenres(mbid).catch(() => []) : [],
+      tagsFor: async (_name, musicbrainzId) =>
+        musicbrainzId ? await listenbrainz.getArtistGenres(musicbrainzId).catch(() => []) : [],
     }),
     albums: createAlbumCatalog(),
     resolveRecording: (wanted) => catalog.resolveRecording(wanted),

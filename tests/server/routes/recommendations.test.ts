@@ -85,7 +85,10 @@ function makeMockOrchestrator() {
 
 const mockArtist = {
   id: 10,
-  mbid: 'mbid-abc-123',
+  artistKey: 'mbid-abc-123',
+  musicbrainzId: 'mbid-abc-123',
+  catalogArtistId: null,
+  catalogCheckedAt: null,
   name: 'Test Artist',
   disambiguation: null,
   tags: null,
@@ -295,7 +298,7 @@ describe('GET /api/v1/recommendations/:id', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.id).toBe(1)
-    expect(body.artist.mbid).toBe('mbid-abc-123')
+    expect(body.artist.artistKey).toBe('mbid-abc-123')
   })
 
   it('returns 404 when not found', async () => {
@@ -409,7 +412,7 @@ describe('PATCH /api/v1/recommendations/:id', () => {
       ...mockRecommendation,
       kind: 'album',
       recommendedReleaseGroupId: 'rg-1',
-      artist: { ...mockArtist, mbid: 'a1', name: 'Artist' },
+      artist: { ...mockArtist, artistKey: 'a1', musicbrainzId: 'a1', name: 'Artist' },
     }
     const addAlbum = vi.fn().mockResolvedValue({
       success: true,

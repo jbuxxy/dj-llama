@@ -218,7 +218,9 @@ export function artistRoutes(deps: AppDependencies) {
       })
     }
 
-    const result = await wikidata.getArtistEnrichment(row.mbid)
+    // Wikidata is found through the artist's MusicBrainz id.
+    if (!row.musicbrainzId) return c.json(emptyPayload)
+    const result = await wikidata.getArtistEnrichment(row.musicbrainzId)
     if (!result.wikidataId && !result.description) {
       await deps.db.update(artists).set({ wikidataFailedAt: new Date() }).where(eq(artists.id, id))
       return c.json(emptyPayload)

@@ -280,7 +280,7 @@ export function pickBestReleaseGroup(
 export function mergeTrackResolutions(resolutions: ResolvedArtist[]): ResolvedArtist[] {
   const byKey = new Map<string, ResolvedArtist>()
   for (const r of resolutions) {
-    const key = `${r.mbid}::${r.releaseGroupMbid}`
+    const key = `${r.artistKey}::${r.releaseGroupMbid}`
     const existing = byKey.get(key)
     if (existing) {
       existing.discoveries.push(...r.discoveries)

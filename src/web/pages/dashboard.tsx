@@ -664,7 +664,12 @@ export function Dashboard() {
           kind: req.kind,
           recommendedReleaseGroupId: req.releaseGroupMbid,
           recommendedReleaseGroupTitle: req.albumTitle,
-          artist: { id: 0, name: req.artistName, mbid: req.artistMbid, imageUrl: req.coverUrl },
+          artist: {
+            id: 0,
+            name: req.artistName,
+            musicbrainzId: req.artistMbid || null,
+            imageUrl: req.coverUrl,
+          },
         } as Recommendation,
         actedAt: req.decidedAt,
       }))
@@ -741,7 +746,7 @@ export function Dashboard() {
 
   function handleOpenAlbumPicker(recId: number) {
     const rec = currentPick?.id === recId ? currentPick : null
-    if (!rec?.artist.mbid) {
+    if (!rec?.artist.artistKey) {
       toast.error('Failed')
       return
     }
@@ -871,10 +876,10 @@ export function Dashboard() {
         </CollapsibleCard>
       </div>
 
-      {albumPickerRec?.artist.mbid &&
+      {albumPickerRec?.artist.artistKey &&
         (() => {
           const pickerRec = albumPickerRec
-          const artistMbid = pickerRec.artist.mbid
+          const artistMbid = pickerRec.artist.artistKey
           if (!artistMbid) return null
           return (
             <AlbumPicker

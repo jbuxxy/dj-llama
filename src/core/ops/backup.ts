@@ -258,6 +258,20 @@ function filterToSchemaColumns<TTable extends BackupTable>(
   return filtered as Partial<TTable['$inferInsert']>
 }
 
+// Backups from before artist keys (migration 0107) name the artist key
+// `mbid`; it was a MusicBrainz id unless it was a DJ Llama (version 5) id.
+const MB_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+function legacyArtistKey(row: Record<string, unknown>): Record<string, unknown> {
+  if (row.artistKey !== undefined || typeof row.mbid !== 'string') return row
+  const { mbid, ...rest } = row
+  return { ...rest, artistKey: mbid, ...(MB_V4.test(mbid) ? { musicbrainzId: mbid } : {}) }
+}
+function legacyAliasKey(row: Record<string, unknown>): Record<string, unknown> {
+  if (row.artistKey !== undefined || typeof row.mbid !== 'string') return row
+  const { mbid, ...rest } = row
+  return { ...rest, artistKey: mbid }
+}
+
 function getDefaultConflictTarget<TTable extends BackupTable>(table: TTable): AnyPgColumn {
   const columns = getTableColumns(table) as Record<string, AnyPgColumn | undefined>
   return columns.id as AnyPgColumn
@@ -298,7 +312,13 @@ function createRestoreSpec<TTable extends BackupTable>(
         if (jsName === 'id') continue
         setClause[jsName] = sql.raw(`excluded.${col.name}`)
       }
-      const orderedRows = sortRows ? sortRows(rows) : rows
+      const upgraded =
+        key === 'artists'
+          ? rows.map(legacyArtistKey)
+          : key === 'artistGenreAliases'
+            ? rows.map(legacyAliasKey)
+            : rows
+      const orderedRows = sortRows ? sortRows(upgraded) : upgraded
       const safeRows = orderedRows.map((row) => filterToSchemaColumns(table, row))
       // Postgres caps bind parameters at 65535. Keep chunks well below that:
       // assume up to ~30 cols per row, so 1000 rows = ~30k params with headroom.
@@ -357,7 +377,7 @@ function sortGenresParentsFirst(rows: Record<string, unknown>[]): Record<string,
 const RESTORE_ORDER = [
   createRestoreSpec('settings', settings, settings.id),
   createRestoreSpec('users', users),
-  createRestoreSpec('artists', artists, artists.mbid),
+  createRestoreSpec('artists', artists, artists.artistKey),
   createRestoreSpec('artistGenreAliases', artistGenreAliases, [
     artistGenreAliases.source,
     artistGenreAliases.nameNormalized,

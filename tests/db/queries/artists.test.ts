@@ -11,7 +11,7 @@ import {
 
 type ArtistRow = {
   id: number
-  mbid: string
+  artistKey: string
   name: string
   disambiguation: string | null
   tags: string[] | null
@@ -24,7 +24,7 @@ type ArtistRow = {
 function makeArtistRow(data: ArtistInsert, id = 1): ArtistRow {
   return {
     id,
-    mbid: data.mbid,
+    artistKey: data.artistKey ?? 'k',
     name: data.name,
     disambiguation: data.disambiguation ?? null,
     tags: data.tags ?? null,
@@ -54,19 +54,19 @@ function makeMockDb(returnRow: ArtistRow): Database {
 
 describe('upsertArtist', () => {
   it('returns the inserted/updated artist row', async () => {
-    const artist: ArtistInsert = { mbid: 'mbid-x', name: 'Artist X', genres: ['electronic'] }
+    const artist: ArtistInsert = { artistKey: 'mbid-x', name: 'Artist X', genres: ['electronic'] }
     const row = makeArtistRow(artist, 42)
     const db = makeMockDb(row)
 
     const result = await upsertArtist(db, artist)
 
-    expect(result.mbid).toBe('mbid-x')
+    expect(result.artistKey).toBe('mbid-x')
     expect(result.name).toBe('Artist X')
     expect(result.id).toBe(42)
   })
 
   it('calls insert with onConflictDoUpdate', async () => {
-    const artist: ArtistInsert = { mbid: 'mbid-y', name: 'Artist Y' }
+    const artist: ArtistInsert = { artistKey: 'mbid-y', name: 'Artist Y' }
     const row = makeArtistRow(artist)
     const chain = {
       values: vi.fn().mockReturnThis(),
@@ -84,7 +84,11 @@ describe('upsertArtist', () => {
   })
 
   it('does not refresh genre freshness for an update without genres', async () => {
-    const artist: ArtistInsert = { mbid: 'mbid-image', name: 'Image Only', imageUrl: '/image.jpg' }
+    const artist: ArtistInsert = {
+      artistKey: 'mbid-image',
+      name: 'Image Only',
+      imageUrl: '/image.jpg',
+    }
     const row = makeArtistRow(artist)
     const chain = {
       values: vi.fn().mockReturnThis(),
@@ -157,11 +161,12 @@ describe('artist genre cache queries', () => {
   it('upserts only genre cache fields and refreshes cachedAt', async () => {
     const chain = {
       values: vi.fn().mockReturnThis(),
-      onConflictDoUpdate: vi.fn().mockResolvedValue(undefined),
+      onConflictDoUpdate: vi.fn().mockReturnThis(),
+      returning: vi.fn().mockResolvedValue([{ id: 1 }]),
     }
     const db = { insert: vi.fn().mockReturnValue(chain) } as unknown as Database
     const data = {
-      mbid: '00000000-0000-0000-0000-000000000022',
+      artistKey: '00000000-0000-0000-0000-000000000022',
       name: 'Warm',
       genres: ['post-rock'],
     }
@@ -169,11 +174,15 @@ describe('artist genre cache queries', () => {
     await upsertArtistGenres(db, data)
 
     expect(chain.values).toHaveBeenCalledWith(
-      expect.objectContaining({ ...data, cachedAt: expect.any(Date) }),
+      expect.objectContaining({
+        ...data,
+        cachedAt: expect.any(Date),
+        genresCachedAt: expect.any(Date),
+      }),
     )
     expect(chain.onConflictDoUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
-        set: expect.objectContaining({ genres: ['post-rock'], genresCachedAt: expect.any(Date) }),
+        set: expect.objectContaining({ genresCachedAt: expect.any(Date) }),
       }),
     )
   })
@@ -187,7 +196,7 @@ describe('artist genre cache queries', () => {
     const data = {
       source: 'subsonic',
       nameNormalized: 'resolved artist',
-      mbid: '00000000-0000-0000-0000-000000000033',
+      artistKey: '00000000-0000-0000-0000-000000000033',
     }
 
     await upsertArtistGenreAlias(db, data)
@@ -196,7 +205,7 @@ describe('artist genre cache queries', () => {
       expect.objectContaining({ ...data, resolvedAt: expect.any(Date) }),
     )
     expect(chain.onConflictDoUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ set: expect.objectContaining({ mbid: data.mbid }) }),
+      expect.objectContaining({ set: expect.objectContaining({ artistKey: data.artistKey }) }),
     )
   })
 })

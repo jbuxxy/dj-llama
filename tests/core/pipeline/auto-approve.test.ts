@@ -5,9 +5,9 @@ import { type AutoApproveDeps, autoApprove } from '@/core/pipeline/auto-approve'
 function makeDeps(overrides: Partial<AutoApproveDeps> = {}): AutoApproveDeps {
   return {
     getRecommendationsByBatch: vi.fn().mockResolvedValue([
-      { id: 1, score: 0.9, status: 'pending', artist: { mbid: 'mbid-1', name: 'Artist A' } },
-      { id: 2, score: 0.6, status: 'pending', artist: { mbid: 'mbid-2', name: 'Artist B' } },
-      { id: 3, score: 0.4, status: 'pending', artist: { mbid: 'mbid-3', name: 'Artist C' } },
+      { id: 1, score: 0.9, status: 'pending', artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'Artist A' } },
+      { id: 2, score: 0.6, status: 'pending', artist: { musicbrainzId: 'mbid-2', catalogArtistId: null, name: 'Artist B' } },
+      { id: 3, score: 0.4, status: 'pending', artist: { musicbrainzId: 'mbid-3', catalogArtistId: null, name: 'Artist C' } },
     ]),
     getEnabledTargets: vi.fn().mockResolvedValue([
       {
@@ -57,7 +57,7 @@ describe('autoApprove()', () => {
       getRecommendationsByBatch: vi
         .fn()
         .mockResolvedValue([
-          { id: 1, score: 0.9, status: 'rejected', artist: { mbid: 'mbid-1', name: 'A' } },
+          { id: 1, score: 0.9, status: 'rejected', artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' } },
         ]),
     })
     const result = await autoApprove(
@@ -117,8 +117,8 @@ describe('autoApprove()', () => {
     const deps = makeDeps({
       getEnabledTargets: vi.fn().mockResolvedValue([failTarget]),
       getRecommendationsByBatch: vi.fn().mockResolvedValue([
-        { id: 1, score: 0.9, status: 'pending', artist: { mbid: 'mbid-1', name: 'A' } },
-        { id: 2, score: 0.8, status: 'pending', artist: { mbid: 'mbid-2', name: 'B' } },
+        { id: 1, score: 0.9, status: 'pending', artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' } },
+        { id: 2, score: 0.8, status: 'pending', artist: { musicbrainzId: 'mbid-2', catalogArtistId: null, name: 'B' } },
       ]),
     })
     const result = await autoApprove(
@@ -153,7 +153,7 @@ describe('autoApprove()', () => {
       getRecommendationsByBatch: vi
         .fn()
         .mockResolvedValue([
-          { id: 1, score: 0.9, status: 'pending', artist: { mbid: 'mbid-1', name: 'A' } },
+          { id: 1, score: 0.9, status: 'pending', artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' } },
         ]),
     })
     const result = await autoApprove(
@@ -209,7 +209,7 @@ describe('autoApprove()', () => {
       getRecommendationsByBatch: vi
         .fn()
         .mockResolvedValue([
-          { id: 1, score: 0.9, status: 'pending', artist: { mbid: 'mbid-1', name: 'A' } },
+          { id: 1, score: 0.9, status: 'pending', artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' } },
         ]),
     })
     await autoApprove(
@@ -250,7 +250,7 @@ describe('autoApprove()', () => {
       getRecommendationsByBatch: vi
         .fn()
         .mockResolvedValue([
-          { id: 1, score: 0.9, status: 'pending', artist: { mbid: 'mbid-1', name: 'A' } },
+          { id: 1, score: 0.9, status: 'pending', artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' } },
         ]),
     })
     const result = await autoApprove(
@@ -292,7 +292,7 @@ describe('autoApprove()', () => {
             id: 1,
             score: 0.9,
             status: 'pending',
-            artist: { mbid: 'mbid-1', name: 'Artist A' },
+            artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'Artist A' },
             recommendedReleaseGroupId: 'rg-1',
           },
         ]),
@@ -316,7 +316,7 @@ describe('autoApprove()', () => {
         getRecommendationsByBatch: vi
           .fn()
           .mockResolvedValue([
-            { id: 1, score: 0.9, status: 'pending', artist: { mbid: 'mbid-1', name: 'Artist A' } },
+            { id: 1, score: 0.9, status: 'pending', artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'Artist A' } },
           ]),
         getEnabledTargets: vi.fn().mockResolvedValue([target]),
       })

@@ -74,7 +74,8 @@ export function testSeedRoutes(deps: AppDependencies) {
       const [row] = await db
         .insert(artists)
         .values({
-          mbid: seed.mbid,
+          artistKey: seed.mbid,
+          musicbrainzId: seed.mbid,
           name: seed.name,
           tags: [...seed.genres],
           genres: [...seed.genres],
@@ -86,7 +87,7 @@ export function testSeedRoutes(deps: AppDependencies) {
           cachedAt: now,
         })
         .onConflictDoUpdate({
-          target: artists.mbid,
+          target: artists.artistKey,
           set: {
             name: seed.name,
             description: { en: seed.description },

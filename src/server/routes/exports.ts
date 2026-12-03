@@ -66,7 +66,7 @@ export function exportRoutes(deps: ExportDeps) {
 
     const exportable: ExportableRecommendation[] = result.items.map((rec) => ({
       artistName: rec.artist?.name ?? 'Unknown',
-      artistMbid: rec.artist?.mbid ?? '',
+      artistMbid: rec.artist?.musicbrainzId ?? '',
       genres: rec.artist?.genres ?? [],
       score: rec.score ?? 0,
       status: rec.status ?? 'pending',

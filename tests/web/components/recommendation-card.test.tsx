@@ -69,7 +69,7 @@ const makeRec = (overrides: Partial<Recommendation> = {}): Recommendation => ({
   artist: {
     id: 10,
     name: 'Radiohead',
-    mbid: 'mbid-001',
+    artistKey: 'mbid-001',
     disambiguation: null,
     genres: ['rock', 'alternative', 'art rock', 'electronic', 'experimental'],
     tags: null,
@@ -236,7 +236,7 @@ describe('RecommendationCard', () => {
       artist: {
         id: 10,
         name: 'Unknown Artist',
-        mbid: 'mbid-002',
+        artistKey: 'mbid-002',
         disambiguation: null,
         genres: null,
         tags: null,

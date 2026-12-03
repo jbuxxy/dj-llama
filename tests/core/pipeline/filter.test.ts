@@ -5,7 +5,7 @@ import type { ScoredArtist } from '@/core/types'
 
 function makeArtist(mbid: string, score = 0.7): ScoredArtist {
   return {
-    mbid,
+    artistKey: mbid,
     name: `Artist ${mbid}`,
     tags: [],
     genres: [],
@@ -31,7 +31,7 @@ describe('filter()', () => {
 
     const result = filter(artists, libraryMbids, new Map(), noBlocks, 90, 0.5)
 
-    expect(result.map((a) => a.mbid)).toEqual(['mbid-new'])
+    expect(result.map((a) => a.artistKey)).toEqual(['mbid-new'])
   })
 
   it('removes rejected artists within cooldown period', () => {
@@ -42,7 +42,7 @@ describe('filter()', () => {
     // 90-day cooldown, 10 days elapsed -> still in cooldown
     const result = filter(artists, new Set(), rejected, noBlocks, 90, 0.5)
 
-    expect(result.map((a) => a.mbid)).toEqual(['mbid-new'])
+    expect(result.map((a) => a.artistKey)).toEqual(['mbid-new'])
   })
 
   it('keeps rejected artists after cooldown expires', () => {
@@ -54,7 +54,7 @@ describe('filter()', () => {
     const result = filter(artists, new Set(), rejected, noBlocks, 90, 0.5)
 
     expect(result).toHaveLength(1)
-    expect(result[0]?.mbid).toBe('mbid-old-reject')
+    expect(result[0]?.artistKey).toBe('mbid-old-reject')
   })
 
   it('removes artists below score threshold', () => {
@@ -62,7 +62,7 @@ describe('filter()', () => {
 
     const result = filter(artists, new Set(), new Map(), noBlocks, 90, 0.5)
 
-    expect(result.map((a) => a.mbid)).toEqual(['mbid-high'])
+    expect(result.map((a) => a.artistKey)).toEqual(['mbid-high'])
   })
 
   it('keeps artists at exactly the score threshold', () => {
@@ -96,7 +96,7 @@ describe('filter()', () => {
     const result = filter(artists, libraryMbids, rejected, blocked, 90, 0.5)
 
     expect(result).toHaveLength(1)
-    expect(result[0]?.mbid).toBe('mbid-valid')
+    expect(result[0]?.artistKey).toBe('mbid-valid')
   })
 
   it('returns empty array when all artists are filtered', () => {
@@ -158,7 +158,7 @@ describe('filter()', () => {
 
       const result = filter(artists, new Set(), new Map(), blocked, 90, 0)
 
-      expect(result.map((a) => a.mbid)).toEqual(['mbid-a'])
+      expect(result.map((a) => a.artistKey)).toEqual(['mbid-a'])
     })
 
     it('drops blocked MBIDs even when also under rejection cooldown', () => {

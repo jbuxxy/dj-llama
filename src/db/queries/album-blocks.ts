@@ -52,7 +52,7 @@ export type BlockedAlbumRow = {
   id: number
   artistId: number
   artistName: string
-  artistMbid: string | null
+  artistKey: string
   releaseGroupMbid: string
   reason: string | null
   reasonText: string | null
@@ -67,7 +67,7 @@ export async function listAlbumBlocks(db: Database, userId: number): Promise<Blo
       id: albumBlocks.id,
       artistId: albumBlocks.artistId,
       artistName: artists.name,
-      artistMbid: artists.mbid,
+      artistKey: artists.artistKey,
       releaseGroupMbid: albumBlocks.releaseGroupMbid,
       reason: albumBlocks.reason,
       reasonText: albumBlocks.reasonText,

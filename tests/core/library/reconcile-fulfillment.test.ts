@@ -46,7 +46,7 @@ async function deleteTestUser(id: number): Promise<void> {
 beforeEach(async () => {
   await db.delete(libraryAlbums).where(eq(libraryAlbums.source, SOURCE))
   await db.delete(libraryArtists).where(eq(libraryArtists.source, SOURCE))
-  await db.delete(artists).where(eq(artists.mbid, ARTIST_MBID))
+  await db.delete(artists).where(eq(artists.artistKey, ARTIST_MBID))
   const existing = await db
     .select({ id: users.id })
     .from(users)
@@ -60,7 +60,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.delete(libraryAlbums).where(eq(libraryAlbums.source, SOURCE))
   await db.delete(libraryArtists).where(eq(libraryArtists.source, SOURCE))
-  await db.delete(artists).where(eq(artists.mbid, ARTIST_MBID))
+  await db.delete(artists).where(eq(artists.artistKey, ARTIST_MBID))
   await deleteTestUser(userId)
 })
 
@@ -166,7 +166,7 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
   it('confirms a recommendation against a music-folder library_albums row', async () => {
     const [artist] = await db
       .insert(artists)
-      .values({ mbid: ARTIST_MBID, name: 'Test Artist' })
+      .values({ artistKey: ARTIST_MBID, musicbrainzId: ARTIST_MBID, name: 'Test Artist' })
       .returning()
     if (!artist) throw new Error('failed to seed artist')
     const [batch] = await db.insert(recommendationBatches).values({}).returning()
@@ -208,7 +208,7 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
   it('auto-rejects a still-pending recommendation for an album the user already owns', async () => {
     const [artist] = await db
       .insert(artists)
-      .values({ mbid: ARTIST_MBID, name: 'Test Artist' })
+      .values({ artistKey: ARTIST_MBID, musicbrainzId: ARTIST_MBID, name: 'Test Artist' })
       .returning()
     if (!artist) throw new Error('failed to seed artist')
     const [batch] = await db.insert(recommendationBatches).values({}).returning()
@@ -253,7 +253,7 @@ describe.skipIf(!SHOULD_RUN)('reconcileFulfillment', () => {
   it('leaves a pending recommendation alone when the artist/album is not yet owned', async () => {
     const [artist] = await db
       .insert(artists)
-      .values({ mbid: ARTIST_MBID, name: 'Test Artist' })
+      .values({ artistKey: ARTIST_MBID, musicbrainzId: ARTIST_MBID, name: 'Test Artist' })
       .returning()
     if (!artist) throw new Error('failed to seed artist')
     const [batch] = await db.insert(recommendationBatches).values({}).returning()

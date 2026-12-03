@@ -8,7 +8,7 @@ import { getArtistEnrichment } from '../lib/api'
 
 type ArtistEnrichmentPanelProps = {
   artistId: number
-  mbid: string
+  musicbrainzId?: string | null
   artistName?: string
   // Set for album-kind recommendations: there's no Wikidata release-group
   // lookup in this app, so Wikipedia/official-site links can't be resolved
@@ -22,7 +22,7 @@ type ArtistEnrichmentPanelProps = {
 
 export function ArtistEnrichmentPanel({
   artistId,
-  mbid,
+  musicbrainzId,
   artistName,
   releaseGroupId,
   albumTitle,
@@ -36,9 +36,13 @@ export function ArtistEnrichmentPanel({
   const isAlbum = Boolean(albumTitle)
   const linkMap: Record<string, string> = {
     ...(data?.externalLinks ?? {}),
-    musicbrainz: isAlbum
-      ? `https://musicbrainz.org/release-group/${releaseGroupId ?? ''}`
-      : `https://musicbrainz.org/artist/${mbid}`,
+    ...(isAlbum
+      ? releaseGroupId && /^[0-9a-f-]{36}$/i.test(releaseGroupId)
+        ? { musicbrainz: `https://musicbrainz.org/release-group/${releaseGroupId}` }
+        : {}
+      : musicbrainzId
+        ? { musicbrainz: `https://musicbrainz.org/artist/${musicbrainzId}` }
+        : {}),
     ...(isAlbum
       ? {
           wikipedia: `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(

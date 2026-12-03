@@ -51,7 +51,10 @@ function StackCard({
           <WhyRecommendedButton
             reasoning={rec.aiReasoning}
             sources={rec.sources}
-            artist={{ mbid: rec.artist.mbid, name: rec.artist.name }}
+            artist={{
+              mbid: rec.artist.musicbrainzId ?? rec.artist.artistKey,
+              name: rec.artist.name,
+            }}
             variant="hero"
           />
         </div>

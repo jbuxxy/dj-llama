@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import { isSyntheticArtistId, realMbid, syntheticArtistId } from '@/core/catalog/artist-id'
+import {
+  artistKeyFor,
+  isSyntheticArtistId,
+  realMbid,
+  syntheticArtistId,
+} from '@/core/catalog/artist-id'
 import { createArtistIdentity, genresDisagree } from '@/core/catalog/artist-identity'
 
 const REAL = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
@@ -18,7 +23,7 @@ describe('synthetic artist ids', () => {
 
 function deps(over: Partial<Parameters<typeof createArtistIdentity>[0]> = {}) {
   return {
-    knownByMbid: vi.fn(async () => null),
+    knownByIds: vi.fn(async () => null),
     knownByName: vi.fn(async () => null),
     findCatalogArtist: vi.fn(async () => ({
       id: 'apple:657515',
@@ -31,28 +36,56 @@ function deps(over: Partial<Parameters<typeof createArtistIdentity>[0]> = {}) {
 }
 
 describe('artist identity', () => {
-  it('reuses an artist DJ Llama already knows (and its real MusicBrainz id)', async () => {
+  it('reuses an artist DJ Llama already knows, with its key and MusicBrainz id', async () => {
     const d = deps({
-      knownByName: vi.fn(async () => ({ mbid: REAL, name: 'Radiohead', genres: ['art rock'] })),
+      knownByName: vi.fn(async () => ({
+        artistKey: REAL,
+        musicbrainzId: REAL,
+        name: 'Radiohead',
+        genres: ['art rock'],
+      })),
     })
     const who = await createArtistIdentity(d).identify('radiohead')
-    expect(who).toMatchObject({ mbid: REAL, genres: ['art rock'] })
+    expect(who).toMatchObject({ artistKey: REAL, musicbrainzId: REAL, genres: ['art rock'] })
     expect(d.findCatalogArtist).not.toHaveBeenCalled()
   })
 
-  it('gives a catalog-only artist a DJ Llama id, ListenBrainz genres and the catalog photo', async () => {
+  it('finds a stored artist by its catalog id before making a new key', async () => {
+    const d = deps({
+      knownByIds: vi.fn(async (ids: { catalogArtistId?: string }) =>
+        ids.catalogArtistId === 'apple:657515'
+          ? { artistKey: 'existing-key', name: 'Radiohead', genres: ['rock'] }
+          : null,
+      ),
+    })
+    const who = await createArtistIdentity(d).identify('Radiohead')
+    expect(who?.artistKey).toBe('existing-key')
+  })
+
+  it('gives a new artist a key from its catalog id, ListenBrainz genres and the catalog photo', async () => {
     const who = await createArtistIdentity(
       deps({ tagsFor: vi.fn(async () => ['art rock', 'electronic']) }),
     ).identify('Radiohead')
-    expect(who?.mbid).toBe(syntheticArtistId('apple:657515'))
+    expect(who?.artistKey).toBe(syntheticArtistId('apple:657515'))
+    expect(who?.catalogArtistId).toBe('apple:657515')
+    expect(who?.musicbrainzId).toBeUndefined()
     expect(who?.genres).toEqual(['art rock', 'electronic'])
     expect(who?.imageUrl).toBe('https://img/rh.jpg')
     expect(who?.streamingUrls.appleMusic).toContain('/artist/657515')
   })
 
-  it('keeps a real MusicBrainz id handed over by ListenBrainz', async () => {
+  it('keeps a MusicBrainz id from ListenBrainz alongside, never as the key', async () => {
     const who = await createArtistIdentity(deps()).identify('Radiohead', REAL)
-    expect(who?.mbid).toBe(REAL)
+    expect(who?.musicbrainzId).toBe(REAL)
+    expect(who?.artistKey).toBe(syntheticArtistId('apple:657515'))
+  })
+
+  it('keys an artist known only by MusicBrainz id from that id', async () => {
+    const who = await createArtistIdentity(
+      deps({ findCatalogArtist: vi.fn(async () => null) }),
+    ).identify('Obscure Act', REAL)
+    expect(who?.artistKey).toBe(artistKeyFor({ musicbrainzId: REAL, name: 'Obscure Act' }))
+    expect(isSyntheticArtistId(who?.artistKey)).toBe(true)
   })
 
   it('drops a same-named artist whose genres share nothing with the suggestion', async () => {

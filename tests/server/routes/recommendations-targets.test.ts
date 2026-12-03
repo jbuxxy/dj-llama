@@ -40,7 +40,7 @@ describe('target-aware approval', () => {
   it('approves without targets - sets status to approved', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     mockDeps.getEnabledTargetsForUser.mockResolvedValue([])
 
@@ -64,7 +64,7 @@ describe('target-aware approval', () => {
   it('approves with the downloader target and sets added', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
       id: 'downloader-builtin',
@@ -97,7 +97,7 @@ describe('target-aware approval', () => {
   it('a partial add (some albums not found) is still added and warns', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
       id: 'downloader-builtin',
@@ -137,7 +137,7 @@ describe('target-aware approval', () => {
   it('approves with a failing downloader target - sets add_failed', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
       id: 'downloader-builtin',
@@ -166,7 +166,7 @@ describe('target-aware approval', () => {
   it('approves with createPlaylist-only targets - sets approved', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const spotifyTarget = {
       id: 'spotify-playlist-1',
@@ -197,7 +197,7 @@ describe('target-aware approval', () => {
   it('approves to specific target via targetId', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const target1 = {
       id: 'downloader-builtin',
@@ -242,7 +242,7 @@ describe('target-aware approval', () => {
   it('handles multiple addArtist targets', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const target1 = {
       id: 'downloader-builtin',
@@ -288,7 +288,7 @@ describe('target-aware approval', () => {
   it('bulk approve with addArtist targets', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const mockTarget = {
       id: 'downloader-builtin',
@@ -322,7 +322,7 @@ describe('target-aware approval', () => {
   it('multi-item bulk approve answers 202 immediately and finishes in the background', async () => {
     mockDeps.getRecommendation.mockImplementation(async (id: number) => ({
       id,
-      artist: { mbid: `mbid-${id}`, name: `Artist ${id}` },
+      artist: { artistKey: `mbid-${id}`, musicbrainzId: `mbid-${id}`, name: `Artist ${id}` },
     }))
     mockDeps.getEnabledTargetsForUser.mockResolvedValue([])
 
@@ -341,7 +341,7 @@ describe('target-aware approval', () => {
   it('bulk approve without targets marks all as approved', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     mockDeps.getEnabledTargetsForUser.mockResolvedValue([])
 
@@ -359,7 +359,7 @@ describe('target-aware approval', () => {
   it('bulk approve with createPlaylist-only targets marks all as approved', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     const spotifyTarget = {
       id: 'spotify-playlist-1',
@@ -385,7 +385,7 @@ describe('target-aware approval', () => {
   it('returns a per-target summary on partial failure', async () => {
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
     })
     mockDeps.getEnabledTargetsForUser.mockResolvedValue([
       {
@@ -426,7 +426,7 @@ describe('target-aware approval', () => {
     // Rec already has downloader-builtin succeeded, downloader-2 failed.
     mockDeps.getRecommendation.mockResolvedValue({
       id: 1,
-      artist: { mbid: 'mbid-1', name: 'Radiohead' },
+      artist: { artistKey: 'mbid-1', musicbrainzId: 'mbid-1', name: 'Radiohead' },
       targetActions: {
         'downloader-builtin': { status: 'added', externalId: 42 },
         'downloader-2': { status: 'failed', error: 'connection refused' },

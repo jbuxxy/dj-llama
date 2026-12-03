@@ -177,7 +177,7 @@ export function pipelineRoutes(deps: AppDependencies) {
             }),
           )
           const newSeeds = seedResolved.filter(
-            (s) => s.kind === 'album' && s.releaseGroupMbid && !existingMbids.has(s.mbid),
+            (s) => s.kind === 'album' && s.releaseGroupMbid && !existingMbids.has(s.artistKey),
           )
           if (newSeeds.length > 0) {
             const seedScored = score(
@@ -399,7 +399,7 @@ export function pipelineRoutes(deps: AppDependencies) {
         const r = rec as Record<string, unknown>
         const artist = r.artist as Record<string, unknown> | undefined
         if (!artist) continue
-        const mbid = artist.mbid as string | undefined
+        const mbid = artist.artistKey as string | undefined
         if (!mbid || artist.imageUrl || artistsToUpdate.has(mbid)) continue
         const failedAt = artist.imageFailedAt as string | null | undefined
         if (
@@ -429,8 +429,10 @@ export function pipelineRoutes(deps: AppDependencies) {
         attempted++
         activity?.update({ current: attempted, message: `Looking up ${artist.name as string}` })
         const name = artist.name as string
+        // A MusicBrainz id lets fanart.tv/musicinfo help; otherwise by name.
+        const lookupId = (artist.musicbrainzId as string | null | undefined) ?? mbid
         const [imageOutcome, metadataOutcome] = await Promise.allSettled([
-          fetchArtistImage(mbid, name, audiodb, fanart, musicinfo),
+          fetchArtistImage(lookupId, name, audiodb, fanart, musicinfo),
           // Descriptions came from MusicBrainz; no longer looked up.
           Promise.resolve(null as { disambiguation?: string } | null),
         ])
@@ -449,7 +451,7 @@ export function pipelineRoutes(deps: AppDependencies) {
         try {
           if (image?.url) {
             await upsertArtist(deps.db, {
-              mbid,
+              artistKey: mbid,
               name,
               imageUrl: image.url,
               logoUrl: image.logoUrl,
@@ -463,7 +465,7 @@ export function pipelineRoutes(deps: AppDependencies) {
           const cacheableImageFailure = image?.failed ?? false
           if (cacheableImageFailure || disambiguation) {
             await upsertArtist(deps.db, {
-              mbid,
+              artistKey: mbid,
               name,
               disambiguation,
               imageFailed: cacheableImageFailure || undefined,

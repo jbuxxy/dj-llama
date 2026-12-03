@@ -608,7 +608,7 @@ export class PipelineOrchestrator extends EventEmitter {
           ? await db
               .getSemanticScores(
                 deps.userId,
-                resolved.map((a) => ({ mbid: a.mbid, name: a.name, genres: a.genres })),
+                resolved.map((a) => ({ mbid: a.artistKey, name: a.name, genres: a.genres })),
               )
               .catch((err) => {
                 console.warn('[orchestrator] semantic scores unavailable:', errMsg(err))
@@ -647,7 +647,7 @@ export class PipelineOrchestrator extends EventEmitter {
         // Not an album candidate -> keep; the artist filter path handles it.
         if (c.kind !== 'album' || !c.releaseGroupMbid) return true
         return !shouldDropAlbumCandidate(
-          { artistMbid: c.mbid, releaseGroupMbid: c.releaseGroupMbid },
+          { artistMbid: c.artistKey, releaseGroupMbid: c.releaseGroupMbid },
           albumSets,
         )
       })

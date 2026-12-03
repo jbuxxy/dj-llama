@@ -15,7 +15,7 @@ const defaultWeights: Preferences['scoringWeights'] = {
 
 function makeArtist(overrides: Partial<ResolvedArtist> = {}): ResolvedArtist {
   return {
-    mbid: 'mbid-test',
+    artistKey: 'mbid-test',
     name: 'Test Artist',
     tags: ['rock'],
     genres: ['rock'],
@@ -29,13 +29,13 @@ describe('score()', () => {
   it('returns sorted array descending by score', () => {
     const artists = [
       makeArtist({
-        mbid: 'mbid-a',
+        artistKey: 'mbid-a',
         name: 'Artist A',
         genres: [],
         discoveries: [{ name: 'Artist A', similarityScore: 0.9, source: 'listenbrainz' }],
       }),
       makeArtist({
-        mbid: 'mbid-b',
+        artistKey: 'mbid-b',
         name: 'Artist B',
         genres: ['rock'],
         discoveries: [
@@ -50,8 +50,8 @@ describe('score()', () => {
     const result = score(artists, ['rock'], defaultWeights, new Map())
 
     // Artist B has more sources -> higher consensus -> should be first
-    expect(result[0]?.mbid).toBe('mbid-b')
-    expect(result[1]?.mbid).toBe('mbid-a')
+    expect(result[0]?.artistKey).toBe('mbid-b')
+    expect(result[1]?.artistKey).toBe('mbid-a')
     expect(result[0]?.score).toBeGreaterThanOrEqual(result[1]?.score ?? 0)
   })
 
@@ -168,11 +168,11 @@ describe('score()', () => {
     }
 
     const artist1source = makeArtist({
-      mbid: 'mbid-1',
+      artistKey: 'mbid-1',
       discoveries: [{ name: 'X', similarityScore: 0.5, source: 'listenbrainz' }],
     })
     const artist4sources = makeArtist({
-      mbid: 'mbid-4',
+      artistKey: 'mbid-4',
       discoveries: [
         { name: 'X', similarityScore: 0.5, source: 'listenbrainz' },
         { name: 'X', similarityScore: 0.5, source: 'lastfm' },
@@ -183,7 +183,7 @@ describe('score()', () => {
 
     const result = score([artist1source, artist4sources], [], heavyConsensus, new Map())
     // With consensus weight = 1.0, 4-source artist should score much higher
-    expect(result[0]?.mbid).toBe('mbid-4')
+    expect(result[0]?.artistKey).toBe('mbid-4')
     expect(result[0]?.score).toBeGreaterThan(result[1]?.score ?? 0)
   })
 
@@ -265,7 +265,7 @@ describe('score()', () => {
 
   it('applies the album modifier and records recency for album-kind', () => {
     const artist = makeArtist({
-      mbid: 'm1',
+      artistKey: 'm1',
       name: 'Radiohead',
       tags: ['rock'],
       genres: ['rock'],
@@ -290,7 +290,7 @@ describe('score()', () => {
 
   it('leaves artist-kind scores without a recency component', () => {
     const artist = makeArtist({
-      mbid: 'm2',
+      artistKey: 'm2',
       name: 'Portishead',
       tags: ['trip-hop'],
       genres: ['trip-hop'],

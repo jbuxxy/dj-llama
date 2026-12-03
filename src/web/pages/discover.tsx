@@ -902,7 +902,7 @@ export function DiscoverPage() {
     }
     preview.audition.start(
       eligible.map((r) => ({
-        mbid: r.artist.mbid,
+        mbid: r.artist.artistKey,
         artistName: r.artist.name,
         streamingUrls: r.artist.streamingUrls,
       })),
@@ -1329,7 +1329,7 @@ export function DiscoverPage() {
                           !isActing && !bulkMode ? (
                             rec.kind === 'album' ? (
                               <AlbumApprove
-                                artistMbid={rec.artist.mbid}
+                                artistMbid={rec.artist.artistKey}
                                 artistName={rec.artist.name}
                                 loading={isActing}
                                 fill
@@ -1340,7 +1340,7 @@ export function DiscoverPage() {
                               />
                             ) : (
                               <MonitoringOptions
-                                artistMbid={rec.artist.mbid}
+                                artistMbid={rec.artist.artistKey}
                                 artistName={rec.artist.name}
                                 loading={isActing}
                                 fill
@@ -1400,7 +1400,7 @@ export function DiscoverPage() {
                         !isActing && !bulkMode ? (
                           rec.kind === 'album' ? (
                             <AlbumApprove
-                              artistMbid={rec.artist.mbid}
+                              artistMbid={rec.artist.artistKey}
                               artistName={rec.artist.name}
                               loading={isActing}
                               onApprove={() => handleApprove(rec.id, rec.status)}
@@ -1410,7 +1410,7 @@ export function DiscoverPage() {
                             />
                           ) : (
                             <MonitoringOptions
-                              artistMbid={rec.artist.mbid}
+                              artistMbid={rec.artist.artistKey}
                               artistName={rec.artist.name}
                               loading={isActing}
                               popularAvailable={popularAvailable}
@@ -1520,7 +1520,7 @@ export function DiscoverPage() {
           if (!pickerRec) return null
           return (
             <AlbumPicker
-              artistMbid={pickerRec.artist.mbid}
+              artistMbid={pickerRec.artist.artistKey}
               artistName={pickerRec.artist.name}
               artistImageUrl={pickerRec.artist.imageUrl}
               suggestedAlbumId={pickerRec.recommendedReleaseGroupId}

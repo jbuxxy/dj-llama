@@ -179,7 +179,7 @@ describe('PipelineOrchestrator', () => {
   const discovered = [{ name: 'New Artist', similarityScore: 0.8, source: 'listenbrainz' as const }]
   const resolved = [
     {
-      mbid: 'mbid-new',
+      artistKey: 'mbid-new',
       name: 'New Artist',
       tags: ['rock'],
       genres: ['rock'],
@@ -424,9 +424,9 @@ describe('PipelineOrchestrator', () => {
     // biome-ignore lint/style/noNonNullAssertion: fixture
     const base = scored[0]!
     const many = [
-      { ...base, mbid: 'low', score: 0.6 },
-      { ...base, mbid: 'high', score: 0.9 },
-      { ...base, mbid: 'mid', score: 0.75 },
+      { ...base, artistKey: 'low', score: 0.6 },
+      { ...base, artistKey: 'high', score: 0.9 },
+      { ...base, artistKey: 'mid', score: 0.75 },
     ]
     mockFilter.mockReturnValue(many)
     const db = {
@@ -444,10 +444,9 @@ describe('PipelineOrchestrator', () => {
       userId: 1,
     })
 
-    expect(mockStore.mock.calls.at(-1)?.[0].map((c: { mbid: string }) => c.mbid)).toEqual([
-      'high',
-      'mid',
-    ])
+    expect(mockStore.mock.calls.at(-1)?.[0].map((c: { artistKey: string }) => c.artistKey)).toEqual(
+      ['high', 'mid'],
+    )
     expect(db.refillDiscover).toHaveBeenCalledWith(1, expect.anything())
   })
 

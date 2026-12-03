@@ -54,7 +54,7 @@ function gapFillCandidatesToDiscoveredArtists(candidates: GapFillCandidate[]): D
 
     results.push({
       name: candidate.artistName,
-      mbid: candidate.artistMbid,
+      musicbrainzId: candidate.artistMbid,
       similarityScore: candidate.confidenceHint ?? 0.7,
       aiReasoning: candidate.explanationHint,
       suggestedAlbum: candidate.name,

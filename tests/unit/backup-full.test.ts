@@ -135,7 +135,7 @@ describe('backup full-fidelity', () => {
 
       const [artist] = await db
         .insert(schema.artists)
-        .values({ mbid: '00000000-0000-0000-0000-000000000001', name: 'Test Artist' })
+        .values({ artistKey: '00000000-0000-0000-0000-000000000001', name: 'Test Artist' })
         .returning()
       if (!artist) throw new Error('artist insert failed')
 
@@ -210,7 +210,7 @@ describe('backup full-fidelity', () => {
     if (!user) throw new Error('user insert failed')
     const [artist] = await db
       .insert(schema.artists)
-      .values({ mbid: '00000000-0000-0000-0000-0000000000a1', name: 'Fidelity Artist' })
+      .values({ artistKey: '00000000-0000-0000-0000-0000000000a1', name: 'Fidelity Artist' })
       .returning()
     if (!artist) throw new Error('artist insert failed')
 

@@ -127,7 +127,7 @@ describe('backup/restore integration', () => {
       action: 'add_to_recommendations',
     })
     await db.insert(schema.artists).values({
-      mbid: '00000000-0000-0000-0000-000000000001',
+      artistKey: '00000000-0000-0000-0000-000000000001',
       name: 'Test Artist',
       tags: [],
       genres: ['rock'],

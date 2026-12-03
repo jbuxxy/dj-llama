@@ -38,7 +38,11 @@ export async function buildPipelineRun(
         id: r.id,
         score: r.score,
         status: r.status,
-        artist: { mbid: r.artist.mbid, name: r.artist.name },
+        artist: {
+          musicbrainzId: r.artist.musicbrainzId,
+          catalogArtistId: r.artist.catalogArtistId,
+          name: r.artist.name,
+        },
         recommendedReleaseGroupId: r.recommendedReleaseGroupId,
         recommendedReleaseGroupTitle: r.recommendedReleaseGroupTitle,
       }))

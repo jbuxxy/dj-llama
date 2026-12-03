@@ -48,7 +48,7 @@ async function pick(opts: {
 }) {
   const [artist] = await db
     .insert(schema.artists)
-    .values({ mbid: crypto.randomUUID(), name: `Artist ${opts.rg}` })
+    .values({ artistKey: crypto.randomUUID(), name: `Artist ${opts.rg}` })
     .returning({ id: schema.artists.id })
   const [rec] = await db
     .insert(schema.recommendations)

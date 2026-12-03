@@ -84,7 +84,7 @@ function OutcomeRow({
         {items.map((item) => (
           <li key={item.id} className="shrink-0 w-20">
             <Link
-              to={`/requests/artist/${item.artistMbid}`}
+              to={`/requests/artist/${item.artistKey}`}
               className="block group"
               title={item.albumTitle ? `${item.artistName} — ${item.albumTitle}` : item.artistName}
             >

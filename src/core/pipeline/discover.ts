@@ -123,7 +123,7 @@ export async function discover(
           for (const s of similar) {
             results.push({
               name: s.name,
-              mbid: s.mbid,
+              musicbrainzId: s.mbid,
               similarityScore: s.similarityScore,
               source: source.id,
             })

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import type { Database } from '@/db'
 import { artistEmbeddings, artists, libraryArtists, recommendations } from '@/db/schema'
 
@@ -10,6 +10,11 @@ export type EmbeddingSource = {
   description: string | null
 }
 
+// An artist's embedding id: its MusicBrainz id when known (so it lines up
+// with tagged library rows), else its DJ Llama key. Older rows have the same
+// value in both.
+const artistEmbedId = sql<string>`coalesce(${artists.musicbrainzId}, ${artists.artistKey})`
+
 /**
  * Every artist worth a point: everything recommended (the artists table) plus
  * every library artist from any source. Library rows with an MBID that's also
@@ -19,7 +24,7 @@ export async function listEmbeddingSources(db: Database): Promise<EmbeddingSourc
   const artistRows = await db
     .select({
       name: artists.name,
-      mbid: artists.mbid,
+      mbid: artistEmbedId,
       genres: artists.genres,
       tags: artists.tags,
       description: artists.description,
@@ -124,15 +129,15 @@ export async function listRecommendedArtistsForUser(
   userId: number,
 ): Promise<RecommendedArtistForMap[]> {
   return db
-    .selectDistinctOn([artists.mbid], {
-      mbid: artists.mbid,
+    .selectDistinctOn([artistEmbedId], {
+      mbid: artistEmbedId,
       outcome: recommendations.outcome,
       status: recommendations.status,
     })
     .from(recommendations)
     .innerJoin(artists, eq(artists.id, recommendations.artistId))
     .where(eq(recommendations.userId, userId))
-    .orderBy(artists.mbid, sql`${recommendations.createdAt} desc`)
+    .orderBy(artistEmbedId, sql`${recommendations.createdAt} desc`)
 }
 
 export async function getArtistCardsByMbids(
@@ -143,12 +148,12 @@ export async function getArtistCardsByMbids(
   const rows = await db
     .select({
       id: artists.id,
-      mbid: artists.mbid,
+      mbid: artistEmbedId,
       imageUrl: artists.imageUrl,
       genres: artists.genres,
     })
     .from(artists)
-    .where(and(inArray(artists.mbid, mbids), isNotNull(artists.mbid)))
+    .where(or(inArray(artists.artistKey, mbids), inArray(artists.musicbrainzId, mbids)))
   return new Map(
     rows.map((r) => [r.mbid, { id: r.id, imageUrl: r.imageUrl, genres: r.genres ?? [] }]),
   )

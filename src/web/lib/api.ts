@@ -511,7 +511,7 @@ export const getGenres = () => fetchApi<GenreInfo[]>('/genres')
 
 export type GenreArtist = {
   name: string
-  mbid: string
+  artistKey: string
   imageUrl: string | null
   score: number
   genres: string[] | null
@@ -1040,7 +1040,7 @@ export type OutcomeItem = {
   id: number
   artistId: number
   artistName: string
-  artistMbid: string
+  artistKey: string
   imageUrl: string | null
   albumTitle: string | null
   kind: string

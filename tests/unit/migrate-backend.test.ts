@@ -29,7 +29,7 @@ async function seedFullFixtures(db: TestDatabase) {
   await db.insert(schema.genres).values({ name: 'Synthwave', slug: 'synthwave', source: 'manual' })
   const [artist] = await db
     .insert(schema.artists)
-    .values({ mbid: '00000000-0000-0000-0000-000000000001', name: 'Migration Artist' })
+    .values({ artistKey: '00000000-0000-0000-0000-000000000001', name: 'Migration Artist' })
     .returning()
   if (!artist) throw new Error('artist insert failed')
   await db.insert(schema.artistBlocks).values({ userId: user.id, artistId: artist.id })
@@ -53,7 +53,7 @@ async function seedFullFixtures(db: TestDatabase) {
   })
   await db.insert(schema.recordingArtistCache).values({
     recordingMbid: '00000000-0000-0000-0000-000000000002',
-    artistMbid: artist.mbid,
+    artistMbid: artist.artistKey,
     artistName: artist.name,
   })
   return { user, artist, playlist }

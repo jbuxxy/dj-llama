@@ -72,7 +72,7 @@ describe('findGapFillCandidates', () => {
     expect(result).toHaveLength(1)
     expect(result[0]).toMatchObject({
       name: 'Radiohead',
-      mbid: 'artist-1',
+      musicbrainzId: 'artist-1',
       suggestedAlbum: 'The Bends',
       releaseGroupMbid: 'rg-bends',
       releaseDate: '1995',

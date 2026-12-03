@@ -204,7 +204,10 @@ async function authedRequest(
 
 const MOCK_ARTIST = {
   id: 1,
-  mbid: 'a3cb23fc-acd3-4ce0-8f36-1e5aa6a18432',
+  artistKey: 'a3cb23fc-acd3-4ce0-8f36-1e5aa6a18432',
+  musicbrainzId: 'a3cb23fc-acd3-4ce0-8f36-1e5aa6a18432',
+  catalogArtistId: null,
+  catalogCheckedAt: null,
   name: 'Portishead',
   disambiguation: null,
   tags: ['trip-hop'],
@@ -512,7 +515,7 @@ describe('GET /api/v1/artists/:id/enrichment', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.description).toBe('Fresh bio')
-    expect(wikidataGetEnrichment).toHaveBeenCalledWith(MOCK_ARTIST.mbid)
+    expect(wikidataGetEnrichment).toHaveBeenCalledWith(MOCK_ARTIST.musicbrainzId)
     expect(setCalls[0]).toMatchObject({ wikidataId: 'Q2' })
   })
 

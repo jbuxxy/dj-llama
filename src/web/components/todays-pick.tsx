@@ -24,7 +24,8 @@ export type Recommendation = {
   artist: {
     id: number
     name: string
-    mbid?: string
+    artistKey?: string
+    musicbrainzId?: string | null
     genres?: string[] | null
     imageUrl?: string | null
     logoUrl?: string | null
@@ -159,7 +160,10 @@ export function TodaysPick({
           <WhyRecommendedButton
             reasoning={rec.aiReasoning}
             sources={rec.sources}
-            artist={{ mbid: rec.artist.mbid, name: rec.artist.name }}
+            artist={{
+              mbid: rec.artist.musicbrainzId ?? rec.artist.artistKey,
+              name: rec.artist.name,
+            }}
             variant="hero"
           />
         </div>
@@ -262,7 +266,7 @@ export function TodaysPick({
             {rec.kind === 'album' ? (
               onApproveWholeDiscography ? (
                 <AlbumApprove
-                  artistMbid={rec.artist.mbid ?? ''}
+                  artistMbid={rec.artist.artistKey ?? ''}
                   artistName={rec.artist.name}
                   fill
                   onApprove={() => onApprove(rec.id)}
@@ -287,7 +291,7 @@ export function TodaysPick({
               </button>
             ) : (
               <MonitoringOptions
-                artistMbid={rec.artist.mbid ?? ''}
+                artistMbid={rec.artist.artistKey ?? ''}
                 artistName={rec.artist.name}
                 fill
                 popularAvailable={popularAvailable}
