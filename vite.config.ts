@@ -57,16 +57,15 @@ export default defineConfig({
         'src/server/openapi.ts',
         'drizzle/**',
       ],
-      // A ratchet ~2 points under current coverage so CI catches a real drop;
-      // a tighter margin tripped on run-to-run variance on GitHub's runners.
-      // 2026-12: lines 65.05, functions 58.69, branches 53.51, statements
-      // 62.75 -- down from 73/68.6/60.7/70.8 after the built-in downloader
-      // landed with thin tests. Raise these as its coverage catches up.
+      // A ratchet ~2 points under current coverage (2026-12: lines 75.4,
+      // functions 71.2, branches 63.8, statements 73.0) so CI catches a real
+      // drop; a tighter margin tripped on run-to-run variance on GitHub's
+      // runners. Raise these as coverage improves.
       thresholds: {
-        lines: 63,
-        functions: 56,
-        branches: 51,
-        statements: 60,
+        lines: 73,
+        functions: 69,
+        branches: 61,
+        statements: 71,
       },
     },
   },

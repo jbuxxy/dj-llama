@@ -902,3 +902,59 @@ describe('integrations API key (Settings -> Administration -> API Key)', () => {
     expect((await app.request('/api/v1/integrations/recommendations')).status).toBe(401)
   })
 })
+
+describe('downloader settings', () => {
+  const patch = (app: ReturnType<typeof createApp>, body: unknown) =>
+    authedRequest(app, '/api/v1/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+  it('masks source credentials, and treats an echoed mask as unchanged', async () => {
+    const getSettings = vi.fn(
+      async () =>
+        ({
+          ...mockSettings,
+          deezerArl: 'arl-secret',
+          slskdApiKey: 'slskd-secret',
+          prowlarrApiKey: '',
+        }) as unknown as SettingsRow,
+    )
+    const updateSettings = vi.fn(async () => {})
+    const app = createApp(makeDeps({ getSettings, updateSettings }))
+    const body = (await (await authedRequest(app, '/api/v1/settings')).json()) as Record<
+      string,
+      unknown
+    >
+    expect(body).toMatchObject({ deezerArl: '***', slskdApiKey: '***' })
+
+    await patch(app, { deezerArl: '***', slskdUrl: 'http://slskd:5030' })
+    expect(updateSettings).toHaveBeenCalledWith({ slskdUrl: 'http://slskd:5030' })
+  })
+
+  it('checks the quality range as it will be saved', async () => {
+    const getSettings = vi.fn(
+      async () =>
+        ({
+          ...mockSettings,
+          qualityMinimum: 'standard',
+          qualityPreferred: 'high',
+          qualityMaximum: 'lossless',
+        }) as unknown as SettingsRow,
+    )
+    const updateSettings = vi.fn(async () => {})
+    const app = createApp(makeDeps({ getSettings, updateSettings }))
+
+    // Preferred above the stored maximum: refused, nothing saved.
+    const bad = await patch(app, { qualityPreferred: 'hires' })
+    expect(bad.status).toBe(400)
+    expect(((await bad.json()) as { type: string }).type).toMatch(/invalid-quality-range/)
+    expect(updateSettings).not.toHaveBeenCalled()
+
+    expect((await patch(app, { qualityPreferred: 'hires', qualityMaximum: 'hires' })).status).toBe(
+      200,
+    )
+    expect(updateSettings).toHaveBeenCalledTimes(1)
+  })
+})
