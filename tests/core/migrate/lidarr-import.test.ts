@@ -48,12 +48,51 @@ describe('Lidarr import', () => {
   it('requests what the catalog lists and skips owned and requested albums', async () => {
     const d = deps()
     const result = await runLidarrImport(reader(), d)
-    expect(d.requestAlbum).toHaveBeenCalledTimes(1)
     expect(d.requestAlbum).toHaveBeenCalledWith(
       expect.objectContaining({ catalogAlbumId: 'apple:OK Computer', artistName: 'Radiohead' }),
     )
-    expect(result).toMatchObject({ requested: 1, notFound: 1 })
-    expect(result.notFoundExamples).toEqual(['Nobody — Unlisted'])
+    // Not in any catalog: requested by name, for Soulseek and Usenet.
+    expect(d.requestAlbum).toHaveBeenCalledTimes(2)
+    expect(d.requestAlbum).toHaveBeenCalledWith({ artistName: 'Nobody', title: 'Unlisted' })
+    expect(result).toMatchObject({ requested: 2, uncatalogued: 1, notFound: 0 })
+    expect(result.uncataloguedExamples).toEqual(['Nobody — Unlisted'])
+  })
+
+  it('splits a bundle into its albums and requests the ones not owned', async () => {
+    const r = {
+      check: vi.fn(),
+      wantedAlbums: vi.fn(async () => [
+        { artistName: 'Sheryl Crow', title: '2 for 1: Tuesday Night Music Club + Sheryl Crow' },
+      ]),
+    }
+    const d = deps({
+      // The bundle itself isn't owned; of its two albums, the self-titled one is.
+      owned: vi.fn(async (albums: unknown[]) =>
+        albums.length === 2 ? new Set([1]) : new Set<number>(),
+      ),
+      requested: vi.fn(async () => new Set<number>()),
+      findAlbum: vi.fn(async (artistName: string, title: string) =>
+        title.startsWith('2 for 1') ? null : { id: `apple:${title}`, title, artistName },
+      ),
+    })
+    const result = await runLidarrImport(r as never, d)
+    expect(d.requestAlbum).toHaveBeenCalledTimes(1)
+    expect(d.requestAlbum).toHaveBeenCalledWith(
+      expect.objectContaining({ catalogAlbumId: 'apple:Tuesday Night Music Club' }),
+    )
+    expect(result).toMatchObject({ requested: 1, uncatalogued: 0 })
+  })
+
+  it('counts an album that errors as not requested', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const d = deps({
+      requestAlbum: vi.fn(async () => {
+        throw new Error('db down')
+      }),
+    })
+    const result = await runLidarrImport(reader(), d)
+    expect(result.notFound).toBe(2)
+    expect(result.notFoundExamples).toContain('Nobody — Unlisted')
   })
 
   it('caps a trial run', async () => {

@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { titleVariants } from '@/core/catalog/album-title'
 import { titleMatches } from '@/core/catalog/match'
 import { stripFeaturing } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
@@ -125,6 +126,42 @@ export function trackCandidates(responses: SlskResponse[], wanted: Wanted): Sour
     .map(({ score: _score, ...c }) => c)
 }
 
+const FILLER = new Set(['the', 'a', 'an', 'of', 'and', 'at', 'in', 'on', 'usa'])
+const tokens = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['\u2019]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t && !FILLER.has(t))
+
+/**
+ * For an album no catalog lists, the folder path is the only evidence: it
+ * must name the artist and most of the title, and every number in the title
+ * (a live recording's date) exactly.
+ */
+export function folderMatchesAlbum(path: string, artistName: string, title: string): boolean {
+  const have = new Set(tokens(path))
+  const artist = tokens(artistName)
+  if (artist.filter((t) => have.has(t)).length < Math.ceil(artist.length / 2)) return false
+  // Every number in the full title (a live recording's date) must be there,
+  // whichever form of the title matches the rest.
+  const numbersOk = tokens(title)
+    .filter((t) => /^\d+$/.test(t))
+    .every(
+      (n) => have.has(n) || have.has(String(Number(n))) || (n.length === 4 && have.has(n.slice(2))),
+    )
+  if (!numbersOk) return false
+  return titleVariants(title).some((variant) => {
+    const want = tokens(variant)
+    return want.length > 0 && want.filter((t) => have.has(t)).length / want.length >= 0.75
+  })
+}
+
+/** Folders of one album, from one peer. */
+const MAX_UNCATALOGUED_FILES = 60
+
 export function albumCandidates(responses: SlskResponse[], wanted: Wanted): SourceCandidate[] {
   const expected = wanted.tracks ?? []
   const found: Array<SourceCandidate & { score: number }> = []
@@ -142,6 +179,13 @@ export function albumCandidates(responses: SlskResponse[], wanted: Wanted): Sour
       const titles = files.map((fl) =>
         titleFromFilename(remoteParts(fl.filename).base, wanted.artistName),
       )
+      if (
+        wanted.uncatalogued &&
+        (files.length > MAX_UNCATALOGUED_FILES ||
+          !folderMatchesAlbum(dir, wanted.artistName, wanted.title))
+      ) {
+        continue
+      }
       // Must contain the song that triggered the album fetch...
       if (
         wanted.wantedTrackTitle &&

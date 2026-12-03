@@ -252,6 +252,28 @@ describe('createCatalog', () => {
     expect(warn).toHaveBeenCalled()
   })
 
+  it('finds an album on a later provider when the first lists only the wrong ones', async () => {
+    const wrong = { provider: 'apple', id: 'w', title: 'Other', artistName: 'X' }
+    const right = { provider: 'deezer', id: 'r', title: 'A', artistName: 'X' }
+    const c = createCatalog([
+      { id: 'apple', searchTrack: vi.fn(), searchAlbum: vi.fn(async () => [wrong]) },
+      { id: 'youtube', searchTrack: vi.fn() },
+      {
+        id: 'deezer',
+        searchTrack: vi.fn(),
+        searchAlbum: vi.fn(async () => {
+          throw new Error('down')
+        }),
+      },
+      { id: 'deezer', searchTrack: vi.fn(), searchAlbum: vi.fn(async () => [right]) },
+    ] as never)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const pick = (title: string) => (albums: Array<{ title: string }>) =>
+      albums.find((a) => a.title === title) ?? null
+    expect(await c.findAlbum('X', 'A', pick('A') as never)).toBe(right)
+    expect(await c.findAlbum('X', 'Z', pick('Z') as never)).toBeNull()
+  })
+
   it('returns null when nobody has the song', async () => {
     const c = createCatalog([{ id: 'apple', searchTrack: vi.fn(async () => []) }] as never)
     expect(await c.resolveRecording({ artistName: 'Nobody', title: 'Nothing' })).toBeNull()

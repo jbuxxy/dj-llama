@@ -53,7 +53,9 @@ export async function enqueueDownload(
         ? sql`${downloads.catalog}->'musicbrainz'->>'releaseGroupId' = ${releaseGroupId}`
         : input.isrc
           ? eq(downloads.isrc, input.isrc)
-          : null
+          : input.kind === 'album' && input.catalog?.uncatalogued
+            ? and(eq(downloads.artistName, input.artistName), eq(downloads.title, input.title))
+            : null
   if (key) {
     const [existing] = await db
       .select()

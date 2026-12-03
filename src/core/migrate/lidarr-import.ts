@@ -1,3 +1,4 @@
+import { splitBundle } from '@/core/catalog/album-title'
 import { createHttpClient } from '@/core/clients/http'
 import { errMsg } from '@/core/validation'
 
@@ -60,11 +61,14 @@ export type LidarrImportDeps = {
     artistName: string,
     title: string,
   ) => Promise<{ id: string; title: string; artistName: string; coverUrl?: string } | null>
-  /** Ask for one album (an album request, sent to the downloader). */
+  /**
+   * Ask for one album (an album request, sent to the downloader). Without a
+   * catalog id the downloader looks for it on Soulseek and Usenet by name.
+   */
   requestAlbum: (album: {
     artistName: string
     title: string
-    catalogAlbumId: string
+    catalogAlbumId?: string
     coverUrl?: string
   }) => Promise<void>
   onProgress?: (message: string, current: number, total: number) => void
@@ -78,7 +82,12 @@ export type LidarrPreview = {
 }
 
 export type LidarrImportResult = LidarrPreview & {
+  /** Requests made: catalog albums, plus the ones below. */
   requested: number
+  /** Of those, albums no catalog lists, left to Soulseek and Usenet to find by name. */
+  uncatalogued: number
+  uncataloguedExamples: string[]
+  /** Couldn't be requested at all (an error). */
   notFound: number
   notFoundExamples: string[]
 }
@@ -114,8 +123,29 @@ export async function runLidarrImport(
   const result: LidarrImportResult = {
     ...counts,
     requested: 0,
+    uncatalogued: 0,
+    uncataloguedExamples: [],
     notFound: 0,
     notFoundExamples: [],
+  }
+
+  async function requestOne(artistName: string, title: string) {
+    const album = await deps.findAlbum(artistName, title)
+    if (album) {
+      await deps.requestAlbum({
+        artistName: album.artistName,
+        title: album.title,
+        catalogAlbumId: album.id,
+        coverUrl: album.coverUrl,
+      })
+    } else {
+      await deps.requestAlbum({ artistName, title })
+      result.uncatalogued++
+      if (result.uncataloguedExamples.length < 20) {
+        result.uncataloguedExamples.push(`${artistName} — ${title}`)
+      }
+    }
+    result.requested++
   }
 
   let done = 0
@@ -123,24 +153,23 @@ export async function runLidarrImport(
     done++
     deps.onProgress?.(`${want.artistName} — ${want.title}`, done, todo.length)
     try {
-      const album = await deps.findAlbum(want.artistName, want.title)
-      if (!album) {
-        result.notFound++
-        if (result.notFoundExamples.length < 20) {
-          result.notFoundExamples.push(`${want.artistName} — ${want.title}`)
+      const parts = splitBundle(want.title)
+      if (parts && !(await deps.findAlbum(want.artistName, want.title))) {
+        // A bundle ("2 for 1: A + B"): the albums inside it that aren't owned yet.
+        const pieces = parts.map((title) => ({ artistName: want.artistName, title }))
+        const owned = await deps.owned(pieces)
+        for (const [i, piece] of pieces.entries()) {
+          if (!owned.has(i)) await requestOne(piece.artistName, piece.title)
         }
         continue
       }
-      await deps.requestAlbum({
-        artistName: album.artistName,
-        title: album.title,
-        catalogAlbumId: album.id,
-        coverUrl: album.coverUrl,
-      })
-      result.requested++
+      await requestOne(want.artistName, want.title)
     } catch (err) {
       console.warn(`[lidarr-import] ${want.artistName} — ${want.title}: ${errMsg(err)}`)
       result.notFound++
+      if (result.notFoundExamples.length < 20) {
+        result.notFoundExamples.push(`${want.artistName} — ${want.title}`)
+      }
     }
   }
 

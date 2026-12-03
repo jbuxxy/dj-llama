@@ -159,7 +159,13 @@ function ImportStatus({ refreshKey }: { refreshKey: number }) {
   return (
     <p className="text-xs text-muted">
       Last import: {r.requested} albums requested
-      {r.notFound > 0 && `, ${r.notFound} not in the catalog`}
+      {!!r.uncatalogued &&
+        ` (${r.uncatalogued} no catalog lists, searched for on Soulseek and Usenet by name${
+          r.uncataloguedExamples?.length
+            ? `, e.g. ${r.uncataloguedExamples.slice(0, 3).join('; ')}`
+            : ''
+        })`}
+      {r.notFound > 0 && `, ${r.notFound} couldn't be requested`}
       {r.notFoundExamples.length > 0 && ` (e.g. ${r.notFoundExamples.slice(0, 3).join('; ')})`}.
     </p>
   )

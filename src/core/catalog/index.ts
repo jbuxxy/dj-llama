@@ -130,6 +130,26 @@ export function createCatalog(providers: CatalogProvider[]) {
     async searchAlbum(artistName: string, title: string): Promise<CatalogAlbum[]> {
       return firstAnswer((p) => p.searchAlbum?.(artistName, title))
     },
+    /**
+     * The first album `pick` accepts, asking each provider in turn: a
+     * provider that answers with the wrong albums doesn't stop the search.
+     */
+    async findAlbum(
+      artistName: string,
+      title: string,
+      pick: (albums: CatalogAlbum[]) => CatalogAlbum | null,
+    ): Promise<CatalogAlbum | null> {
+      for (const provider of providers) {
+        if (!provider.searchAlbum) continue
+        try {
+          const hit = pick(await provider.searchAlbum(artistName, title))
+          if (hit) return hit
+        } catch (err) {
+          markFailed(provider.id, err)
+        }
+      }
+      return null
+    },
     async artistAlbums(artistName: string): Promise<CatalogAlbum[]> {
       return firstAnswer((p) => p.artistAlbums?.(artistName))
     },

@@ -15,6 +15,8 @@ export type Wanted = {
   durationMs?: number
   /** Release year (YYYY), when the catalog knows it. */
   year?: string
+  /** An album no catalog lists: confirmed by its folder or release name alone. */
+  uncatalogued?: boolean
   /** For albums: the expected tracklist from the catalog (titles, numbers, ISRCs, durations). */
   tracks?: Array<{
     title: string

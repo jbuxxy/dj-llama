@@ -165,6 +165,65 @@ describe('downloader worker', () => {
     await downloader([deezer]).processOne(row())
     expect(io.moveFile).not.toHaveBeenCalled()
   })
+
+  it('skips the download when the song or the whole album was owned since it was queued', async () => {
+    db.findOwnedTrack.mockResolvedValue({ id: 9 } as never)
+    const deezer = source('deezer', [cand('deezer', 'standard', 'dz')], ['standard'])
+    await downloader([deezer]).processOne(row())
+    await downloader([deezer]).processOne(
+      row({
+        kind: 'album',
+        title: 'Album',
+        catalog: { albumTracks: [{ title: 'A' }, { title: 'B' }] },
+      }),
+    )
+    expect(deezer.search).not.toHaveBeenCalled()
+    expect(db.updateDownload).toHaveBeenLastCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'imported', files: [], error: 'Already in the library' }),
+    )
+
+    // One track of the album still missing: it goes ahead.
+    db.findOwnedTrack
+      .mockReset()
+      .mockResolvedValueOnce({ id: 9 } as never)
+      .mockResolvedValue(null)
+    await downloader([deezer]).processOne(
+      row({
+        kind: 'album',
+        title: 'Album',
+        catalog: { albumTracks: [{ title: 'A' }, { title: 'B' }] },
+      }),
+    )
+    expect(deezer.search).toHaveBeenCalled()
+  })
+
+  it('asks only Soulseek and Usenet for an album no catalog lists', async () => {
+    const deezer = source('deezer', [cand('deezer', 'standard', 'dz')])
+    const yt = source('youtube', [cand('youtube', 'standard', 'yt')])
+    const slsk = source('soulseek', [])
+    const usenet = source('usenet', [])
+    await downloader([deezer, slsk, usenet, yt]).processOne(
+      row({ kind: 'album', title: '1994-04-03: Fox Theater', catalog: { uncatalogued: true } }),
+    )
+    expect(deezer.search).not.toHaveBeenCalled()
+    expect(yt.search).not.toHaveBeenCalled()
+    expect(slsk.search).toHaveBeenCalledWith(expect.objectContaining({ uncatalogued: true }))
+    expect(usenet.search).toHaveBeenCalled()
+  })
+
+  it('names an untagged song in an album folder after its file', async () => {
+    const slsk = source('soulseek', [cand('soulseek', 'standard', 'live')])
+    slsk.download.mockResolvedValue([{ path: '/work/03 - Daughter.mp3' }])
+    await downloader([slsk]).processOne(
+      row({ kind: 'album', title: 'Live 1994', durationMs: null, catalog: { uncatalogued: true } }),
+    )
+    expect(io.moveFile).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('Daughter.mp3'),
+    )
+  })
 })
 
 import { libraryAlbumArtist, plainAlbumTitle } from '@/core/acquire/worker'
@@ -512,9 +571,16 @@ describe('downloader planning', () => {
     })
   })
 
+  // createCatalog's findAlbum: each provider's search, filtered by `pick`.
+  const byTitle = (search: (a: string, t: string) => Promise<unknown[]>) => ({
+    findAlbum: vi.fn(async (a: string, t: string, pick: (x: never[]) => unknown) =>
+      pick((await search(a, t)) as never[]),
+    ),
+  })
+
   it('finds an album by title, and skips one fully owned', async () => {
     const d = planner({
-      searchAlbum: vi.fn(async () => [albumOf()]),
+      ...byTitle(async () => [albumOf()]),
       albumTracks: vi.fn(async () => tracks),
     })
     expect(
@@ -528,11 +594,78 @@ describe('downloader planning', () => {
     })
     db.findOwnedTrack.mockResolvedValue(null)
 
-    const none = planner({ searchAlbum: vi.fn(async () => []), albumTracks: vi.fn(async () => []) })
-    expect(await none.planAlbumByTitle({ artistName: 'Blur', title: 'Nope' })).toEqual({
-      outcome: 'unknown',
-    })
+    const none = planner({ ...byTitle(async () => []), albumTracks: vi.fn(async () => []) })
     expect(await none.planCatalogAlbum(albumOf() as never, {})).toEqual({ outcome: 'unknown' })
+  })
+
+  it('tries the title after a colon: "Eels With Strings: Live at Town Hall"', async () => {
+    const search = vi.fn(async (_a: string, t: string) =>
+      t === 'Live at Town Hall'
+        ? [albumOf({ title: 'Live at Town Hall', artistName: 'Eels' })]
+        : [],
+    )
+    const d = planner({ ...byTitle(search), albumTracks: vi.fn(async () => tracks) })
+    expect(
+      await d.planAlbumByTitle({
+        artistName: 'Eels',
+        title: 'Eels With Strings: Live at Town Hall',
+      }),
+    ).toMatchObject({ outcome: 'queued', albumTitle: 'Live at Town Hall' })
+  })
+
+  it('queues the albums inside a bundle, and leaves unlisted ones to Soulseek and Usenet', async () => {
+    const search = vi.fn(async (_a: string, t: string) =>
+      t === 'Hot Fuss' ? [albumOf({ title: 'Hot Fuss', artistName: 'The Killers' })] : [],
+    )
+    const d = planner({ ...byTitle(search), albumTracks: vi.fn(async () => tracks) })
+    expect(
+      await d.planAlbumByTitle({ artistName: 'The Killers', title: 'Hot Fuss / Sawdust' }),
+    ).toMatchObject({ outcome: 'queued', albumTitle: 'Hot Fuss / Sawdust' })
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ title: 'Hot Fuss', kind: 'album' }),
+    )
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        title: 'Sawdust',
+        kind: 'album',
+        catalog: { uncatalogued: true },
+      }),
+    )
+
+    // Owned throughout: nothing queued.
+    db.findOwnedTrack.mockResolvedValue({ id: 1 } as never)
+    db.enqueueDownload.mockClear()
+    const owned = planner({
+      ...byTitle(async (_a, t) =>
+        t.length === 1 ? [albumOf({ title: t, artistName: 'The Killers' })] : [],
+      ),
+      albumTracks: vi.fn(async () => tracks),
+    })
+    expect(
+      await owned.planAlbumByTitle({ artistName: 'The Killers', title: '2 for 1: A + B' }),
+    ).toEqual({ outcome: 'owned' })
+    db.findOwnedTrack.mockResolvedValue(null)
+  })
+
+  it('hands an album no catalog lists to the file-sharing sources', async () => {
+    const d = planner({ ...byTitle(async () => []) })
+    expect(
+      await d.planAlbumByTitle({
+        artistName: 'Pearl Jam',
+        title: '1994-04-03: Fox Theater, Atlanta, GA, USA',
+        requestId: 9,
+      }),
+    ).toEqual({
+      outcome: 'queued',
+      downloadId: 7,
+      albumTitle: '1994-04-03: Fox Theater, Atlanta, GA, USA',
+    })
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ requestId: 9, catalog: { uncatalogued: true } }),
+    )
   })
 
   it('queues an upgrade that remembers how the old file was tagged', async () => {

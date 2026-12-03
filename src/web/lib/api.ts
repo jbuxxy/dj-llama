@@ -882,6 +882,8 @@ export type LidarrImportPreview = {
 }
 export type LidarrImportResult = LidarrImportPreview & {
   requested: number
+  uncatalogued?: number
+  uncataloguedExamples?: string[]
   notFound: number
   notFoundExamples: string[]
 }

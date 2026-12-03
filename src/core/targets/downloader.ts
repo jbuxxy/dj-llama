@@ -100,18 +100,25 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
           requestId: options?.requestId,
           requestedByUserId: options?.userId,
         }
-        const res = album.catalogAlbumId
-          ? await deps.planCatalogAlbum({ ...ctx, catalogAlbumId: album.catalogAlbumId })
-          : album.title
-            ? await deps.planAlbumByTitle({
-                ...ctx,
-                artistName: album.artistName,
-                title: album.title,
-              })
-            : { outcome: 'unknown' }
-        if (res.outcome === 'unknown') {
-          return fail("Couldn't find this album in Apple Music or Deezer")
+        const byTitle = () =>
+          album.title
+            ? deps.planAlbumByTitle({ ...ctx, artistName: album.artistName, title: album.title })
+            : Promise.resolve({ outcome: 'unknown' })
+        let res: PlanResult
+        if (album.catalogAlbumId) {
+          // The id's own service may be sitting out a rate limit or have
+          // dropped the album; the same record by name elsewhere will do.
+          try {
+            res = await deps.planCatalogAlbum({ ...ctx, catalogAlbumId: album.catalogAlbumId })
+          } catch (err) {
+            if (!album.title) throw err
+            res = { outcome: 'unknown' }
+          }
+          if (res.outcome === 'unknown') res = await byTitle()
+        } else {
+          res = await byTitle()
         }
+        if (res.outcome === 'unknown') return fail("Couldn't find this album anywhere")
         return {
           success: true,
           targetType: 'downloader',

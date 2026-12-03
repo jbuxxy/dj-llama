@@ -313,10 +313,13 @@ describe('Lidarr migration API', () => {
         running: boolean
         result?: { requested: number; notFound: number }
       }
-      expect(status).toMatchObject({ running: false, result: { requested: 2, notFound: 1 } })
+      expect(status).toMatchObject({
+        running: false,
+        result: { requested: 3, uncatalogued: 1, notFound: 0 },
+      })
     })
     const reqs = await db.select().from(schema.requests)
-    expect(reqs.map((r) => r.albumTitle).sort()).toEqual(['Leisure', 'Parklife'])
+    expect(reqs.map((r) => r.albumTitle).sort()).toEqual(['Leisure', 'Parklife', 'Unlisted'])
     expect(reqs.every((r) => r.requestedByUserId === admin)).toBe(true)
 
     reachable = false

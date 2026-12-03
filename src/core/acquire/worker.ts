@@ -1,6 +1,7 @@
 import { mkdir, rm } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import type { Catalog, CatalogAlbum, CatalogTrack } from '@/core/catalog'
+import { splitBundle, titleVariants } from '@/core/catalog/album-title'
 import { artistCreditMatches, matchKeyFor, titleMatches } from '@/core/catalog/match'
 import { albumTier } from '@/core/catalog/original-album'
 import { errMsg } from '@/core/validation'
@@ -87,6 +88,8 @@ export type DownloaderDeps = {
 
 type CatalogSnapshot = {
   provider?: string
+  /** No catalog lists this album: no tracklist, file-sharing sources only. */
+  uncatalogued?: boolean
   album?: CatalogAlbum | null
   albumTracks?: Array<
     Pick<CatalogTrack, 'title' | 'trackNumber' | 'discNumber' | 'isrc' | 'durationMs'>
@@ -287,13 +290,70 @@ export function createDownloader(deps: DownloaderDeps) {
     artistMbid?: string
     requestId?: number | null
     requestedByUserId?: number | null
+  }): Promise<{
+    outcome: 'owned' | 'queued' | 'already-queued' | 'unknown'
+    downloadId?: number
+    albumTitle?: string
+  }> {
+    const found = await findAlbumByTitle(req.artistName, req.title)
+    if (found) return planCatalogAlbum(found, req)
+
+    // A bundle ("2 for 1: A + B") is the albums inside it.
+    const parts = splitBundle(req.title)
+    if (parts) {
+      const results = []
+      for (const part of parts) {
+        const album = await findAlbumByTitle(req.artistName, part)
+        results.push(
+          album
+            ? await planCatalogAlbum(album, req)
+            : await queueUncatalogued({ ...req, title: part }),
+        )
+      }
+      const queued = results.find((r) => r.outcome === 'queued' || r.outcome === 'already-queued')
+      if (queued) return { ...queued, albumTitle: parts.join(' / ') }
+      return results.every((r) => r.outcome === 'owned') ? { outcome: 'owned' } : results[0]!
+    }
+    return queueUncatalogued(req)
+  }
+
+  /** Every title the album might go by, on every catalog in turn. */
+  async function findAlbumByTitle(artistName: string, title: string) {
+    for (const variant of titleVariants(title)) {
+      const hit = await deps.catalog.findAlbum(artistName, variant, (albums) =>
+        pickRequestedAlbum(albums, { artistName, title: variant }),
+      )
+      if (hit) return hit
+    }
+    return null
+  }
+
+  /**
+   * An album no catalog lists (a live bootleg, a B-sides set): handed to the
+   * file-sharing sources, which find it by its folder or release name. With no
+   * tracklist to check against, only Soulseek and Usenet are asked (see
+   * findCandidates).
+   */
+  async function queueUncatalogued(req: {
+    artistName: string
+    title: string
+    requestId?: number | null
+    requestedByUserId?: number | null
   }) {
-    const found = pickRequestedAlbum(await deps.catalog.searchAlbum(req.artistName, req.title), {
+    const { row, created } = await enqueueDownload(deps.db, {
+      kind: 'album',
       artistName: req.artistName,
       title: req.title,
+      albumTitle: req.title,
+      catalog: { uncatalogued: true } satisfies CatalogSnapshot as Record<string, unknown>,
+      requestId: req.requestId,
+      requestedByUserId: req.requestedByUserId,
     })
-    if (!found) return { outcome: 'unknown' as const }
-    return planCatalogAlbum(found, req)
+    return {
+      outcome: created ? ('queued' as const) : ('already-queued' as const),
+      downloadId: row.id,
+      albumTitle: req.title,
+    }
   }
 
   /**
@@ -432,6 +492,7 @@ export function createDownloader(deps: DownloaderDeps) {
       upc: row.upc ?? undefined,
       durationMs: row.durationMs ?? undefined,
       year: row.releaseDate?.match(/^\d{4}/)?.[0],
+      uncatalogued: snap.uncatalogued || undefined,
       tracks: snap.albumTracks?.map((t) => ({
         title: t.title,
         trackNumber: t.trackNumber,
@@ -458,6 +519,9 @@ export function createDownloader(deps: DownloaderDeps) {
     const errors: string[] = []
     for (let i = 0; i < sources.length; i++) {
       const source = sources[i] as AcquireSource
+      // Without a tracklist only a folder or release name can confirm the
+      // album, which Deezer and YouTube searches don't give.
+      if (wanted.uncatalogued && source.id !== 'soulseek' && source.id !== 'usenet') continue
       // A broken source (expired login, slskd down) is skipped for a while
       // so the others keep working instead of every search failing.
       if (health.isSidelined(source.id)) continue
@@ -495,7 +559,9 @@ export function createDownloader(deps: DownloaderDeps) {
     const album = snap.album ?? null
     const hint = file.hint ?? {}
     const tagTitle = probed.tags.title
-    const title = hint.title ?? tagTitle ?? row.title
+    // An untagged file in an album folder is named after the song, not the album.
+    const fileTitle = basename(file.path, extname(file.path)).replace(/^\d{1,3}[\s._-]+/, '')
+    const title = hint.title ?? tagTitle ?? (row.kind === 'album' ? fileTitle : row.title)
     const trackNo = hint.trackNumber ?? (Number.parseInt(probed.tags.track ?? '', 10) || undefined)
 
     // Match the file to the catalog tracklist (album fetches) for the
@@ -721,6 +787,28 @@ export function createDownloader(deps: DownloaderDeps) {
 
   // ----------------------------------------------------------------- worker
 
+  /** A song, or every song of an album's tracklist, is already in the library. */
+  async function alreadyOwned(row: DownloadRow): Promise<boolean> {
+    if (row.kind === 'track') {
+      return !!(await findOwnedTrack(deps.db, {
+        isrc: row.isrc,
+        matchKey: matchKeyFor(row.artistName, row.title),
+        durationMs: row.durationMs,
+      }))
+    }
+    const tracks = ((row.catalog ?? {}) as CatalogSnapshot).albumTracks
+    if (!tracks?.length) return false
+    for (const t of tracks) {
+      const hit = await findOwnedTrack(deps.db, {
+        isrc: t.isrc,
+        matchKey: matchKeyFor(row.artistName, t.title),
+        durationMs: t.durationMs,
+      })
+      if (!hit) return false
+    }
+    return true
+  }
+
   async function process(row: DownloadRow): Promise<void> {
     const paths = await deps.paths()
     if (!paths) {
@@ -742,6 +830,19 @@ export function createDownloader(deps: DownloaderDeps) {
           })
           return
         }
+      }
+
+      // Queued before the library knew about it (the first scan was still
+      // running, or another download landed it since): nothing to fetch.
+      if (!row.replacesPath && (await alreadyOwned(row))) {
+        await set(row, {
+          status: 'imported',
+          files: [],
+          completedAt: new Date(),
+          error: 'Already in the library',
+        })
+        log(`already own "${row.artistName} - ${row.title}", skipping the download`)
+        return
       }
 
       const wanted = wantedFor(row)

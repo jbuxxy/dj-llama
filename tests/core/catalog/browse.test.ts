@@ -297,6 +297,29 @@ describe('finding by name', () => {
     expect((await browse.findAlbum('Blur', 'Parklife'))?.id).toBe('apple:11')
     expect(await browse.findAlbum('Blur', 'Leisure')).toBeNull()
   })
+  it('asks Deezer, then YouTube Music, when Apple answers without a match', async () => {
+    h.deezer['/search/album'] = {
+      data: [{ id: 77, title: 'Leisure', record_type: 'album', artist: { id: 5, name: 'Blur' } }],
+    }
+    expect((await browse.findAlbum('Blur', 'Leisure'))?.id).toBe('deezer:77')
+
+    h.yt['search EELS Live at Town Hall --kind albums'] = {
+      albums: [
+        { browseId: 'MPREb_x', title: 'Live at Town Hall', artists: ['Eels'], type: 'Album' },
+      ],
+    }
+    expect((await browse.findAlbum('EELS', 'Eels With Strings: Live at Town Hall'))?.id).toBe(
+      'youtube:MPREb_x',
+    )
+  })
+
+  it('carries on past a service that fails', async () => {
+    h.apple['/search?types=artists,albums'] = new Error('500')
+    h.deezer['/search/album'] = {
+      data: [{ id: 78, title: 'Parklife', record_type: 'album', artist: { id: 5, name: 'Blur' } }],
+    }
+    expect((await browse.findAlbum('Blur', 'Parklife'))?.id).toBe('deezer:78')
+  })
 })
 
 describe('artistTopSongs', () => {

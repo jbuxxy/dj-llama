@@ -42,6 +42,46 @@ describe('downloader request target', () => {
     )
   })
 
+  it("falls back to artist and title when the catalog id's service can't answer", async () => {
+    const d = deps()
+    d.planCatalogAlbum.mockRejectedValueOnce(new Error('Apple Music is rate-limiting requests'))
+    const res = await createDownloaderTarget(d).addAlbum?.(
+      {
+        artistMbid: '',
+        artistName: 'Artist',
+        releaseGroupMbid: '',
+        catalogAlbumId: 'apple:1',
+        title: 'Album 8',
+      },
+      { requestId: 5 },
+    )
+    expect(res).toMatchObject({ success: true, externalId: 8 })
+
+    // Gone from that service: same fallback.
+    d.planCatalogAlbum.mockResolvedValueOnce({ outcome: 'unknown' } as never)
+    expect(
+      await createDownloaderTarget(d).addAlbum?.(
+        {
+          artistMbid: '',
+          artistName: 'Artist',
+          releaseGroupMbid: '',
+          catalogAlbumId: 'apple:1',
+          title: 'Album 9',
+        },
+        {},
+      ),
+    ).toMatchObject({ success: true, externalId: 9 })
+
+    // No title to fall back on: the error stands.
+    d.planCatalogAlbum.mockRejectedValueOnce(new Error('boom'))
+    expect(
+      await createDownloaderTarget(d).addAlbum?.(
+        { artistMbid: '', artistName: 'Artist', releaseGroupMbid: '', catalogAlbumId: 'apple:1' },
+        {},
+      ),
+    ).toMatchObject({ success: false, error: 'boom' })
+  })
+
   it('fails an album with neither a catalog id nor a title', async () => {
     const d = deps()
     const res = await createDownloaderTarget(d).addAlbum?.(

@@ -1,0 +1,79 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { folderMatchesAlbum } from '@/core/acquire/sources/slskd'
+import { splitBundle, titleVariants } from '@/core/catalog/album-title'
+
+describe('splitBundle', () => {
+  it('splits combined releases into their albums', () => {
+    expect(splitBundle('2 for 1: Tuesday Night Music Club + Sheryl Crow')).toEqual([
+      'Tuesday Night Music Club',
+      'Sheryl Crow',
+    ])
+    expect(splitBundle('Hot Fuss / Sam’s Town / Sawdust')).toEqual([
+      'Hot Fuss',
+      'Sam’s Town',
+      'Sawdust',
+    ])
+    expect(splitBundle('2 for 1: A / B')).toEqual(['A', 'B'])
+  })
+
+  it('leaves single albums alone', () => {
+    expect(splitBundle('Parklife')).toBeNull()
+    expect(splitBundle('Tom + Jerry')).toBeNull() // "+" only after "2 for 1:"
+    expect(splitBundle('AC/DC Live')).toBeNull()
+  })
+})
+
+describe('titleVariants', () => {
+  it('adds the parts either side of a colon that name a record on their own', () => {
+    expect(titleVariants('Eels With Strings: Live at Town Hall')).toEqual([
+      'Eels With Strings: Live at Town Hall',
+      'Live at Town Hall',
+      'Eels With Strings',
+    ])
+    // A bare date isn't a title.
+    expect(titleVariants('1994-04-03: Fox Theater, Atlanta, GA, USA')).toEqual([
+      '1994-04-03: Fox Theater, Atlanta, GA, USA',
+      'Fox Theater, Atlanta, GA, USA',
+    ])
+    expect(titleVariants('Parklife')).toEqual(['Parklife'])
+  })
+})
+
+describe('folderMatchesAlbum (albums no catalog lists)', () => {
+  const title = '1994-04-03: Fox Theater, Atlanta, GA, USA'
+  it('wants the artist, most of the title and the exact date', () => {
+    expect(
+      folderMatchesAlbum(
+        '@@u\\Music\\Pearl Jam\\1994-04-03 Fox Theater Atlanta GA\\',
+        'Pearl Jam',
+        title,
+      ),
+    ).toBe(true)
+    expect(
+      folderMatchesAlbum(
+        '@@u\\Pearl Jam\\Pearl Jam 1994.04.03 - Fox Theater, Atlanta\\',
+        'Pearl Jam',
+        title,
+      ),
+    ).toBe(true)
+    // Another night at the same venue.
+    expect(
+      folderMatchesAlbum('@@u\\Pearl Jam\\1994-04-08 Fox Theater Atlanta GA\\', 'Pearl Jam', title),
+    ).toBe(false)
+    // Another artist's folder.
+    expect(
+      folderMatchesAlbum('@@u\\Vedder\\1994-04-03 Fox Theater Atlanta GA\\', 'Pearl Jam', title),
+    ).toBe(false)
+  })
+
+  it('accepts the main title on its own', () => {
+    expect(
+      folderMatchesAlbum(
+        '@@u\\Bloc Party\\Always New Depths (B-Sides)\\',
+        'Bloc Party',
+        'Always New Depths: The Complete Silent Alarm B-Sides & Remixes',
+      ),
+    ).toBe(true)
+  })
+})
