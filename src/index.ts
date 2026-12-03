@@ -15,7 +15,10 @@ import {
 import { syncPlexServerUsers } from './core/auth/plex-user-sync'
 import { findAlbum, findArtistByName, getArtist as getCatalogArtist } from './core/catalog/browse'
 import { setCatalogCacheStore } from './core/catalog/cache'
-import { getPlaylistTracks as getAppleMusicPlaylistTracks } from './core/clients/apple-music'
+import {
+  appleCooldownUntil,
+  getPlaylistTracks as getAppleMusicPlaylistTracks,
+} from './core/clients/apple-music'
 import { createDeezerClient } from './core/clients/deezer'
 import { fetchDeezerPlaylistTracks } from './core/clients/deezer-playlist'
 import { createPlexClient } from './core/clients/plex'
@@ -2425,7 +2428,11 @@ const server = serve({ fetch: app.fetch, port })
       if (catalogIdsRunning || isMaintenance()) return
       catalogIdsRunning = true
       try {
-        const r = await convertCatalogIds(db, { findAlbum, findArtistByName }, 150)
+        const r = await convertCatalogIds(
+          db,
+          { findAlbum, findArtistByName, paused: () => appleCooldownUntil() !== null },
+          60,
+        )
         if (r.looked > 0) {
           console.log(
             `[catalog-ids] looked up ${r.looked}: ${r.requests} requests, ${r.recommendations} picks, ${r.follows} follows, ${r.artists} artists now on catalog ids`,

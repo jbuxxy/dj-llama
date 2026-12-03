@@ -14,6 +14,11 @@ import { artists, followedArtists, recommendations, requests } from '@/db/schema
 export type CatalogLookups = {
   findAlbum: (artistName: string, title: string) => Promise<BrowseAlbum | null>
   findArtistByName: (name: string) => Promise<BrowseArtist | null>
+  /**
+   * True while the main catalog (Apple Music) is sitting out a rate limit:
+   * the run stops, and a miss then isn't trusted (fallbacks list less).
+   */
+  paused?: () => boolean
 }
 
 export type CatalogIdsResult = {
@@ -39,7 +44,8 @@ export async function convertCatalogIds(
     artists: 0,
     looked: 0,
   }
-  const budget = () => limit - result.looked
+  // Stop as soon as the catalog is rate-limited; the rest waits for the next run.
+  const budget = () => (lookups.paused?.() ? 0 : limit - result.looked)
   const now = new Date()
 
   // Album requests made before catalog ids.
@@ -62,8 +68,12 @@ export async function convertCatalogIds(
     )
     .limit(budget())
   for (const r of reqs) {
+    if (lookups.paused?.()) break
     result.looked++
-    const album = await lookup(() => lookups.findAlbum(r.artistName, r.albumTitle ?? ''))
+    const album = await lookup(
+      () => lookups.findAlbum(r.artistName, r.albumTitle ?? ''),
+      lookups.paused,
+    )
     if (album === undefined) continue
     await db
       .update(requests)
@@ -103,8 +113,12 @@ export async function convertCatalogIds(
       )
       .limit(budget())
     for (const r of recs) {
+      if (lookups.paused?.()) break
       result.looked++
-      const album = await lookup(() => lookups.findAlbum(r.artistName, r.title ?? ''))
+      const album = await lookup(
+        () => lookups.findAlbum(r.artistName, r.title ?? ''),
+        lookups.paused,
+      )
       if (album === undefined) continue
       await db
         .update(recommendations)
@@ -130,8 +144,9 @@ export async function convertCatalogIds(
       .where(and(notCatalogId(followedArtists.artistKey), isNull(followedArtists.catalogCheckedAt)))
       .limit(budget())
     for (const f of follows) {
+      if (lookups.paused?.()) break
       result.looked++
-      const found = await lookup(() => lookups.findArtistByName(f.name))
+      const found = await lookup(() => lookups.findArtistByName(f.name), lookups.paused)
       if (found === undefined) continue
       if (found) {
         const [taken] = await db
@@ -161,8 +176,9 @@ export async function convertCatalogIds(
       .where(and(isNull(artists.catalogArtistId), isNull(artists.catalogCheckedAt)))
       .limit(budget())
     for (const a of rows) {
+      if (lookups.paused?.()) break
       result.looked++
-      const found = await lookup(() => lookups.findArtistByName(a.name))
+      const found = await lookup(() => lookups.findArtistByName(a.name), lookups.paused)
       if (found === undefined) continue
       await db
         .update(artists)
@@ -177,10 +193,17 @@ export async function convertCatalogIds(
   return result
 }
 
-/** null = the catalog doesn't list it; undefined = the lookup failed (try again next run). */
-async function lookup<T>(fn: () => Promise<T | null>): Promise<T | null | undefined> {
+/**
+ * null = the catalog doesn't list it; undefined = the lookup failed or the
+ * catalog was rate-limited during it (try again next run).
+ */
+async function lookup<T>(
+  fn: () => Promise<T | null>,
+  paused?: () => boolean,
+): Promise<T | null | undefined> {
   try {
-    return await fn()
+    const found = await fn()
+    return found === null && paused?.() ? undefined : found
   } catch (err) {
     console.warn('[catalog-ids] lookup failed:', errMsg(err))
     return undefined

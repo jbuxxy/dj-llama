@@ -152,6 +152,32 @@ describe('convertCatalogIds', () => {
     expect(retry?.catalogCheckedAt).toBeNull()
   })
 
+  it('stops, and trusts no miss, while the catalog is rate-limited', async () => {
+    await db.insert(schema.requests).values({
+      requestedByUserId: userId,
+      kind: 'album',
+      artistMbid: '',
+      artistName: 'Nobody',
+      releaseGroupMbid: RG,
+      albumTitle: 'Unlisted',
+      status: 'dispatched',
+    })
+    let limited = false
+    const r = await convertCatalogIds(db, {
+      ...lookups,
+      findAlbum: vi.fn(async () => {
+        limited = true // the lookup itself tripped the rate limit
+        return null
+      }),
+      paused: () => limited,
+    })
+    const [row] = await db.select().from(schema.requests)
+    expect(row?.catalogCheckedAt).toBeNull()
+    expect(r.looked).toBe(1)
+    // Still limited: the next run doesn't look anything up.
+    expect((await convertCatalogIds(db, { ...lookups, paused: () => true })).looked).toBe(0)
+  })
+
   it('drops a follow already present under its catalog id', async () => {
     await db.insert(schema.followedArtists).values([
       { artistKey: 'apple:657515', artistName: 'Radiohead' },
