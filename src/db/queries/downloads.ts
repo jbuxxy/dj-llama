@@ -206,7 +206,7 @@ export type ActivityBucket = 'progress' | 'attention' | 'waiting' | 'done'
 // "waiting"; cancelled rows count as done.
 const ATTENTION_SQL = sql`(
   d.status IN ('failed', 'not_found') AND coalesce(d.error, '') <> 'Cancelled'
-  AND (d.attempts >= 4 OR d.error LIKE 'Paused:%' OR d.error LIKE 'Search failed:%')
+  AND (d.attempts >= 4 OR coalesce(d.error, '') LIKE 'Paused:%' OR coalesce(d.error, '') LIKE 'Search failed:%')
 )`
 const BUCKET_SQL: Record<ActivityBucket, ReturnType<typeof sql>> = {
   progress: sql`d.status IN ('queued', 'searching', 'downloading', 'importing')`,

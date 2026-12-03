@@ -1,0 +1,235 @@
+// @vitest-environment node
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDeezerSource } from '@/core/acquire/sources/deezer'
+
+// A fake Deezer: the private gateway (by method), the public API (by path),
+// the media endpoint and the stream.
+let options: Record<string, unknown>
+let songData: Record<string, unknown>
+let pub: Record<string, unknown>
+let media: unknown
+let stream: () => Response
+let gwCalls: string[]
+let dir: string
+
+const json = (body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { headers })
+
+const fetchImpl = vi.fn(async (input: string) => {
+  const url = new URL(input)
+  if (url.host === 'www.deezer.com') {
+    const method = url.searchParams.get('method') ?? ''
+    gwCalls.push(method)
+    if (method === 'deezer.getUserData') {
+      return json(
+        {
+          results: options.invalid
+            ? { USER: { USER_ID: 0 } }
+            : {
+                checkForm: 'tok',
+                OFFER_NAME: 'Deezer Premium',
+                USER: { USER_ID: 1, OPTIONS: options },
+              },
+        },
+        { 'set-cookie': 'sid=abc; path=/' },
+      )
+    }
+    if (method === 'song.getData') return json({ results: songData, error: {} })
+    return json({ results: null, error: { GATEWAY_ERROR: 'nope' } })
+  }
+  if (url.host === 'api.deezer.com') {
+    const key = `${url.pathname}${url.search}`
+    return json(pub[key] ?? pub[url.pathname] ?? { error: { message: 'no data' } })
+  }
+  if (url.host === 'media.deezer.com') return json(media)
+  return stream()
+}) as unknown as typeof fetch
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'deezer-'))
+  options = { web_hq: true, license_token: 'lic' }
+  songData = { TRACK_TOKEN: 'tt', FILESIZE_MP3_128: 1, FILESIZE_MP3_320: 2, FILESIZE_FLAC: 3 }
+  pub = {}
+  media = { data: [{ media: [{ sources: [{ url: 'https://cdn.example/stream' }] }] }] }
+  stream = () => new Response('x'.repeat(1000), { headers: { 'content-length': '1000' } })
+  gwCalls = []
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+const track = (over: Record<string, unknown> = {}) => ({
+  id: 11,
+  title: 'Song 2',
+  duration: 122,
+  isrc: 'GBAYE9600010',
+  track_position: 2,
+  disk_number: 1,
+  artist: { name: 'Blur' },
+  album: { id: 5, title: 'Blur', cover_xl: 'https://img/blur.jpg', release_date: '1997-02-10' },
+  ...over,
+})
+
+const source = () => createDeezerSource({ arl: 'ARL', fetchImpl })
+
+describe('Deezer session', () => {
+  it("offers only the formats the account's plan allows", async () => {
+    expect(await source().deliverable()).toEqual(['standard', 'high'])
+    options.web_lossless = true
+    expect(await source().deliverable()).toEqual(['standard', 'high', 'lossless'])
+  })
+
+  it('tests the connection, and explains an expired ARL', async () => {
+    expect(await source().testConnection()).toEqual({
+      success: true,
+      message: 'Connected to Deezer Premium (best quality: high)',
+    })
+    options.invalid = true
+    expect(await source().testConnection()).toEqual({
+      success: false,
+      message: 'Deezer ARL is invalid or expired -- paste a fresh one in Settings',
+    })
+  })
+})
+
+describe('Deezer search', () => {
+  it('finds a song by ISRC at the best format the plan and file allow', async () => {
+    pub['/track/isrc:GBAYE9600010'] = track()
+    const [hit] = await source().search({
+      kind: 'track',
+      artistName: 'Blur',
+      title: 'Song 2',
+      isrc: 'GBAYE9600010',
+    } as never)
+    expect(hit).toEqual({
+      source: 'deezer',
+      tier: 'high',
+      label: 'Deezer MP3 320',
+      ref: { trackIds: [11], format: 'MP3_320' },
+    })
+  })
+
+  it('falls back to a search, checking title, length and recording', async () => {
+    pub['/search'] = {
+      data: [
+        track({ id: 1, title: 'Beetlebum' }),
+        track({ id: 2, duration: 300 }),
+        track({ id: 3 }),
+        track({ id: 4 }),
+      ],
+    }
+    pub['/track/3'] = track({ id: 3, isrc: 'OTHER' })
+    pub['/track/4'] = track({ id: 4 })
+    const [hit] = await source().search({
+      kind: 'track',
+      artistName: 'Blur',
+      title: 'Song 2',
+      isrc: 'GBAYE9600010',
+      durationMs: 122_000,
+    } as never)
+    expect(hit?.ref.trackIds).toEqual([4])
+  })
+
+  it('finds nothing when no format is available or no song matches', async () => {
+    pub['/search'] = { data: [] }
+    expect(await source().search({ kind: 'track', artistName: 'A', title: 'B' } as never)).toEqual(
+      [],
+    )
+    pub['/search'] = { data: [track()] }
+    pub['/track/11'] = track()
+    songData = { TRACK_TOKEN: 'tt' }
+    expect(
+      await source().search({ kind: 'track', artistName: 'Blur', title: 'Song 2' } as never),
+    ).toEqual([])
+  })
+
+  it('finds an album by UPC, or through the wanted song', async () => {
+    pub['/album/upc:724384260958'] = { id: 5 }
+    pub['/album/5/tracks'] = { data: [track(), track({ id: 12, readable: false })] }
+    const [byUpc] = await source().search({
+      kind: 'album',
+      artistName: 'Blur',
+      title: 'Blur',
+      upc: '724384260958',
+    } as never)
+    expect(byUpc).toMatchObject({
+      label: 'Deezer MP3 320 album (1 tracks)',
+      ref: { albumId: 5, trackIds: [11] },
+    })
+
+    pub['/track/isrc:GBAYE9600010'] = track()
+    const [bySong] = await source().search({
+      kind: 'album',
+      artistName: 'Blur',
+      title: 'Blur',
+      wantedTrackTitle: 'Song 2',
+      isrc: 'GBAYE9600010',
+    } as never)
+    expect(bySong?.ref.albumId).toBe(5)
+
+    // The album must contain that song.
+    expect(
+      await source().search({
+        kind: 'album',
+        artistName: 'Blur',
+        title: 'Blur',
+        upc: '724384260958',
+        wantedTrackTitle: 'Tender',
+      } as never),
+    ).toEqual([])
+    expect(
+      await source().search({ kind: 'album', artistName: 'Blur', title: 'Blur' } as never),
+    ).toEqual([])
+  })
+})
+
+describe('Deezer download', () => {
+  const candidate = {
+    source: 'deezer' as const,
+    tier: 'high' as const,
+    label: '',
+    ref: { trackIds: [11], format: 'MP3_320' },
+  }
+
+  it('streams each track to disk with its tags', async () => {
+    // Under one 2048-byte chunk: never encrypted, so no Blowfish needed here.
+    pub['/track/11'] = track()
+    const progress: number[] = []
+    const files = await source().download(candidate, dir, (p) => progress.push(p))
+    expect(files).toEqual([
+      {
+        path: join(dir, '001-11.mp3'),
+        hint: expect.objectContaining({
+          title: 'Song 2',
+          albumTitle: 'Blur',
+          trackNumber: 2,
+          durationMs: 122_000,
+          releaseDate: '1997-02-10',
+        }),
+      },
+    ])
+    expect((await readFile(join(dir, '001-11.mp3'))).length).toBe(1000)
+    expect(progress.at(-1)).toBe(100)
+  })
+
+  it('reports a missing stream and a failed one', async () => {
+    pub['/track/11'] = track()
+    media = { data: [{ errors: [{ code: 2002 }] }] }
+    await expect(source().download(candidate, dir)).rejects.toThrow(
+      'Deezer has no MP3_320 stream for track 11',
+    )
+    media = { data: [{ media: [{ sources: [{ url: 'https://cdn.example/s' }] }] }] }
+    stream = () => new Response('', { status: 403 })
+    await expect(source().download(candidate, dir)).rejects.toThrow('Deezer stream HTTP 403')
+  })
+
+  it('surfaces gateway and public API errors', async () => {
+    pub['/track/11'] = { error: { message: 'Quota limit exceeded' } }
+    await expect(source().download(candidate, dir)).rejects.toThrow(
+      'Deezer API /track/11: Quota limit exceeded',
+    )
+  })
+})

@@ -337,7 +337,7 @@ export function createSlskdSource(opts: {
         )
         const state = app?.server?.state ?? 'unknown'
         return {
-          success: /Connected/i.test(state),
+          success: /\bConnected\b/i.test(state),
           message: `slskd ${app?.version?.current ?? ''} -- Soulseek ${state}`.trim(),
         }
       } catch (err) {

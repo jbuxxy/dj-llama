@@ -410,3 +410,174 @@ describe('upgrades', () => {
     db.findOwnedTrack.mockResolvedValue(null)
   })
 })
+
+describe('downloader planning', () => {
+  const albumOf = (over: Record<string, unknown> = {}) => ({
+    provider: 'apple',
+    id: '1',
+    title: 'Parklife',
+    artistName: 'Blur',
+    upc: '724382975526',
+    releaseDate: '1994-04-25',
+    isCompilation: false,
+    isSingle: false,
+    trackCount: 2,
+    ...over,
+  })
+  const tracks = [
+    { title: 'Girls & Boys', trackNumber: 1, isrc: 'A1', durationMs: 290_000 },
+    { title: 'Tracy Jacks', trackNumber: 2, isrc: 'A2', durationMs: 260_000 },
+  ]
+
+  function planner(catalog: Record<string, unknown>) {
+    return createDownloader({
+      db: {} as never,
+      catalog: catalog as never,
+      sources: async () => [],
+      range: async () => mine,
+      paths: async () => null,
+      log: () => {},
+    })
+  }
+
+  beforeEach(() => {
+    db.enqueueDownload.mockResolvedValue({ row: { id: 7 }, created: true })
+  })
+
+  it("queues a missing song's original album, with the song it was for", async () => {
+    const d = planner({
+      resolveRecording: vi.fn(async () => ({
+        provider: 'apple',
+        isrc: 'A1',
+        track: { durationMs: 290_000 },
+        originalAlbum: albumOf(),
+      })),
+      albumTracks: vi.fn(async () => tracks),
+    })
+    expect(
+      await d.planMissingSong({ artistName: 'Blur', title: 'Girls & Boys', playlistId: 3 }),
+    ).toEqual({ outcome: 'queued', downloadId: 7, kind: 'album' })
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        kind: 'album',
+        title: 'Parklife',
+        wantedTrackTitle: 'Girls & Boys',
+        upc: '724382975526',
+        playlistId: 3,
+      }),
+    )
+  })
+
+  it('queues just the song when its album is the single, or nobody knows it', async () => {
+    const single = planner({
+      resolveRecording: vi.fn(async () => ({
+        provider: 'apple',
+        isrc: 'S1',
+        track: { durationMs: 200_000 },
+        originalAlbum: albumOf({ title: 'Song 2 - Single', isSingle: true, trackCount: 1 }),
+      })),
+      albumTracks: vi.fn(),
+    })
+    expect(await single.planMissingSong({ artistName: 'Blur', title: 'Song 2' })).toMatchObject({
+      outcome: 'queued',
+      kind: 'track',
+    })
+    db.enqueueDownload.mockResolvedValue({ row: { id: 8 }, created: false })
+    const unknown = planner({ resolveRecording: vi.fn(async () => null), albumTracks: vi.fn() })
+    expect(
+      await unknown.planMissingSong({
+        artistName: 'Nobody',
+        title: 'Demo',
+        albumTitle: 'Tape',
+        coverUrl: 'https://i.scdn.co/image/ab67616d00001e02abc',
+      }),
+    ).toEqual({ outcome: 'already-queued', downloadId: 8, kind: 'track' })
+    expect(db.enqueueDownload).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        albumTitle: 'Tape',
+        catalog: expect.objectContaining({
+          playlistCoverUrl: 'https://i.scdn.co/image/ab67616d0000b273abc',
+        }),
+      }),
+    )
+  })
+
+  it('does nothing for a song already owned', async () => {
+    db.findOwnedTrack.mockResolvedValueOnce({ id: 1 } as never)
+    const d = planner({ resolveRecording: vi.fn(async () => null), albumTracks: vi.fn() })
+    expect(await d.planMissingSong({ artistName: 'Blur', title: 'Song 2' })).toEqual({
+      outcome: 'owned',
+    })
+  })
+
+  it('finds an album by title, and skips one fully owned', async () => {
+    const d = planner({
+      searchAlbum: vi.fn(async () => [albumOf()]),
+      albumTracks: vi.fn(async () => tracks),
+    })
+    expect(
+      await d.planAlbumByTitle({ artistName: 'Blur', title: 'Parklife', requestId: 4 }),
+    ).toEqual({ outcome: 'queued', downloadId: 7, albumTitle: 'Parklife' })
+
+    db.findOwnedTrack.mockResolvedValue({ id: 1 } as never)
+    expect(await d.planCatalogAlbum(albumOf() as never, {})).toEqual({
+      outcome: 'owned',
+      albumTitle: 'Parklife',
+    })
+    db.findOwnedTrack.mockResolvedValue(null)
+
+    const none = planner({ searchAlbum: vi.fn(async () => []), albumTracks: vi.fn(async () => []) })
+    expect(await none.planAlbumByTitle({ artistName: 'Blur', title: 'Nope' })).toEqual({
+      outcome: 'unknown',
+    })
+    expect(await none.planCatalogAlbum(albumOf() as never, {})).toEqual({ outcome: 'unknown' })
+  })
+
+  it('queues an upgrade that remembers how the old file was tagged', async () => {
+    const d = planner({})
+    expect(
+      await d.planUpgrade({
+        path: '/music/Blur/a.mp3',
+        artistName: 'Blur',
+        title: 'Song 2',
+        albumTitle: 'Blur',
+        trackNumber: 2,
+        releaseYear: 1997,
+        qualityTier: 'standard',
+      }),
+    ).toEqual({ created: true, downloadId: 7 })
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        replacesPath: '/music/Blur/a.mp3',
+        releaseDate: '1997',
+        catalog: expect.objectContaining({
+          upgradeFromTier: 'standard',
+          library: expect.objectContaining({ trackNumber: 2, releaseYear: 1997 }),
+        }),
+      }),
+    )
+  })
+})
+
+describe('downloader import checks', () => {
+  it('counts a fake-lossless file as the lossy file it is', async () => {
+    io.probe.mockResolvedValue({ codec: 'flac', bitDepth: 16, durationMs: 180_000, tags: {} })
+    io.looksTranscoded.mockResolvedValueOnce({ suspect: true, levels: [] } as never)
+    const slsk = source('soulseek', [cand('soulseek', 'lossless', 'fake')])
+    await downloader([slsk]).processOne(row())
+    expect(db.upsertLibraryTrack).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ qualityTier: 'standard', suspectTranscode: true }),
+    )
+  })
+
+  it("doesn't overwrite a file already at the destination", async () => {
+    io.exists.mockResolvedValueOnce(true)
+    const deezer = source('deezer', [cand('deezer', 'standard', 'dz')], ['standard'])
+    await downloader([deezer]).processOne(row())
+    expect(io.moveFile).not.toHaveBeenCalled()
+  })
+})
