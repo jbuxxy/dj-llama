@@ -4,12 +4,6 @@ import { Hono } from 'hono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HonoEnv } from '@/server/types'
 
-vi.mock('@/core/clients/musicbrainz', () => ({
-  runInteractive: <T>(fn: () => T) => fn(),
-  runInBackgroundLane: <T>(fn: () => T) => fn(),
-  createMusicBrainzClient: vi.fn(),
-}))
-
 vi.mock('@/db/queries/requests', () => ({
   createRequest: vi.fn(),
   getRequestById: vi.fn(),
@@ -30,7 +24,6 @@ vi.mock('@/core/targets/dispatch', async () => {
   return { ...actual, dispatchToTargets: vi.fn() }
 })
 
-const { createMusicBrainzClient } = await import('@/core/clients/musicbrainz')
 const { getRequestById, listFailedOpenRequests, resolvePendingRequest, resolveRequest } =
   await import('@/db/queries/requests')
 const { buildAddOptions } = await import('@/server/helpers/add-options')
@@ -87,8 +80,6 @@ beforeEach(() => {
 
 describe('POST /api/v1/requests/:id/approve - whole-discography approvals', () => {
   it('does not set a monitorOption or selectedAlbumIds for album-kind requests', async () => {
-    const getReleaseGroups = vi.fn()
-    vi.mocked(createMusicBrainzClient).mockReturnValue({ getReleaseGroups } as never)
     vi.mocked(getRequestById).mockResolvedValue(
       requestRow({ kind: 'album', releaseGroupMbid: 'rg-mbid' }) as never,
     )
@@ -102,7 +93,6 @@ describe('POST /api/v1/requests/:id/approve - whole-discography approvals', () =
     const res = await app.request('/api/v1/requests/1/approve', { method: 'POST' })
 
     expect(res.status).toBe(200)
-    expect(getReleaseGroups).not.toHaveBeenCalled()
     expect(buildAddOptions).toHaveBeenCalledWith(
       deps,
       2,
@@ -120,8 +110,6 @@ describe('POST /api/v1/requests/:id/approve - whole-discography approvals', () =
   })
 
   it('takes the discography from Apple Music (no MusicBrainz)', async () => {
-    const getReleaseGroups = vi.fn()
-    vi.mocked(createMusicBrainzClient).mockReturnValue({ getReleaseGroups } as never)
     vi.mocked(getRequestById).mockResolvedValue(requestRow({ kind: 'artist' }) as never)
     vi.mocked(resolvePendingRequest).mockResolvedValue(
       requestRow({ status: 'dispatched' }) as never,
@@ -135,7 +123,6 @@ describe('POST /api/v1/requests/:id/approve - whole-discography approvals', () =
       body: JSON.stringify({ confirmed: true }),
     })
     expect(res.status).toBe(200)
-    expect(getReleaseGroups).not.toHaveBeenCalled()
     expect(buildAddOptions).toHaveBeenCalledWith(
       deps,
       2,

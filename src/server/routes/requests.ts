@@ -11,7 +11,6 @@ import {
   searchSongs,
 } from '@/core/catalog/browse'
 import { matchKeyFor } from '@/core/catalog/match'
-import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { decryptChannelSecrets } from '@/core/crypto'
 import { normalizeAlbumTitle } from '@/core/library/normalize'
 import { dispatch, logDispatchFailures } from '@/core/notifications/registry'
@@ -45,6 +44,7 @@ import {
   mergePreferences,
   playlistMissingTracks,
   playlists,
+  recommendations,
   requests,
 } from '@/db/schema'
 import type { AppDependencies } from '@/server'
@@ -128,7 +128,7 @@ export async function findAlreadyOwnedAlbums(
 const isMbid = (v: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
 
-/** A name for an artist id (DJ Llama key or MusicBrainz id): what DJ Llama already knows, else MusicBrainz. */
+/** A name for an artist id (DJ Llama key or MusicBrainz id), from what DJ Llama already knows. */
 async function artistNameForMbid(db: Database, mbid: string): Promise<string | null> {
   const [known] = await db
     .select({ name: artists.name })
@@ -141,10 +141,27 @@ async function artistNameForMbid(db: Database, mbid: string): Promise<string | n
     .from(libraryArtists)
     .where(eq(libraryArtists.mbid, mbid))
     .limit(1)
-  if (owned) return owned.name
-  return createMusicBrainzClient()
-    .getArtistName(mbid)
-    .catch(() => null)
+  return owned?.name ?? null
+}
+
+/** Artist and title for an older album id, from the pick or request that named it. */
+async function albumNamedBy(
+  db: Database,
+  id: string,
+): Promise<{ artistName: string; title: string } | null> {
+  const [pick] = await db
+    .select({ artistName: artists.name, title: recommendations.recommendedReleaseGroupTitle })
+    .from(recommendations)
+    .innerJoin(artists, eq(recommendations.artistId, artists.id))
+    .where(eq(recommendations.recommendedReleaseGroupId, id))
+    .limit(1)
+  if (pick?.title) return { artistName: pick.artistName, title: pick.title }
+  const [req] = await db
+    .select({ artistName: requests.artistName, title: requests.albumTitle })
+    .from(requests)
+    .where(eq(requests.releaseGroupMbid, id))
+    .limit(1)
+  return req?.title ? { artistName: req.artistName, title: req.title } : null
 }
 
 export { findOwnedAlbumsByName }
@@ -571,11 +588,9 @@ export function requestRoutes(deps: AppDependencies) {
     let catalogId = parseCatalogId(id) ? id : null
     if (!catalogId) {
       if (!isMbid(id)) return apiError(c, 400, 'Unknown album id')
-      // A MusicBrainz release group (older Discover album picks): its title
-      // and artist from MusicBrainz, then the same album in the catalog.
-      const named = await createMusicBrainzClient()
-        .getReleaseGroupSummary(id)
-        .catch(() => null)
+      // An older album id (a MusicBrainz release group): the pick or request
+      // that named it gives artist and title, then the same album in the catalog.
+      const named = await albumNamedBy(deps.db, id)
       catalogId = named
         ? ((await findAlbum(named.artistName, named.title).catch(() => null))?.id ?? null)
         : null

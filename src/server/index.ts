@@ -16,7 +16,6 @@ import { adminGuard } from './middleware/admin-guard'
 import { apiVersionRedirect } from './middleware/api-version'
 import { authGuard } from './middleware/auth'
 import { csrfGuard } from './middleware/csrf'
-import { interactiveLane } from './middleware/interactive-lane'
 import { jsonEtag } from './middleware/json-etag'
 import { requestLogger } from './middleware/logger'
 import { canUseApp, musicAccessGuard } from './middleware/music-access'
@@ -188,18 +187,6 @@ export function createApp(deps: AppDependencies) {
   app.use('*', csrfGuard)
   app.use('*', setupGuard(deps.isSetupComplete))
   app.use('*', maintenanceMiddleware)
-
-  // Search/details/request endpoints jump the MusicBrainz queue ahead of
-  // background scans and syncs.
-  for (const path of [
-    '/api/v1/requests',
-    '/api/v1/requests/*',
-    '/api/v1/artists/*',
-    '/api/v1/recommendations/*',
-    '/api/v1/identify',
-  ]) {
-    app.use(path, interactiveLane)
-  }
 
   // Auth status (optional auth - tells the frontend whether auth is required
   // AND whether the caller is already authenticated via session cookie / bearer

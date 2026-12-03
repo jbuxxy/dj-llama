@@ -14,13 +14,6 @@ vi.mock('@/core/clients/deezer', () => ({
   })),
 }))
 
-vi.mock('@/core/clients/musicbrainz', () => ({
-  runInteractive: <T>(fn: () => T) => fn(),
-  createMusicBrainzClient: vi.fn(() => ({
-    getReleaseGroups: vi.fn(async () => []),
-  })),
-}))
-
 const { artistTopSongs } = vi.hoisted(() => ({
   artistTopSongs: vi.fn(async (): Promise<Array<{ id: string; title: string }>> => []),
 }))

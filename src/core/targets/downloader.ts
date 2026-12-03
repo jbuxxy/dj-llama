@@ -11,19 +11,19 @@ import type { DestinationTarget, TargetAddOptions, TargetResult } from './types'
 //   all       -> every studio album and EP
 //   new       -> follow the artist; releases after today are fetched
 
-type PlanAlbum = (req: {
-  artistName: string
-  artistMbid?: string
-  releaseGroupMbid: string
-  requestId?: number | null
-  requestedByUserId?: number | null
-}) => Promise<{ outcome: string; downloadId?: number; albumTitle?: string }>
+type PlanResult = { outcome: string; downloadId?: number; albumTitle?: string }
 
 type ArtistRef = { mbid: string; name: string; catalogId?: string }
 
 export type DownloaderTargetDeps = {
-  /** An album named by MusicBrainz release group (Discover picks). */
-  planAlbum: PlanAlbum
+  /** An album named only by artist and title (requests and picks from before catalog ids). */
+  planAlbumByTitle: (req: {
+    artistName: string
+    title: string
+    artistMbid?: string
+    requestId?: number | null
+    requestedByUserId?: number | null
+  }) => Promise<PlanResult>
   /** An album named by catalog id ("apple:123") -- everything from Search. */
   planCatalogAlbum: (req: {
     catalogAlbumId: string
@@ -60,8 +60,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
     error,
   })
 
-  // Ids are catalog ids ("apple:123") or, for albums picked on Discover,
-  // MusicBrainz release groups.
+  // Ids are catalog ids ("apple:123"); anything else can't be fetched.
   async function queueAlbums(artist: ArtistRef, albumIds: string[], options?: TargetAddOptions) {
     const outcomes = { queued: 0, owned: 0, unknown: 0 }
     let firstId: number | undefined
@@ -73,7 +72,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
       }
       const res = isCatalogId(id)
         ? await deps.planCatalogAlbum({ ...ctx, catalogAlbumId: id })
-        : await deps.planAlbum({ ...ctx, artistName: artist.name, releaseGroupMbid: id })
+        : { outcome: 'unknown' }
       if (res.outcome === 'queued' || res.outcome === 'already-queued') {
         outcomes.queued++
         firstId ??= res.downloadId
@@ -98,13 +97,15 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
         }
         const res = album.catalogAlbumId
           ? await deps.planCatalogAlbum({ ...ctx, catalogAlbumId: album.catalogAlbumId })
-          : await deps.planAlbum({
-              ...ctx,
-              artistName: album.artistName,
-              releaseGroupMbid: album.releaseGroupMbid,
-            })
+          : album.title
+            ? await deps.planAlbumByTitle({
+                ...ctx,
+                artistName: album.artistName,
+                title: album.title,
+              })
+            : { outcome: 'unknown' }
         if (res.outcome === 'unknown') {
-          return fail("Couldn't find this album's tracklist in Apple Music or Deezer")
+          return fail("Couldn't find this album in Apple Music or Deezer")
         }
         return {
           success: true,

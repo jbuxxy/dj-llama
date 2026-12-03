@@ -18,18 +18,6 @@ vi.mock('@/db/queries/users', async (importOriginal) => ({
   getUserConnections: vi.fn(async () => null),
 }))
 
-vi.mock('@/core/clients/musicbrainz', () => ({
-  runInteractive: <T>(fn: () => T) => fn(),
-  runInBackgroundLane: <T>(fn: () => T) => fn(),
-  createMusicBrainzClient: vi.fn(() => ({
-    getReleaseGroups: vi.fn(async () => [
-      { id: 'rg-dummy', title: 'Dummy', type: 'Album', firstReleaseDate: '1994-08-22' },
-      { id: 'rg-portishead', title: 'Portishead', type: 'Album', firstReleaseDate: '1997-09-29' },
-      { id: 'rg-third', title: 'Third', type: 'Album', firstReleaseDate: '2008-04-28' },
-    ]),
-  })),
-}))
-
 // The artist's releases in the music catalog ('popular' picks from these).
 vi.mock('@/core/catalog/browse', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/core/catalog/browse')>()),
@@ -121,6 +109,7 @@ const mockRecommendation = {
   aiReasoning: null,
   reasons: [],
   dispatchError: null,
+  catalogCheckedAt: null,
   recommendedReleaseGroupId: null,
   recommendedReleaseGroupTitle: null,
   recommendedCoverUrl: null,

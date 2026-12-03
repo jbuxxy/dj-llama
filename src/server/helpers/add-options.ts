@@ -1,6 +1,6 @@
 import { type PopularAlbumCandidate, selectPopularReleaseGroups } from '@/core/albums/popular'
+import type { AlbumRelease } from '@/core/albums/types'
 import { findArtistByName, getArtist as getCatalogArtist } from '@/core/catalog/browse'
-import type { MBReleaseGroup } from '@/core/clients/musicbrainz'
 import { findExactArtistByName, getPopularAlbumsForArtist } from '@/core/clients/spotify'
 import type { TargetAddOptions } from '@/core/targets/types'
 import type { AppDependencies } from '@/server'
@@ -53,7 +53,7 @@ async function spotifyPopularCandidates(
 }
 
 /** An artist's studio albums and EPs from the catalog, shaped like MusicBrainz release groups. */
-async function catalogReleaseGroups(artistName: string): Promise<MBReleaseGroup[]> {
+async function catalogReleaseGroups(artistName: string): Promise<AlbumRelease[]> {
   const found = await findArtistByName(artistName)
   const releases = found ? ((await getCatalogArtist(found.id))?.albums ?? []) : []
   return releases

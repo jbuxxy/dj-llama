@@ -10,7 +10,6 @@ import { artistCreditMatches } from '@/core/catalog/match'
 import { createAppleCatalogProvider } from '@/core/catalog/providers/apple'
 import { createDeezerCatalogProvider } from '@/core/catalog/providers/deezer'
 import { createYoutubeCatalogProvider } from '@/core/catalog/providers/youtube'
-import { createMusicBrainzClient } from '@/core/clients/musicbrainz'
 import { createPlexClient } from '@/core/clients/plex'
 import { createDownloaderTarget } from '@/core/targets/downloader'
 import { errMsg } from '@/core/validation'
@@ -222,11 +221,9 @@ export function createDownloaderService(deps: {
     }
   }
 
-  const mb = createMusicBrainzClient()
   const downloader = createDownloader({
     db: deps.db,
     catalog,
-    mb,
     sourceHealth,
     concurrency: 2,
     async sources() {
@@ -264,7 +261,7 @@ export function createDownloaderService(deps: {
 
   // Album/artist requests and recommendation approvals (core/targets/downloader.ts).
   const target = createDownloaderTarget({
-    planAlbum: (req) => downloader.planAlbum(req),
+    planAlbumByTitle: (req) => downloader.planAlbumByTitle(req),
     async planCatalogAlbum({ catalogAlbumId, artistMbid, requestId, requestedByUserId }) {
       const found = await getCatalogAlbum(catalogAlbumId)
       if (!found) return { outcome: 'unknown' }

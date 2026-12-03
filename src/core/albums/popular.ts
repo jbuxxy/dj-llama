@@ -1,4 +1,4 @@
-import type { MBReleaseGroup } from '@/core/clients/musicbrainz'
+import type { AlbumRelease } from '@/core/albums/types'
 
 export type PopularAlbumCandidate = {
   title: string
@@ -6,7 +6,7 @@ export type PopularAlbumCandidate = {
   popularity: number
 }
 
-export type PopularReleaseGroup = MBReleaseGroup & {
+export type PopularReleaseGroup = AlbumRelease & {
   popularity: number
 }
 
@@ -24,11 +24,11 @@ function normalizeTitle(title: string): string {
 
 export function selectPopularReleaseGroups(
   candidates: PopularAlbumCandidate[],
-  releaseGroups: MBReleaseGroup[],
+  releaseGroups: AlbumRelease[],
   limit = 3,
 ): PopularReleaseGroup[] {
   const albumGroups = releaseGroups.filter((group) => ALBUM_TYPES.has(group.type.toLowerCase()))
-  const groupsByTitle = new Map<string, MBReleaseGroup[]>()
+  const groupsByTitle = new Map<string, AlbumRelease[]>()
 
   for (const group of albumGroups) {
     const normalized = normalizeTitle(group.title)

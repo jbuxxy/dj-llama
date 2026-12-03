@@ -69,16 +69,14 @@ describe('autoApprove()', () => {
 
   it('skips non-pending recommendations', async () => {
     const deps = makeDeps({
-      getRecommendationsByBatch: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: 1,
-            score: 0.9,
-            status: 'rejected',
-            artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
-          },
-        ]),
+      getRecommendationsByBatch: vi.fn().mockResolvedValue([
+        {
+          id: 1,
+          score: 0.9,
+          status: 'rejected',
+          artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
+        },
+      ]),
     })
     const result = await autoApprove(
       1,
@@ -180,16 +178,14 @@ describe('autoApprove()', () => {
           testConnection: vi.fn(),
         },
       ]),
-      getRecommendationsByBatch: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: 1,
-            score: 0.9,
-            status: 'pending',
-            artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
-          },
-        ]),
+      getRecommendationsByBatch: vi.fn().mockResolvedValue([
+        {
+          id: 1,
+          score: 0.9,
+          status: 'pending',
+          artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
+        },
+      ]),
     })
     const result = await autoApprove(
       1,
@@ -241,16 +237,14 @@ describe('autoApprove()', () => {
           testConnection: vi.fn(),
         },
       ]),
-      getRecommendationsByBatch: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: 1,
-            score: 0.9,
-            status: 'pending',
-            artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
-          },
-        ]),
+      getRecommendationsByBatch: vi.fn().mockResolvedValue([
+        {
+          id: 1,
+          score: 0.9,
+          status: 'pending',
+          artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
+        },
+      ]),
     })
     await autoApprove(
       1,
@@ -287,16 +281,14 @@ describe('autoApprove()', () => {
           testConnection: vi.fn(),
         },
       ]),
-      getRecommendationsByBatch: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: 1,
-            score: 0.9,
-            status: 'pending',
-            artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
-          },
-        ]),
+      getRecommendationsByBatch: vi.fn().mockResolvedValue([
+        {
+          id: 1,
+          score: 0.9,
+          status: 'pending',
+          artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'A' },
+        },
+      ]),
     })
     const result = await autoApprove(
       1,
@@ -358,16 +350,14 @@ describe('autoApprove()', () => {
     it('falls back to an unmonitored artist add when the rec has no album', async () => {
       const target = makeAlbumTarget()
       const deps = makeDeps({
-        getRecommendationsByBatch: vi
-          .fn()
-          .mockResolvedValue([
-            {
-              id: 1,
-              score: 0.9,
-              status: 'pending',
-              artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'Artist A' },
-            },
-          ]),
+        getRecommendationsByBatch: vi.fn().mockResolvedValue([
+          {
+            id: 1,
+            score: 0.9,
+            status: 'pending',
+            artist: { musicbrainzId: 'mbid-1', catalogArtistId: null, name: 'Artist A' },
+          },
+        ]),
         getEnabledTargets: vi.fn().mockResolvedValue([target]),
       })
 

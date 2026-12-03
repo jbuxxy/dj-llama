@@ -757,6 +757,13 @@
       "when": 1796269306389,
       "tag": "0107_artist_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1796270143836,
+      "tag": "0108_catalog_checks",
+      "breakpoints": true
     }
   ]
 }

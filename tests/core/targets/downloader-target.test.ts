@@ -4,10 +4,10 @@ import { createDownloaderTarget } from '@/core/targets/downloader'
 
 function deps() {
   return {
-    planAlbum: vi.fn(async (r: { releaseGroupMbid: string }) =>
-      r.releaseGroupMbid === 'owned'
+    planAlbumByTitle: vi.fn(async (r: { title: string }) =>
+      r.title === 'Owned'
         ? { outcome: 'owned' }
-        : { outcome: 'queued', downloadId: Number(r.releaseGroupMbid.replace(/\D/g, '')) || 1 },
+        : { outcome: 'queued', downloadId: Number(r.title.replace(/\D/g, '')) || 1 },
     ),
     planCatalogAlbum: vi.fn(async (r: { catalogAlbumId: string }) => ({
       outcome: 'queued',
@@ -30,16 +30,26 @@ const MBID = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'
 const artist = { mbid: MBID, name: 'Artist' }
 
 describe('downloader request target', () => {
-  it('queues an album request, linked to the request and requester', async () => {
+  it('finds an older album (no catalog id) by artist and title, linked to the request', async () => {
     const d = deps()
     const res = await createDownloaderTarget(d).addAlbum?.(
-      { artistMbid: 'a1', artistName: 'Artist', releaseGroupMbid: 'rg7' },
+      { artistMbid: 'a1', artistName: 'Artist', releaseGroupMbid: 'rg', title: 'Album 7' },
       { requestId: 5, userId: 2 },
     )
     expect(res).toMatchObject({ success: true, externalId: 7 })
-    expect(d.planAlbum).toHaveBeenCalledWith(
-      expect.objectContaining({ releaseGroupMbid: 'rg7', requestId: 5, requestedByUserId: 2 }),
+    expect(d.planAlbumByTitle).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Album 7', requestId: 5, requestedByUserId: 2 }),
     )
+  })
+
+  it('fails an album with neither a catalog id nor a title', async () => {
+    const d = deps()
+    const res = await createDownloaderTarget(d).addAlbum?.(
+      { artistMbid: 'a1', artistName: 'Artist', releaseGroupMbid: 'rg7' },
+      {},
+    )
+    expect(res?.success).toBe(false)
+    expect(d.planAlbumByTitle).not.toHaveBeenCalled()
   })
 
   it('queues an album found in Search by its catalog id', async () => {
@@ -52,23 +62,22 @@ describe('downloader request target', () => {
     expect(d.planCatalogAlbum).toHaveBeenCalledWith(
       expect.objectContaining({ catalogAlbumId: 'apple:9', requestId: 5 }),
     )
-    expect(d.planAlbum).not.toHaveBeenCalled()
+    expect(d.planAlbumByTitle).not.toHaveBeenCalled()
   })
 
   it('maps artist monitor options: none / selected / all / new', async () => {
     const d = deps()
     const t = createDownloaderTarget(d)
     await t.addArtist?.(artist, { monitorOption: 'none' })
-    expect(d.planAlbum).not.toHaveBeenCalled()
+    expect(d.planAlbumByTitle).not.toHaveBeenCalled()
 
-    await t.addArtist?.(artist, { monitorOption: 'selected', selectedAlbumIds: ['rg3'] })
-    expect(d.planAlbum).toHaveBeenCalledTimes(1)
+    await t.addArtist?.(artist, { monitorOption: 'selected', selectedAlbumIds: ['apple:3'] })
+    expect(d.planCatalogAlbum).toHaveBeenCalledTimes(1)
 
     // The whole discography comes from Apple Music.
     await t.addArtist?.(artist, { monitorOption: 'all' })
     expect(d.studioAlbums).toHaveBeenCalledWith(artist)
-    expect(d.planCatalogAlbum).toHaveBeenCalledTimes(2)
-    expect(d.planAlbum).toHaveBeenCalledTimes(1)
+    expect(d.planCatalogAlbum).toHaveBeenCalledTimes(3)
 
     const followed = await t.addArtist?.(artist, { monitorOption: 'new', userId: 4 })
     expect(d.follow).toHaveBeenCalledWith(artist, 4)

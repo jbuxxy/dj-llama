@@ -13,7 +13,7 @@ import {
   sonicDistances,
 } from './core/audio/plex-sonic'
 import { syncPlexServerUsers } from './core/auth/plex-user-sync'
-import { findArtistByName, getArtist as getCatalogArtist } from './core/catalog/browse'
+import { findAlbum, findArtistByName, getArtist as getCatalogArtist } from './core/catalog/browse'
 import { setCatalogCacheStore } from './core/catalog/cache'
 import { getPlaylistTracks as getAppleMusicPlaylistTracks } from './core/clients/apple-music'
 import { createDeezerClient } from './core/clients/deezer'
@@ -48,6 +48,7 @@ import { createSyncOrchestrator, type SyncOrchestrator } from './core/library/sy
 import { markShuttingDown } from './core/lifecycle'
 import { backfillPlexHistory } from './core/listening/history-backfill'
 import { updateUserOutcomes } from './core/listening/outcomes'
+import { convertCatalogIds } from './core/migrate/catalog-ids'
 import { dispatch, logDispatchFailures } from './core/notifications'
 import { CronScheduler } from './core/ops/cron-scheduler'
 import { isMaintenance, setMaintenance } from './core/ops/maintenance'
@@ -2415,6 +2416,29 @@ const server = serve({ fetch: app.fetch, port })
     void runArtistImageBackfillTick().catch((err) =>
       console.error('[boot] initial artist image backfill failed:', err),
     )
+
+    // Older MusicBrainz-keyed requests, picks, follows and artists move onto
+    // catalog ids a batch at a time (core/migrate/catalog-ids.ts); once none
+    // are left each run is a few cheap queries.
+    let catalogIdsRunning = false
+    const runCatalogIdsTick = async () => {
+      if (catalogIdsRunning || isMaintenance()) return
+      catalogIdsRunning = true
+      try {
+        const r = await convertCatalogIds(db, { findAlbum, findArtistByName })
+        if (r.looked > 0) {
+          console.log(
+            `[catalog-ids] looked up ${r.looked}: ${r.requests} requests, ${r.recommendations} picks, ${r.follows} follows, ${r.artists} artists now on catalog ids`,
+          )
+        }
+      } catch (err) {
+        console.warn('[catalog-ids] run failed:', errMsg(err))
+      } finally {
+        catalogIdsRunning = false
+      }
+    }
+    scheduler.schedule('catalog-ids', '*/10 * * * *', runCatalogIdsTick)
+    setTimeout(() => void runCatalogIdsTick(), 60_000).unref?.()
 
     // Mirrors Plex's server-sharing list into DJ Llama accounts (add/remove
     // automatically) -- same 6h cadence as the library maintenance jobs, plus

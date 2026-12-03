@@ -36,7 +36,7 @@ import {
   sourceCanSatisfy,
   tierRank,
 } from './quality'
-import { type RequestAlbumDeps, resolveRequestedAlbum } from './request-album'
+import { pickRequestedAlbum } from './request-album'
 import {
   candidateKey,
   cleanWorkRoot,
@@ -62,7 +62,6 @@ export type DownloaderDeps = {
   db: Database
   catalog: Catalog
   /** MusicBrainz lookups for album requests (release group -> barcodes/tracklist). */
-  mb?: RequestAlbumDeps['mb']
   /** In priority order (Deezer -> Soulseek -> YouTube by default). */
   sources: () => Promise<AcquireSource[]>
   range: () => Promise<QualityRange>
@@ -277,25 +276,22 @@ export function createDownloader(deps: DownloaderDeps) {
   }
 
   /**
-   * Queue a whole album named by its MusicBrainz release group (album
-   * requests, recommendation approvals, followed artists' new releases).
+   * Queue an album named only by artist and title (requests and picks from
+   * before catalog ids): found in the catalog, then queued like any other.
    */
-  async function planAlbum(req: {
+  async function planAlbumByTitle(req: {
     artistName: string
+    title: string
     artistMbid?: string
-    releaseGroupMbid: string
-    title?: string
     requestId?: number | null
     requestedByUserId?: number | null
-  }): Promise<{
-    outcome: 'owned' | 'queued' | 'already-queued' | 'unknown'
-    downloadId?: number
-    albumTitle?: string
-  }> {
-    if (!deps.mb) throw new Error('planAlbum: no MusicBrainz client configured')
-    const planned = await resolveRequestedAlbum({ catalog: deps.catalog, mb: deps.mb, log }, req)
-    if (!planned) return { outcome: 'unknown' }
-    return queueAlbum({ ...planned, artistName: req.artistName }, req)
+  }) {
+    const found = pickRequestedAlbum(await deps.catalog.searchAlbum(req.artistName, req.title), {
+      artistName: req.artistName,
+      title: req.title,
+    })
+    if (!found) return { outcome: 'unknown' as const }
+    return planCatalogAlbum(found, req)
   }
 
   /**
@@ -899,7 +895,7 @@ export function createDownloader(deps: DownloaderDeps) {
 
   return {
     planMissingSong,
-    planAlbum,
+    planAlbumByTitle,
     planCatalogAlbum,
     planUpgrade,
 

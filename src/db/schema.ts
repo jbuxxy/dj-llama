@@ -358,6 +358,9 @@ export const recommendations = pgTable(
     // hold a MusicBrainz release group (covers then come from the Cover Art
     // Archive).
     recommendedCoverUrl: text('recommended_cover_url'),
+    // When an older MusicBrainz album pick was last looked up in the catalog
+    // (core/migrate/catalog-ids.ts); set whether or not it matched.
+    catalogCheckedAt: timestamp('catalog_checked_at', { withTimezone: true }),
     targetActions: jsonb('target_actions').$type<Record<string, unknown>>(),
     rejectionReason: text('rejection_reason'),
     rejectionReasonText: text('rejection_reason_text'),
@@ -459,6 +462,9 @@ export const requests = pgTable(
     // that came from MusicBrainz-keyed places (Discover picks).
     catalogArtistId: text('catalog_artist_id'),
     catalogAlbumId: text('catalog_album_id'),
+    // When an older MusicBrainz album request was last looked up in the
+    // catalog (core/migrate/catalog-ids.ts); set whether or not it matched.
+    catalogCheckedAt: timestamp('catalog_checked_at', { withTimezone: true }),
   },
   (table) => ({
     requestedByCreatedIdx: index('requests_requested_by_created_idx').on(
@@ -1367,6 +1373,11 @@ export const followedArtists = pgTable(
     userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     followedAt: timestamp('followed_at', { withTimezone: true }).defaultNow().notNull(),
     lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+    // Off: a new release becomes a request waiting for an admin's OK instead
+    // of downloading on its own (follows imported from Lidarr start off).
+    autoDownload: boolean('auto_download').notNull().default(true),
+    // When the follow's catalog id was last looked up (core/migrate/catalog-ids.ts).
+    catalogCheckedAt: timestamp('catalog_checked_at', { withTimezone: true }),
   },
   (table) => ({
     artistIdx: uniqueIndex('followed_artists_key_idx').on(table.artistKey),

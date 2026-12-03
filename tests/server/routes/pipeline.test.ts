@@ -7,7 +7,6 @@ import { createSession } from '@/core/sessions'
 const mocks = vi.hoisted(() => ({
   audiodbClient: { getArtistImages: vi.fn(), searchArtistByName: vi.fn() },
   fanartClient: { getArtistImages: vi.fn() },
-  musicBrainzClient: { lookupArtist: vi.fn(), searchArtist: vi.fn() },
   musicinfoClient: { lookupArtistImages: vi.fn() },
   fetchArtistImage: vi.fn(),
   upsertArtist: vi.fn(),
@@ -20,12 +19,6 @@ vi.mock('@/core/clients/audiodb', async (importOriginal) => {
 
 vi.mock('@/core/clients/fanart', () => ({
   createFanartClient: vi.fn(() => mocks.fanartClient),
-}))
-
-vi.mock('@/core/clients/musicbrainz', () => ({
-  runInteractive: <T>(fn: () => T) => fn(),
-  runInBackgroundLane: <T>(fn: () => T) => fn(),
-  createMusicBrainzClient: vi.fn(() => mocks.musicBrainzClient),
 }))
 
 vi.mock('@/core/clients/musicinfo', () => ({
@@ -375,7 +368,6 @@ describe('POST /api/v1/pipeline/rescan', () => {
 
   beforeEach(() => {
     mocks.fetchArtistImage.mockReset()
-    mocks.musicBrainzClient.lookupArtist.mockReset()
     mocks.upsertArtist.mockReset()
   })
 
@@ -473,16 +465,11 @@ describe('POST /api/v1/pipeline/rescan', () => {
     expect(third.status).toBe(429)
   })
 
-  it('uses the configured image fallback chain without asking MusicBrainz', async () => {
+  it('uses the configured image fallback chain', async () => {
     mocks.fetchArtistImage.mockResolvedValue({
       url: 'https://images.example.test/artist.jpg',
       logoUrl: 'https://images.example.test/logo.png',
       failed: false,
-    })
-    mocks.musicBrainzClient.lookupArtist.mockResolvedValue({
-      id: mbid,
-      name: 'Fallback Artist',
-      disambiguation: 'Berlin electronic duo',
     })
     mocks.upsertArtist.mockResolvedValue({})
 
@@ -513,17 +500,11 @@ describe('POST /api/v1/pipeline/rescan', () => {
         logoUrl: 'https://images.example.test/logo.png',
       }),
     )
-    expect(mocks.musicBrainzClient.lookupArtist).not.toHaveBeenCalled()
     expect(await res.json()).toEqual({ attempted: 1, updated: 1, failed: 0, total: 1 })
   })
 
   it('negative-caches a complete image miss', async () => {
     mocks.fetchArtistImage.mockResolvedValue({ failed: true })
-    mocks.musicBrainzClient.lookupArtist.mockResolvedValue({
-      id: mbid,
-      name: 'Missing Image',
-      disambiguation: 'Canadian post-rock band',
-    })
     mocks.upsertArtist.mockResolvedValue({})
 
     const app = createApp(
