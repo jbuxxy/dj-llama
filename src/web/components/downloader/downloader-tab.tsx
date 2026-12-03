@@ -19,6 +19,7 @@ import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Segmented } from '../ui/segmented'
+import { FollowedArtists } from './followed-artists'
 import { QualitySlider, type QualityValue, TIERS } from './quality-slider'
 
 type SourceId = 'deezer' | 'soulseek' | 'usenet' | 'youtube'
@@ -477,10 +478,12 @@ export function DownloaderTab({
 
       <DownloadsList />
 
+      <FollowedArtists />
+
       <CollapsibleCard
         defaultCollapsed
         title="Import from Lidarr"
-        subtitle="Bring over what Lidarr was waiting for: wanted albums download here, monitored artists are followed (each new release asks first). Nothing from Lidarr is kept."
+        subtitle="Bring over what Lidarr was waiting for: missing albums download here, and monitored artists are followed with new releases off (change any of them under Followed Artists). Nothing from Lidarr is kept."
       >
         <LidarrImport mode="settings" />
       </CollapsibleCard>

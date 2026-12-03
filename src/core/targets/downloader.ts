@@ -34,7 +34,11 @@ export type DownloaderTargetDeps = {
   }) => Promise<{ outcome: string; downloadId?: number; albumTitle?: string }>
   /** Studio albums and EPs of an artist from Apple Music (its singles when it has neither). */
   studioAlbums: (artist: ArtistRef) => Promise<Array<{ catalogAlbumId: string; title: string }>>
-  follow: (artist: ArtistRef, userId?: number, opts?: { autoDownload: boolean }) => Promise<void>
+  follow: (
+    artist: ArtistRef,
+    userId?: number,
+    opts?: { newReleases: 'auto' | 'ask' | 'off' },
+  ) => Promise<void>
   unfollow: (key: string) => Promise<void>
   /**
    * A request was cancelled: stop its download(s). Anything another open
@@ -125,7 +129,9 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
         const mode = options?.monitorOption ?? 'none'
         const key = artist.mbid || artist.catalogId || artist.name
         if (mode === 'new' || mode === 'new_ask') {
-          await deps.follow(artist, options?.userId, { autoDownload: mode === 'new' })
+          await deps.follow(artist, options?.userId, {
+            newReleases: mode === 'new' ? 'auto' : 'ask',
+          })
           return {
             success: true,
             targetType: 'downloader',

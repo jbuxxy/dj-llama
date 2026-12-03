@@ -7,9 +7,12 @@ import {
   cancelDownload,
   canUserSeeDownload,
   type DownloadStatus,
+  deleteFollow,
   getDownload,
   listActivity,
   listDownloads,
+  listFollows,
+  setFollowMode,
   updateDownload,
 } from '@/db/queries/downloads'
 import type { AppDependencies } from '@/server'
@@ -133,6 +136,31 @@ export function downloadsRoutes(deps: AppDependencies) {
       )
     await cancelDownload(deps.db, id)
     return c.body(null, 204)
+  })
+
+  // Followed artists, and what each one's new releases do (admin-only:
+  // follows are server-wide). 'auto' downloads, 'ask' waits for an OK, 'off'
+  // does nothing.
+  router.get('/api/v1/follows', guard, async (c) => c.json({ follows: await listFollows(deps.db) }))
+
+  router.patch(
+    '/api/v1/follows/:id',
+    guard,
+    zParam(idParam),
+    zJson(z.object({ newReleases: z.enum(['auto', 'ask', 'off']) })),
+    async (c) => {
+      const ok = await setFollowMode(
+        deps.db,
+        c.req.valid('param').id,
+        c.req.valid('json').newReleases,
+      )
+      return ok ? c.body(null, 204) : apiError(c, 404, 'Not following that artist')
+    },
+  )
+
+  router.delete('/api/v1/follows/:id', guard, zParam(idParam), async (c) => {
+    const ok = await deleteFollow(deps.db, c.req.valid('param').id)
+    return ok ? c.body(null, 204) : apiError(c, 404, 'Not following that artist')
   })
 
   router.get('/api/v1/downloads/sources/health', guard, async (c) => {

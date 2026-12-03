@@ -764,6 +764,13 @@
       "when": 1796270143836,
       "tag": "0108_catalog_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1796275239423,
+      "tag": "0109_follow_modes",
+      "breakpoints": true
     }
   ]
 }

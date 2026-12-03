@@ -127,7 +127,7 @@ export function migrateRoutes(deps: AppDependencies) {
         })
       },
       follow: (artist) =>
-        followArtist(deps.db, { name: artist.name }, auth.userId, { autoDownload: false }),
+        followArtist(deps.db, { name: artist.name }, auth.userId, { newReleases: 'off' }),
       onProgress: (message, current, total) => activity.update({ message, current, total }),
     }
     void runLidarrImport(reader, importDeps, { limit })

@@ -17,7 +17,8 @@ import { Input } from './ui/input'
 /**
  * Moving from Lidarr: what it was waiting for becomes DJ Llama's own records.
  * Wanted albums are requested (downloaded by the built-in downloader) and
- * monitored artists are followed, each new release asking first. The URL
+ * monitored artists are followed with new releases off (no downloads, no
+ * questions) until changed under Followed Artists. The URL
  * and key are only used for this; nothing from Lidarr is kept.
  *
  * mode 'setup': check only; the wizard runs the import once setup finishes
@@ -120,7 +121,8 @@ export function LidarrImport({
           </li>
           <li>
             <strong>{preview.monitoredArtists}</strong> monitored artist
-            {preview.monitoredArtists === 1 ? '' : 's'} to follow; their new releases ask you first
+            {preview.monitoredArtists === 1 ? '' : 's'} to follow, with new releases off (turn any
+            on later under Settings &gt; Downloader)
           </li>
           {mode === 'setup' && (
             <li className="text-muted">
@@ -136,7 +138,7 @@ export function LidarrImport({
       {confirming && preview && (
         <ConfirmDialog
           title={`Import ${preview.toFetch} albums and ${preview.monitoredArtists} artists?`}
-          message="Each album is looked up in the music catalog and downloaded; songs you already have are skipped. Followed artists never download on their own: each new release waits for your OK."
+          message="Each album is looked up in the music catalog and downloaded; songs you already have are skipped. Followed artists start with new releases off, so nothing else downloads until you turn an artist on."
           confirmLabel="Import"
           onConfirm={runImport}
           onCancel={() => setConfirming(false)}

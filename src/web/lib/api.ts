@@ -858,6 +858,20 @@ export const retryRequest = (id: number) =>
 export const retryFailedRequests = () =>
   fetchApi<{ retrying: number }>('/requests/retry-failed', { method: 'POST' })
 
+// Followed artists: what each one's new releases do.
+export type NewReleaseMode = 'auto' | 'ask' | 'off'
+export type FollowedArtist = {
+  id: number
+  artistName: string
+  newReleases: NewReleaseMode
+  followedAt: string
+  lastCheckedAt: string | null
+}
+export const listFollows = () => fetchApi<{ follows: FollowedArtist[] }>('/follows')
+export const setFollowMode = (id: number, newReleases: NewReleaseMode) =>
+  fetchApi<void>(`/follows/${id}`, { method: 'PATCH', body: JSON.stringify({ newReleases }) })
+export const unfollowArtist = (id: number) => fetchApi<void>(`/follows/${id}`, { method: 'DELETE' })
+
 // Moving from Lidarr: the URL and key are sent per call and never stored.
 export type LidarrConnection = { url: string; apiKey: string; limit?: number }
 export type LidarrImportPreview = {

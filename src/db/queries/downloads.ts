@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import type { Database } from '@/db'
-import { downloads, followedArtists, libraryTracks } from '@/db/schema'
+import { downloads, followedArtists, libraryTracks, type NewReleaseMode } from '@/db/schema'
 
 export type DownloadRow = typeof downloads.$inferSelect
 export type DownloadStatus =
@@ -385,29 +385,64 @@ export const followKey = (artist: { mbid?: string; catalogId?: string; name: str
   artist.mbid || artist.catalogId || `name:${artist.name.toLowerCase()}`
 
 /**
- * Follow an artist for new releases. autoDownload false: each new release
- * becomes a request waiting for an admin's OK. Following an artist already
- * followed only ever turns auto-download on, never off.
+ * Follow an artist for new releases (see NewReleaseMode). Following an
+ * artist already followed sets the chosen mode, except that an import
+ * ('off') never overrides a choice made by hand.
  */
 export async function followArtist(
   db: Database,
   artist: { mbid?: string; catalogId?: string; name: string },
   userId?: number,
-  opts: { autoDownload: boolean } = { autoDownload: true },
+  opts: { newReleases: NewReleaseMode } = { newReleases: 'auto' },
 ): Promise<void> {
   const insert = db.insert(followedArtists).values({
     artistMbid: artist.mbid || null,
     artistKey: followKey(artist),
     artistName: artist.name,
     userId,
-    autoDownload: opts.autoDownload,
+    newReleases: opts.newReleases,
   })
-  await (opts.autoDownload
-    ? insert.onConflictDoUpdate({
+  await (opts.newReleases === 'off'
+    ? insert.onConflictDoNothing({ target: followedArtists.artistKey })
+    : insert.onConflictDoUpdate({
         target: followedArtists.artistKey,
-        set: { autoDownload: true },
-      })
-    : insert.onConflictDoNothing({ target: followedArtists.artistKey }))
+        set: { newReleases: opts.newReleases },
+      }))
+}
+
+/** Every follow, by name, for Settings. */
+export async function listFollows(db: Database) {
+  return db
+    .select({
+      id: followedArtists.id,
+      artistName: followedArtists.artistName,
+      newReleases: followedArtists.newReleases,
+      followedAt: followedArtists.followedAt,
+      lastCheckedAt: followedArtists.lastCheckedAt,
+    })
+    .from(followedArtists)
+    .orderBy(sql`lower(${followedArtists.artistName})`)
+}
+
+export async function setFollowMode(
+  db: Database,
+  id: number,
+  newReleases: NewReleaseMode,
+): Promise<boolean> {
+  const rows = await db
+    .update(followedArtists)
+    .set({ newReleases })
+    .where(eq(followedArtists.id, id))
+    .returning({ id: followedArtists.id })
+  return rows.length > 0
+}
+
+export async function deleteFollow(db: Database, id: number): Promise<boolean> {
+  const rows = await db
+    .delete(followedArtists)
+    .where(eq(followedArtists.id, id))
+    .returning({ id: followedArtists.id })
+  return rows.length > 0
 }
 
 export async function unfollowArtist(db: Database, key: string): Promise<void> {
