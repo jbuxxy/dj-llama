@@ -742,9 +742,17 @@ async function runLibraryWebhookRefresh(): Promise<void> {
           db,
           imports.map((p) => p.id),
         )
-        for (const p of imports.filter((p) => withMissing.has(p.id))) {
+        // Each download import fires this webhook, so a playlist re-runs here at
+        // most every 30 minutes, and (like the downloader's own re-syncs) doesn't
+        // pause downloads: re-running every import on every webhook kept the
+        // downloader held almost continuously.
+        const recent = Date.now() - WEBHOOK_RESYNC_GAP_MS
+        for (const p of imports.filter(
+          (p) =>
+            withMissing.has(p.id) && !(p.lastGeneratedAt && p.lastGeneratedAt.getTime() > recent),
+        )) {
           try {
-            await executePlaylistGeneration(p.id)
+            await executePlaylistGeneration(p.id, undefined, { resync: true })
           } catch (err) {
             console.error(`[library-webhook] Re-sync failed for playlist ${p.id}:`, err)
           }
@@ -1548,6 +1556,7 @@ let playlistQueueDepth = 0
 // re-syncs don't: they're already paced, and holding during them starved the
 // downloader (each import queued re-syncs, which paused the next import).
 let downloadHoldDepth = 0
+const WEBHOOK_RESYNC_GAP_MS = 30 * 60_000
 
 function executePlaylistGeneration(
   playlistId: number,
