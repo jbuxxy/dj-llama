@@ -347,7 +347,7 @@ export function DownloaderTab({
                     id={panelId}
                     className="border-t border-border px-3 py-3 divide-y divide-border"
                   >
-                    <Row label="slskd URL" help="e.g. http://piavpn:5030">
+                    <Row label="slskd URL" help="e.g. http://slskd:5030">
                       <Input
                         value={slskdUrl}
                         onChange={(e) => setSlskdUrl(e.target.value)}
