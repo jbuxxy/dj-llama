@@ -2425,7 +2425,7 @@ const server = serve({ fetch: app.fetch, port })
       if (catalogIdsRunning || isMaintenance()) return
       catalogIdsRunning = true
       try {
-        const r = await convertCatalogIds(db, { findAlbum, findArtistByName })
+        const r = await convertCatalogIds(db, { findAlbum, findArtistByName }, 150)
         if (r.looked > 0) {
           console.log(
             `[catalog-ids] looked up ${r.looked}: ${r.requests} requests, ${r.recommendations} picks, ${r.follows} follows, ${r.artists} artists now on catalog ids`,
@@ -2437,7 +2437,7 @@ const server = serve({ fetch: app.fetch, port })
         catalogIdsRunning = false
       }
     }
-    scheduler.schedule('catalog-ids', '*/10 * * * *', runCatalogIdsTick)
+    scheduler.schedule('catalog-ids', '*/5 * * * *', runCatalogIdsTick)
     setTimeout(() => void runCatalogIdsTick(), 60_000).unref?.()
 
     // Mirrors Plex's server-sharing list into DJ Llama accounts (add/remove
