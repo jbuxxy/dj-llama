@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { Disc3, Radio } from 'lucide-react'
+import { BellRing, Disc3, Radio } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { getRequestArtistDetail } from '../lib/api'
 import { Button } from './ui/button'
 
-export type DiscographyScope = 'all' | 'new'
+/** Everything now, new releases downloaded automatically, or new releases that each ask first. */
+export type DiscographyScope = 'all' | 'new' | 'new_ask'
 
 type Props = {
   /** Catalog id ("apple:123") or MusicBrainz artist id. */
@@ -101,9 +102,16 @@ export function DiscographyDialog({
     },
     {
       value: 'new',
-      label: 'New releases only',
+      label: 'New releases, automatically',
       detail: 'Nothing now. Each new album or EP is downloaded the day it comes out.',
       icon: Radio,
+    },
+    {
+      value: 'new_ask',
+      label: 'New releases, ask me first',
+      detail:
+        'Nothing now. Each new album or EP waits on the Requests page until an admin says yes.',
+      icon: BellRing,
     },
   ]
 

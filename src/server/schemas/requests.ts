@@ -40,8 +40,9 @@ export const createRequestSchema = z
       .max(24 * 3600 * 1000)
       .optional(),
     coverUrl: z.string().url().max(2000).optional(),
-    // kind = 'artist': the whole discography ('all') or new releases only ('new').
-    monitorOption: z.enum(['all', 'new']).optional(),
+    // kind = 'artist': the whole discography ('all'), new releases downloaded
+    // automatically ('new'), or new releases that each ask first ('new_ask').
+    monitorOption: z.enum(['all', 'new', 'new_ask']).optional(),
     // An admin's own discography/follow is fetched right away only once confirmed.
     confirmed: z.boolean().optional(),
   })

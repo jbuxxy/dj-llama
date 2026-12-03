@@ -725,7 +725,10 @@ export function Dashboard() {
     }
   }
 
-  async function handleApproveWholeDiscography(recId: number, scope: 'all' | 'new' = 'all') {
+  async function handleApproveWholeDiscography(
+    recId: number,
+    scope: 'all' | 'new' | 'new_ask' = 'all',
+  ) {
     setActedIds((prev) => new Set([...prev, recId]))
     try {
       const res = await approveRecommendation(recId, {

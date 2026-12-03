@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { AiModelField } from '../components/ai-model-field'
 import { Field } from '../components/field'
+import { LidarrImport } from '../components/lidarr-import'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Select } from '../components/ui/select'
-import { ApiError, completeSetup } from '../lib/api'
+import { ApiError, completeSetup, type LidarrConnection, startLidarrImport } from '../lib/api'
 
 type FormState = {
   ai: { provider: string; model: string; apiKey: string; baseUrl: string }
@@ -57,7 +58,14 @@ function StepIndicator({ current, total }: { current: number; total: number }) {
   )
 }
 
-function StepDownloads({ onContinue }: { onContinue: () => void }) {
+function StepDownloads({
+  onContinue,
+  onLidarr,
+}: {
+  onContinue: () => void
+  onLidarr: (conn: LidarrConnection | null) => void
+}) {
+  const [fromLidarr, setFromLidarr] = useState(false)
   return (
     <div className="space-y-4">
       <div>
@@ -67,6 +75,19 @@ function StepDownloads({ onContinue }: { onContinue: () => void }) {
           (Deezer, Soulseek, Usenet, YouTube) and your music folder in Settings &gt; Downloader.
         </p>
       </div>
+      <label className="flex items-center gap-2 text-sm text-text cursor-pointer">
+        <input
+          type="checkbox"
+          checked={fromLidarr}
+          onChange={(e) => {
+            setFromLidarr(e.target.checked)
+            if (!e.target.checked) onLidarr(null)
+          }}
+          className="rounded border-border"
+        />
+        Coming from Lidarr? Bring over what it was waiting for
+      </label>
+      {fromLidarr && <LidarrImport mode="setup" onReady={onLidarr} />}
       <Button onClick={onContinue} className="w-full">
         Continue
       </Button>
@@ -202,15 +223,18 @@ function StepAi({
 
 function StepDone({
   form,
+  fromLidarr,
   onStart,
   starting,
 }: {
   form: FormState
+  fromLidarr: boolean
   onStart: () => void
   starting: boolean
 }) {
   const rows: { label: string; value: string }[] = [
     { label: 'Downloads', value: 'Built-in downloader' },
+    ...(fromLidarr ? [{ label: 'From Lidarr', value: 'Wanted albums and artists' }] : []),
   ]
   rows.push({
     label: 'AI Provider',
@@ -253,6 +277,8 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
   const [step, setStep] = useState(1)
   const [form, setForm] = useState<FormState>(DEFAULT_FORM)
   const [starting, setStarting] = useState(false)
+  // A checked Lidarr connection: imported once setup is done.
+  const [lidarr, setLidarr] = useState<LidarrConnection | null>(null)
 
   async function handleStart() {
     setStarting(true)
@@ -268,6 +294,13 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
     }
     try {
       await completeSetup(config)
+      if (lidarr) {
+        await startLidarrImport(lidarr).catch(() =>
+          toast.error(
+            "Setup is done, but the Lidarr import didn't start. Try it in Settings > Downloader.",
+          ),
+        )
+      }
       onComplete()
     } catch (err) {
       // Surface the backend's reason (missing field, validation, conflict)
@@ -298,7 +331,12 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
         <StepIndicator current={step} total={DONE_STEP} />
 
         <div className="rounded-lg border border-border bg-surface p-6">
-          {step === 1 && <StepDownloads onContinue={() => setStep(AI_STEP)} />}
+          {step === 1 && (
+            <StepDownloads
+              onContinue={() => setStep(AI_STEP)}
+              onLidarr={(conn) => setLidarr(conn)}
+            />
+          )}
           {step === AI_STEP && (
             <StepAi
               form={form.ai}
@@ -310,7 +348,9 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
               }}
             />
           )}
-          {step === DONE_STEP && <StepDone form={form} onStart={handleStart} starting={starting} />}
+          {step === DONE_STEP && (
+            <StepDone form={form} fromLidarr={!!lidarr} onStart={handleStart} starting={starting} />
+          )}
         </div>
 
         {step > 1 && step < DONE_STEP && (

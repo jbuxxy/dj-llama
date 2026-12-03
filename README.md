@@ -61,10 +61,10 @@ Your data stays on your server: one container, an embedded database by default, 
 - **Previews** from Spotify, YouTube, Apple Music, and Deezer on every card.
 
 **Library and requests**
-- **Built-in downloader.** Missing songs, album requests and approved recommendations are fetched directly from Deezer, Soulseek (slskd), Usenet (Prowlarr + SABnzbd) or YouTube. Members' requests, Discover approvals and playlist downloads wait for an admin unless the admin marks them Auto-Approve; whole discographies and new-release follows always need an admin's confirmed OK. A missing song brings the album it first appeared on, or just the single when that's all there is; an artist approval brings their albums, or follows them and fetches each new release the day it's out. Every file is checked (real quality, length, full decode, and "lossless" files that are really MP3s), tagged with MusicBrainz ids, filed with your existing folder layout and scanned into Plex, and duplicates of songs you already own are never downloaded.
+- **Built-in downloader.** Missing songs, album requests and approved recommendations are fetched directly from Deezer, Soulseek (slskd), Usenet (Prowlarr + SABnzbd) or YouTube. Members' requests, Discover approvals and playlist downloads wait for an admin unless the admin marks them Auto-Approve; whole discographies and new-release follows always need an admin's confirmed OK. A missing song brings the album it first appeared on, or just the single when that's all there is; an artist approval brings their albums, or follows them: each new release is fetched the day it's out, or waits for your OK if you chose "ask me first". Every file is checked (real quality, length, full decode, and "lossless" files that are really MP3s), tagged, filed with your existing folder layout and scanned into Plex, and duplicates of songs you already own are never downloaded.
 - **Quality you choose.** A three-handle slider sets the minimum, preferred and maximum quality (Standard, High, Lossless, Hi-Res); each song is fetched as close to preferred as any source allows, never below the minimum, and songs below preferred are upgraded automatically when a better copy turns up.
 - **Failures fix themselves.** Rejected copies are never retried, incomplete albums fetch their missing songs as singles, a broken source (expired login, unreachable server) is set aside while the others keep working, and anything not available yet is checked again automatically. The Requests page shows what's in progress, waiting, done or needs you, in plain words.
-- **Search and request** any artist or album from MusicBrainz, and track it until it lands.
+- **Search and request** any artist, album or song from the Apple Music catalog, and track it until it lands.
 - **Library page.** Every artist and album you own, A-Z, with what was recently added and the quality of downloaded songs.
 - **Identify song.** Tap the mic, let it hear what's playing, and DJ Llama (via Shazam) finds the track and offers to request the album.
 - **Library sync and health.** Your music folder itself is the record of what you own (read from the files' tags, re-read only when a file changes); Plex syncs per user. Health checks cover downloads that gave up and "lossless" files that are really MP3s, each with a one-click fix.
@@ -115,7 +115,7 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 
 **Downloads** need your music library mounted into the container (read-write) and a scratch folder for downloads in progress; uncomment the `/music` and `/downloads` lines in the compose file, then pick sources under Settings > Downloader.
 
-**Coming from a Lidarr setup?** Lidarr is no longer used. Mount your music folder as above and turn on the sources you want. The first library scan reads every file once (roughly 15 files a second). Requests Lidarr never finished show up on the Requests page with a **Hand to Downloader** button.
+**Coming from Lidarr?** Tick *Coming from Lidarr?* in the setup wizard, or use **Settings → Downloader → Import from Lidarr** on an existing install. DJ Llama reads Lidarr once: its wanted albums become requests the built-in downloader fetches, and its monitored artists become follows that ask before downloading each new release. Nothing from Lidarr is kept (no URL, key or Lidarr ids), and older MusicBrainz-keyed picks and requests are moved onto Apple Music catalog ids in the background. Mount your music folder as above; the first library scan reads every file once (roughly 15 files a second). Requests an older install sent to Lidarr show up on the Requests page with a **Hand to Downloader** button.
 
 **Build from source** instead of pulling the image: add `-f docker-compose.dev.yml` to either command above, plus `--build`.
 
@@ -143,7 +143,6 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 | --- | --- | --- |
 | **ListenBrainz** | Similar tracks | None; always on |
 | **YouTube Music** | Similar tracks (song radio) | None; always on |
-| **MusicBrainz** | Resolving artists and albums | None |
 | **Wikidata** | Artist bios and external links | None |
 | **Fanart.tv / TheAudioDB** | Artist images | Optional, admin-configured |
 | **Shazam** | Identify song | None |
@@ -154,7 +153,7 @@ To move an embedded install to PostgreSQL later, use **Settings → Administrati
 1. **Collect** what you own (your music folder).
 2. **Analyze** your Plex listening history into a taste profile.
 3. **Discover** candidates from the AI, ListenBrainz, YouTube Music, and your own library.
-4. **Resolve** each one against MusicBrainz, with images and genre-aware disambiguation.
+4. **Resolve** each one against the Apple Music catalog, with images and genre-aware disambiguation.
 5. **Score** with the weighted formula, tuned by your past decisions.
 6. **Filter** out what you already own, artists you rejected recently, and low scores.
 7. **Store** the batch for review.

@@ -759,7 +759,7 @@ export function DiscoverPage() {
   )
 
   const handleApproveWholeDiscography = useCallback(
-    async (id: number, prevStatus = 'pending', scope: 'all' | 'new' = 'all') => {
+    async (id: number, prevStatus = 'pending', scope: 'all' | 'new' | 'new_ask' = 'all') => {
       setActingIds((prev) => new Set([...prev, id]))
       const rollback = optimisticallyMarkApproved(id)
       try {

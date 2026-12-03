@@ -10,6 +10,7 @@ import type { DestinationTarget, TargetAddOptions, TargetResult } from './types'
 //   selected  -> those albums (also what "popular" resolves to)
 //   all       -> every studio album and EP
 //   new       -> follow the artist; releases after today are fetched
+//   new_ask   -> follow the artist; each new release waits for an admin's OK
 
 type PlanResult = { outcome: string; downloadId?: number; albumTitle?: string }
 
@@ -33,7 +34,7 @@ export type DownloaderTargetDeps = {
   }) => Promise<{ outcome: string; downloadId?: number; albumTitle?: string }>
   /** Studio albums and EPs of an artist from Apple Music (its singles when it has neither). */
   studioAlbums: (artist: ArtistRef) => Promise<Array<{ catalogAlbumId: string; title: string }>>
-  follow: (artist: ArtistRef, userId?: number) => Promise<void>
+  follow: (artist: ArtistRef, userId?: number, opts?: { autoDownload: boolean }) => Promise<void>
   unfollow: (key: string) => Promise<void>
   /**
    * A request was cancelled: stop its download(s). Anything another open
@@ -123,8 +124,8 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
       try {
         const mode = options?.monitorOption ?? 'none'
         const key = artist.mbid || artist.catalogId || artist.name
-        if (mode === 'new') {
-          await deps.follow(artist, options?.userId)
+        if (mode === 'new' || mode === 'new_ask') {
+          await deps.follow(artist, options?.userId, { autoDownload: mode === 'new' })
           return {
             success: true,
             targetType: 'downloader',

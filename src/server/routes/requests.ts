@@ -176,14 +176,21 @@ async function dispatchRequest(
   const targets = await deps.getEnabledTargetsForUser(requesterId)
 
   // A whole discography takes the artist's studio albums and EPs from Apple
-  // Music ('all'); 'new' follows the artist for new releases.
-  const follow = request.kind === 'artist' && request.monitorOption === 'new'
+  // Music ('all'); 'new' / 'new_ask' follow the artist for new releases.
+  const follow =
+    request.kind === 'artist' &&
+    (request.monitorOption === 'new' || request.monitorOption === 'new_ask')
   const addOptions = await buildAddOptions(
     deps,
     requesterId,
     { mbid: request.artistMbid, name: request.artistName },
     {
-      monitorOption: request.kind === 'artist' ? (follow ? 'new' : 'all') : undefined,
+      monitorOption:
+        request.kind === 'artist'
+          ? follow
+            ? (request.monitorOption as 'new' | 'new_ask')
+            : 'all'
+          : undefined,
     },
   )
   addOptions.requestId = request.id
@@ -295,7 +302,7 @@ function requestSubjectTitle(request: RequestRow): string {
   }
   if (request.kind === 'playlist') return `missing songs for the playlist ${request.artistName}`
   if (request.kind === 'artist') {
-    return request.monitorOption === 'new'
+    return request.monitorOption === 'new' || request.monitorOption === 'new_ask'
       ? `new releases from ${request.artistName}`
       : `${request.artistName}'s whole discography`
   }
@@ -327,8 +334,8 @@ export type SubmitRequestInput = {
   isrc?: string
   durationMs?: number
   coverUrl?: string
-  /** kind = 'artist' only: whole discography ('all', default) or new releases ('new'). */
-  monitorOption?: 'all' | 'new'
+  /** kind = 'artist' only: whole discography ('all', default) or a follow ('new' / 'new_ask'). */
+  monitorOption?: 'all' | 'new' | 'new_ask'
 }
 
 /**
@@ -783,7 +790,9 @@ export function requestRoutes(deps: AppDependencies) {
     // The admin may approve a narrower (or the other) scope than was asked for.
     if (
       request.kind === 'artist' &&
-      (body.monitorOption === 'all' || body.monitorOption === 'new') &&
+      (body.monitorOption === 'all' ||
+        body.monitorOption === 'new' ||
+        body.monitorOption === 'new_ask') &&
       body.monitorOption !== (request.monitorOption ?? 'all')
     ) {
       await deps.db

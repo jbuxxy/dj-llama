@@ -6,7 +6,7 @@ export const TARGET_TYPES = ['downloader', 'plex-playlist', 'export'] as const
 export type TargetType = (typeof TARGET_TYPES)[number]
 
 export type TargetAddOptions = {
-  monitorOption?: 'all' | 'new' | 'none' | 'selected'
+  monitorOption?: 'all' | 'new' | 'new_ask' | 'none' | 'selected'
   selectedAlbumIds?: string[]
   userId?: number
   recommendationId?: number

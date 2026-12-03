@@ -46,7 +46,11 @@ describe('SetupWizard', () => {
   it('explains the built-in downloader, which needs no details, then moves to AI setup', async () => {
     renderSetupWizard()
     await screen.findByText(/finds, tags and files music/)
-    expect(screen.queryByText(/Lidarr/)).not.toBeInTheDocument()
+    // Lidarr is only an optional import, closed until ticked.
+    expect(screen.queryByLabelText('Lidarr URL')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText(/Coming from Lidarr/))
+    expect(screen.getByLabelText('Lidarr URL')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText(/Coming from Lidarr/))
     await continuePastDownloads()
     await screen.findByText('AI Provider')
   })

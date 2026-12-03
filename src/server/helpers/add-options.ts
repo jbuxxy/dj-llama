@@ -5,7 +5,7 @@ import { findExactArtistByName, getPopularAlbumsForArtist } from '@/core/clients
 import type { TargetAddOptions } from '@/core/targets/types'
 import type { AppDependencies } from '@/server'
 
-export type MonitorOption = 'all' | 'new' | 'none' | 'selected' | 'popular'
+export type MonitorOption = 'all' | 'new' | 'new_ask' | 'none' | 'selected' | 'popular'
 
 export type ApprovalArtist = {
   mbid: string

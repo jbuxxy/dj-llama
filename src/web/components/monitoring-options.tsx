@@ -3,7 +3,7 @@ import { useMe } from '../hooks/use-me'
 import { DiscographyDialog } from './discography-dialog'
 import { Button } from './ui/button'
 
-export type MonitorOption = 'all' | 'new' | 'selected' | 'popular' | 'none'
+export type MonitorOption = 'all' | 'new' | 'new_ask' | 'selected' | 'popular' | 'none'
 
 type Props = {
   /** The artist, for the whole-discography / follow confirm. */
@@ -27,7 +27,7 @@ export function MonitoringOptions({
   popularAvailable = true,
 }: Props) {
   const [open, setOpen] = useState(false)
-  const [confirmScope, setConfirmScope] = useState<'all' | 'new' | null>(null)
+  const [confirmScope, setConfirmScope] = useState<'all' | 'new' | 'new_ask' | null>(null)
   const { admin, trusted } = useMe()
   const ask = admin ? '' : ' (needs approval)'
   const menuId = useId()

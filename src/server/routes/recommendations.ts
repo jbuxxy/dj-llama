@@ -286,7 +286,8 @@ export function recommendationRoutes(deps: AppDependencies) {
         const user = userId ? await deps.getUserById(userId) : null
         const wholeArtist =
           expandToDiscography === true ||
-          (rec.kind !== 'album' && (monitorOption === 'all' || monitorOption === 'new'))
+          (rec.kind !== 'album' &&
+            (monitorOption === 'all' || monitorOption === 'new' || monitorOption === 'new_ask'))
         const albumMbid =
           rec.kind === 'album' && !expandToDiscography ? rec.recommendedReleaseGroupId : null
         if (user && wholeArtist && isAdminUser(user) && confirmed !== true) {
@@ -311,7 +312,8 @@ export function recommendationRoutes(deps: AppDependencies) {
                 artistMbid: rec.artist.musicbrainzId ?? '',
                 artistName: rec.artist.name,
                 coverUrl: rec.artist.imageUrl ?? undefined,
-                monitorOption: monitorOption === 'new' ? 'new' : 'all',
+                monitorOption:
+                  monitorOption === 'new' || monitorOption === 'new_ask' ? monitorOption : 'all',
               })
             : albumMbid
               ? await submitRequest(deps, user, {

@@ -42,7 +42,7 @@ type TodaysPickProps = {
   onRunScan: () => void
   onApproveWithOption?: (recId: number, option: MonitorOption) => void
   onOpenAlbumPicker?: (recId: number) => void
-  onApproveWholeDiscography?: (recId: number, scope?: 'all' | 'new') => void
+  onApproveWholeDiscography?: (recId: number, scope?: 'all' | 'new' | 'new_ask') => void
 }
 
 export function TodaysPick({

@@ -10,7 +10,9 @@ const MAX_BULK_IDS = 500
 export const recommendationIdParamSchema = idParamSchema
 
 export const recommendationStatusSchema = z.enum(['approved', 'rejected', 'pending'])
-export const monitorOptionSchema = z.enum(['all', 'new', 'none', 'selected', 'popular'])
+// 'new' follows the artist and downloads each new release; 'new_ask' follows
+// but each new release waits for an admin's OK.
+export const monitorOptionSchema = z.enum(['all', 'new', 'new_ask', 'none', 'selected', 'popular'])
 export const sortSchema = z.enum(['score_desc', 'score_asc', 'created_desc', 'acted_on_desc'])
 
 export const updateRecommendationSchema = z.object({

@@ -13,6 +13,7 @@ import {
   updateSettings,
 } from '../../lib/api'
 import { CollapsibleCard } from '../collapsible-card'
+import { LidarrImport } from '../lidarr-import'
 import { Toggle } from '../toggle'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -475,6 +476,14 @@ export function DownloaderTab({
       </div>
 
       <DownloadsList />
+
+      <CollapsibleCard
+        defaultCollapsed
+        title="Import from Lidarr"
+        subtitle="Bring over what Lidarr was waiting for: wanted albums download here, monitored artists are followed (each new release asks first). Nothing from Lidarr is kept."
+      >
+        <LidarrImport mode="settings" />
+      </CollapsibleCard>
     </div>
   )
 }

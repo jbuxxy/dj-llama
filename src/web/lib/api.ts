@@ -786,7 +786,7 @@ export type RequestRecord = {
   albumTitle: string | null
   coverUrl: string | null
   /** kind = 'artist': 'all' (whole discography, the default) or 'new' (follow). */
-  monitorOption?: 'all' | 'new' | null
+  monitorOption?: 'all' | 'new' | 'new_ask' | null
   sourcePlaylistId?: number | null
   trackTitle?: string | null
   catalogArtistId?: string | null
@@ -815,7 +815,7 @@ export type CreateRequestInput = {
   isrc?: string
   durationMs?: number
   coverUrl?: string
-  monitorOption?: 'all' | 'new'
+  monitorOption?: 'all' | 'new' | 'new_ask'
   confirmed?: boolean
 }
 
@@ -839,7 +839,7 @@ export const listPendingRequests = () => fetchApi<PendingRequestRecord[]>('/requ
 
 export const approveRequest = (
   id: number,
-  opts?: { confirmed?: boolean; monitorOption?: 'all' | 'new' },
+  opts?: { confirmed?: boolean; monitorOption?: 'all' | 'new' | 'new_ask' },
 ) =>
   fetchApi<RequestRecord>(`/requests/${id}/approve`, {
     method: 'POST',
@@ -857,6 +857,36 @@ export const retryRequest = (id: number) =>
 
 export const retryFailedRequests = () =>
   fetchApi<{ retrying: number }>('/requests/retry-failed', { method: 'POST' })
+
+// Moving from Lidarr: the URL and key are sent per call and never stored.
+export type LidarrConnection = { url: string; apiKey: string; limit?: number }
+export type LidarrImportPreview = {
+  wanted: number
+  owned: number
+  alreadyRequested: number
+  toFetch: number
+  monitoredArtists: number
+}
+export type LidarrImportResult = LidarrImportPreview & {
+  requested: number
+  notFound: number
+  notFoundExamples: string[]
+  followed: number
+}
+export const previewLidarrImport = (conn: LidarrConnection) =>
+  fetchApi<LidarrImportPreview>('/migrate/lidarr/preview', {
+    method: 'POST',
+    body: JSON.stringify(conn),
+  })
+export const startLidarrImport = (conn: LidarrConnection) =>
+  fetchApi<{ started: boolean }>('/migrate/lidarr/import', {
+    method: 'POST',
+    body: JSON.stringify(conn),
+  })
+export const getLidarrImportStatus = () =>
+  fetchApi<{ running: boolean; result?: LidarrImportResult; error?: string; finishedAt?: string }>(
+    '/migrate/lidarr/status',
+  )
 
 export const getStrandedRequests = () =>
   fetchApi<{ count: number; handingOver: boolean }>('/requests/stranded')

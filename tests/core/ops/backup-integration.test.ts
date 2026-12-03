@@ -1,21 +1,17 @@
 // @vitest-environment node
 
 import { sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { decryptField, encryptField, initEncryption } from '@/core/crypto'
 import { createBackup, restoreBackup } from '@/core/ops/backup'
 import type { BackupData, BackupFile } from '@/core/ops/types'
 import * as schema from '@/db/schema'
+import { makeTestDb } from '../../helpers/test-db'
 
-const { Pool } = pg
-
-const DATABASE_URL =
-  process.env.DATABASE_URL ?? 'postgresql://djllama:djllama@localhost:5432/djllama'
-
-const pool = new Pool({ connectionString: DATABASE_URL })
-const db = drizzle(pool, { schema })
+// Its own throwaway database: these tests truncate users and settings, which
+// would pull rows out from under other files sharing the run's database.
+let db: Awaited<ReturnType<typeof makeTestDb>>['db']
+let close: () => Promise<void> = async () => {}
 
 let pgAvailable = true
 
@@ -50,14 +46,17 @@ function makeBackup(data: Partial<BackupData> = {}): BackupFile {
 
 beforeAll(async () => {
   try {
+    const t = await makeTestDb()
+    db = t.db
+    close = t.close
     await db.execute(sql`SELECT 1`)
   } catch {
     pgAvailable = false
   }
-})
+}, 60_000)
 
 afterAll(async () => {
-  await pool.end().catch(() => {})
+  await close().catch(() => {})
 })
 
 beforeEach(async () => {

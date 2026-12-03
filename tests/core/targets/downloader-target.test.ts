@@ -80,7 +80,7 @@ describe('downloader request target', () => {
     expect(d.planCatalogAlbum).toHaveBeenCalledTimes(3)
 
     const followed = await t.addArtist?.(artist, { monitorOption: 'new', userId: 4 })
-    expect(d.follow).toHaveBeenCalledWith(artist, 4)
+    expect(d.follow).toHaveBeenCalledWith(artist, 4, { autoDownload: true })
     expect(followed?.success).toBe(true)
   })
 

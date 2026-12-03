@@ -384,20 +384,30 @@ export async function otherArtistRequestOpen(
 export const followKey = (artist: { mbid?: string; catalogId?: string; name: string }) =>
   artist.mbid || artist.catalogId || `name:${artist.name.toLowerCase()}`
 
+/**
+ * Follow an artist for new releases. autoDownload false: each new release
+ * becomes a request waiting for an admin's OK. Following an artist already
+ * followed only ever turns auto-download on, never off.
+ */
 export async function followArtist(
   db: Database,
   artist: { mbid?: string; catalogId?: string; name: string },
   userId?: number,
+  opts: { autoDownload: boolean } = { autoDownload: true },
 ): Promise<void> {
-  await db
-    .insert(followedArtists)
-    .values({
-      artistMbid: artist.mbid || null,
-      artistKey: followKey(artist),
-      artistName: artist.name,
-      userId,
-    })
-    .onConflictDoNothing({ target: followedArtists.artistKey })
+  const insert = db.insert(followedArtists).values({
+    artistMbid: artist.mbid || null,
+    artistKey: followKey(artist),
+    artistName: artist.name,
+    userId,
+    autoDownload: opts.autoDownload,
+  })
+  await (opts.autoDownload
+    ? insert.onConflictDoUpdate({
+        target: followedArtists.artistKey,
+        set: { autoDownload: true },
+      })
+    : insert.onConflictDoNothing({ target: followedArtists.artistKey }))
 }
 
 export async function unfollowArtist(db: Database, key: string): Promise<void> {

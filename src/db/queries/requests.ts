@@ -18,7 +18,7 @@ export type CreateRequestInput = {
   albumTitle?: string
   coverUrl?: string
   sourcePlaylistId?: number
-  monitorOption?: 'all' | 'new'
+  monitorOption?: 'all' | 'new' | 'new_ask'
   catalogArtistId?: string
   catalogAlbumId?: string
   trackTitle?: string

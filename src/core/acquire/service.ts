@@ -26,7 +26,9 @@ import {
   otherArtistRequestOpen,
   unfollowArtist,
 } from '@/db/queries/downloads'
+import { createRequest, findOpenRequest } from '@/db/queries/requests'
 import { getSettings } from '@/db/queries/settings'
+import { getOwnerUserId } from '@/db/queries/users'
 import { isNewMusic } from './new-releases'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
 import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './quality'
@@ -309,7 +311,7 @@ export function createDownloaderService(deps: {
       const studio = pick(['album', 'ep'])
       return studio.length > 0 ? studio : pick(['single'])
     },
-    follow: (artist, userId) => followArtist(deps.db, artist, userId),
+    follow: (artist, userId, opts) => followArtist(deps.db, artist, userId, opts),
     unfollow: (key) => unfollowArtist(deps.db, key),
     cancelDownload: (id, requestId) => cancelDownloadForRequest(deps.db, id, requestId),
     cancelArtistDownloads: (artist) => cancelArtistDownloads(deps.db, artist),
@@ -332,6 +334,7 @@ export function createDownloaderService(deps: {
     if (!(await settings())?.downloaderEnabled) return 0
     const today = new Date().toISOString().slice(0, 10)
     let queued = 0
+    let asked = 0
     for (const f of await listFollowedArtists(deps.db)) {
       if (f.lastCheckedAt && Date.now() - f.lastCheckedAt.getTime() < FOLLOW_CHECK_MS) continue
       try {
@@ -345,6 +348,10 @@ export function createDownloaderService(deps: {
             artistCreditMatches(a.artistName, f.artistName),
         )
         for (const album of fresh) {
+          if (!f.autoDownload) {
+            if (await askForNewRelease(f, album)) asked++
+            continue
+          }
           const res = await downloader.planCatalogAlbum(album, {
             artistMbid: f.artistMbid ?? undefined,
             requestedByUserId: f.userId,
@@ -359,8 +366,39 @@ export function createDownloaderService(deps: {
         console.warn(`[downloader] new-release check for ${f.artistName} failed:`, errMsg(err))
       }
     }
+    if (asked > 0) console.log(`[downloader] ${asked} new release(s) waiting for approval`)
     return queued
   }
+
+  /**
+   * A followed artist's new release, for a follow that asks first: a pending
+   * album request an admin approves on the Requests page (once per album).
+   */
+  async function askForNewRelease(
+    f: { artistName: string; artistMbid: string | null; userId: number | null },
+    album: CatalogAlbum,
+  ): Promise<boolean> {
+    const userId = f.userId ?? (await getOwnerUserId(deps.db))
+    if (!userId) return false
+    const catalogAlbumId = `${album.provider}:${album.id}`
+    const existing = await findOpenRequest(deps.db, userId, {
+      kind: 'album',
+      artistMbid: f.artistMbid ?? '',
+      catalogAlbumId,
+    })
+    if (existing) return false
+    await createRequest(deps.db, {
+      requestedByUserId: userId,
+      kind: 'album',
+      artistMbid: f.artistMbid ?? '',
+      artistName: album.artistName,
+      albumTitle: album.title,
+      catalogAlbumId,
+      coverUrl: album.coverUrl,
+    })
+    return true
+  }
+
   // Upgrades: files below the preferred quality get a better copy when one
   // appears (checked weekly per file, a bounded number per day).
   const UPGRADES_PER_RUN = 50

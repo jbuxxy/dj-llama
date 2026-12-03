@@ -7,6 +7,8 @@ const SETUP_EXEMPT = new Set([
   '/api/v1/setup/status',
   '/api/v1/setup/discover',
   '/api/v1/setup/complete',
+  // Coming from Lidarr: the setup wizard shows what an import would bring.
+  '/api/v1/migrate/lidarr/preview',
   '/health',
 ])
 

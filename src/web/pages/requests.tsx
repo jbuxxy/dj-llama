@@ -104,7 +104,11 @@ export function requestTitle(req: RequestRecord): string {
 export function requestSubtitle(req: RequestRecord): string {
   if (req.kind === 'album' || req.kind === 'track') return req.artistName
   if (req.kind === 'playlist') return `${req.albumTitle ?? 'Missing songs'} · playlist`
-  return req.monitorOption === 'new' ? 'New releases from now on' : 'Whole discography'
+  return req.monitorOption === 'new'
+    ? 'New releases from now on'
+    : req.monitorOption === 'new_ask'
+      ? 'New releases, each asks first'
+      : 'Whole discography'
 }
 
 /** Members get a plain explanation; admins see what actually went wrong. */
@@ -433,7 +437,7 @@ export function RequestsPage() {
     }: {
       id: number
       confirmed?: boolean
-      monitorOption?: 'all' | 'new'
+      monitorOption?: 'all' | 'new' | 'new_ask'
     }) => approveRequest(id, { confirmed, monitorOption }),
     onMutate: async ({ id }) => {
       await queryClient.cancelQueries({ queryKey: queryKeys.requests.pending })
@@ -1218,7 +1222,7 @@ export function RequestsPage() {
         <DiscographyDialog
           artistId={approvingDiscography.catalogArtistId || approvingDiscography.artistMbid}
           artistName={approvingDiscography.artistName}
-          initialScope={approvingDiscography.monitorOption === 'new' ? 'new' : 'all'}
+          initialScope={approvingDiscography.monitorOption ?? 'all'}
           mode="approve"
           startsNow
           requesterName={approvingDiscography.requestedByUsername}
