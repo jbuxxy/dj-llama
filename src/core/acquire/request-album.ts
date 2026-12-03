@@ -1,26 +1,13 @@
 import type { Catalog, CatalogAlbum } from '@/core/catalog'
+import { albumTitleKey } from '@/core/catalog/album-title'
 import { artistCreditMatches } from '@/core/catalog/match'
 import { normalize } from '@/core/targets/playlist-match'
+
+export { albumTitleKey }
 
 // Finding the catalog album a request or pick names by artist and title
 // (older ones carry no catalog id): same artist and title, edition words
 // aside, preferring the plain edition.
-
-// Edition words that name the same album: "Views (Deluxe)", "Rumours
-// (Super Deluxe Edition)", "OK Computer OKNOTOK 1997 2017" stays distinct.
-const EDITION =
-  /\s*[([][^)\]]*\b(deluxe|edition|remaster(ed)?|expanded|anniversary|bonus|explicit|clean|version)\b[^)\]]*[)\]]\s*$/i
-
-/** Album title with edition qualifiers and Apple's " - Single"/" - EP" removed. */
-export function albumTitleKey(title: string): string {
-  let t = title.replace(/\s+-\s+(single|ep)$/i, '')
-  for (let i = 0; i < 3; i++) {
-    const next = t.replace(EDITION, '')
-    if (next === t) break
-    t = next
-  }
-  return normalize(t)
-}
 
 function median(xs: number[]): number | undefined {
   if (xs.length === 0) return undefined

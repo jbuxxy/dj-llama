@@ -30,7 +30,7 @@ function standsAlone(part: string): boolean {
  * "Eels With Strings: Live at Town Hall" is "Live at Town Hall" on YouTube
  * Music, and "Always New Depths: The Complete ..." may be just its main title.
  */
-export function titleVariants(title: string): string[] {
+export function titleVariants(title: string, artistName?: string): string[] {
   const out = [title]
   const m = title.match(/^(.+?):\s+(.+)$/)
   if (m) {
@@ -38,5 +38,44 @@ export function titleVariants(title: string): string[] {
       if (standsAlone(part)) out.push(part.trim())
     }
   }
+  // "The Very Best of UB40" is "The Very Best Of" in UB40's own catalog.
+  if (artistName) {
+    const name = artistName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    for (const t of [...out]) {
+      const without = t
+        .replace(new RegExp(`\\s*(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])\\s*`, 'iu'), ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (without !== t && standsAlone(without)) out.push(without)
+    }
+  }
   return [...new Set(out)]
+}
+
+// Edition words that name the same album: "Views (Deluxe)", "Rumours
+// (Super Deluxe Edition)", "OK Computer OKNOTOK 1997 2017" stays distinct.
+const EDITION =
+  /\s*[([][^)\]]*\b(deluxe|edition|remaster(ed)?|expanded|anniversary|bonus|explicit|clean|version)\b[^)\]]*[)\]]\s*$/i
+
+/**
+ * Album title for comparing across catalogs: edition qualifiers, Apple's
+ * " - Single"/" - EP", a label's "X Presents" and punctuation removed
+ * ("Everybody Else Is Doing It, So Why Can't We?" is the same record
+ * without the comma and question mark).
+ */
+export function albumTitleKey(title: string): string {
+  let t = title.replace(/\s+-\s+(single|ep)$/i, '')
+  for (let i = 0; i < 3; i++) {
+    const next = t.replace(EDITION, '')
+    if (next === t) break
+    t = next
+  }
+  t = t.replace(/^.+?\s+presents:?\s+(?=\S)/i, '')
+  const n = normalize(t)
+  // A title that is only symbols ("÷") keeps them.
+  const bare = n
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return bare || n
 }

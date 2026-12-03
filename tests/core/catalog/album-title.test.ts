@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { folderMatchesAlbum } from '@/core/acquire/sources/slskd'
-import { splitBundle, titleVariants } from '@/core/catalog/album-title'
+import { albumTitleKey, splitBundle, titleVariants } from '@/core/catalog/album-title'
 
 describe('splitBundle', () => {
   it('splits combined releases into their albums', () => {
@@ -75,5 +75,24 @@ describe('folderMatchesAlbum (albums no catalog lists)', () => {
         'Always New Depths: The Complete Silent Alarm B-Sides & Remixes',
       ),
     ).toBe(true)
+  })
+})
+
+describe('albumTitleKey', () => {
+  it('drops punctuation, editions and label prefixes', () => {
+    expect(albumTitleKey("Everybody Else Is Doing It, So Why Can't We? (Remastered 2026)")).toBe(
+      albumTitleKey('Everybody Else Is Doing It So Why Can’t We'),
+    )
+    expect(albumTitleKey('Disturbing Tha Peace Presents Bobby Valentino')).toBe('bobby valentino')
+    expect(albumTitleKey('÷')).toBe('÷')
+    expect(albumTitleKey('Parklife (Remixes)')).not.toBe(albumTitleKey('Parklife'))
+  })
+})
+
+describe('titleVariants with the artist', () => {
+  it('adds the title without the artist name when the rest stands alone', () => {
+    expect(titleVariants('The Very Best of UB40: 1980–2000', 'UB40')).toContain('The Very Best of')
+    expect(titleVariants('Bobby Valentino', 'Bobby V.')).toEqual(['Bobby Valentino'])
+    expect(titleVariants('VOID', 'VOID')).toEqual(['VOID'])
   })
 })

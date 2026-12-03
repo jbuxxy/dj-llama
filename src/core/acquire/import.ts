@@ -166,13 +166,20 @@ export function verifyDownloaded(
     return { ok: false, reason: `quality too low (${p.codec} ${p.bitrateKbps ?? '?'} kbps)` }
   if (!inRange(tier, opts.range))
     return { ok: false, reason: `quality ${tier} is outside the allowed range` }
-  if (p.durationMs < 20_000) return { ok: false, reason: 'file is too short to be the song' }
+  const expected = opts.expectedDurationMs ?? 0
+  // Intros, skits and outros are legitimately short; only a file far shorter
+  // than the song (or under 20 s when the length is unknown) is a clip.
+  const floor = expected ? Math.min(20_000, expected / 2) : 20_000
+  if (p.durationMs < floor) return { ok: false, reason: 'file is too short to be the song' }
   // Different masters of the same recording drift by a few seconds (Celebrate!
   // "Morning Star": 229 s on Apple, 234 s on a real rip), so the margin grows
   // with length: the larger of 3 s or 2.5%. Radio edits vs album versions
-  // still differ by far more than that.
+  // still differ by far more than that. Short tracks (under a minute: skits,
+  // intros, outros) differ by more between editions (Dr. Dre "Outro": 20 s on
+  // Apple, 26 s on Deezer), so they get 8 s.
   const tol =
-    opts.toleranceMs ?? Math.max(3_000, Math.round((opts.expectedDurationMs ?? 0) * 0.025))
+    opts.toleranceMs ??
+    Math.max(3_000, Math.round(expected * 0.025), expected && expected < 60_000 ? 8_000 : 0)
   if (opts.expectedDurationMs && Math.abs(p.durationMs - opts.expectedDurationMs) > tol) {
     return {
       ok: false,

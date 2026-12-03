@@ -319,7 +319,7 @@ export function createDownloader(deps: DownloaderDeps) {
 
   /** Every title the album might go by, on every catalog in turn. */
   async function findAlbumByTitle(artistName: string, title: string) {
-    for (const variant of titleVariants(title)) {
+    for (const variant of titleVariants(title, artistName)) {
       const hit = await deps.catalog.findAlbum(artistName, variant, (albums) =>
         pickRequestedAlbum(albums, { artistName, title: variant }),
       )

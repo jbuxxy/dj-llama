@@ -6,8 +6,9 @@ import {
 } from '@/core/acquire/sources/youtube'
 import { fetchCatalog, getDeveloperToken } from '@/core/clients/apple-music'
 import { normalize } from '@/core/targets/playlist-match'
-import { titleVariants } from './album-title'
+import { albumTitleKey, titleVariants } from './album-title'
 import { parseCatalogId } from './ids'
+import { artistCreditMatches } from './match'
 import { deezerGet } from './providers/deezer'
 
 // Browsing the music catalog for people: Search & Request, artist pages
@@ -514,7 +515,7 @@ export async function findAlbum(
   // Every service in turn, not just the first that answers: Apple nearly
   // always returns *something* for "artist title", which used to hide a
   // match Deezer or YouTube Music had.
-  for (const variant of titleVariants(title)) {
+  for (const variant of titleVariants(title, artistName)) {
     for (const [name, run] of searchSteps(`${artistName} ${variant}`)) {
       let albums: BrowseAlbum[]
       try {
@@ -525,25 +526,36 @@ export async function findAlbum(
         }
         continue
       }
-      const hit = matchAlbum(albums, artistName, variant)
+      const hit = matchAlbum(albums, artistName, variant, title)
       if (hit) return hit
     }
   }
   return null
 }
 
-function matchAlbum(albums: BrowseAlbum[], artistName: string, title: string): BrowseAlbum | null {
-  const a = normalize(artistName)
-  const t = normalize(cleanTitle(title))
+function matchAlbum(
+  albums: BrowseAlbum[],
+  artistName: string,
+  title: string,
+  original: string,
+): BrowseAlbum | null {
+  const t = albumTitleKey(title)
+  const byArtist = albums.filter((x) => artistCreditMatches(x.artistName, artistName))
   return (
-    albums.find((x) => normalize(x.artistName) === a && normalize(x.title) === t) ??
+    byArtist.find((x) => albumTitleKey(x.title) === t) ??
     // "Title (Deluxe Edition)" is the same record; "Title (Remixes)",
     // "(Live)", "(Acoustic)"... are not.
+    byArtist.find((x) => {
+      const k = albumTitleKey(x.title)
+      return k.startsWith(`${t} `) && !VARIANT.test(k.slice(t.length))
+    }) ??
+    // Soundtracks and cast albums are often credited to Various Artists:
+    // only the full title counts there ("The Princess and the Frog" is not
+    // "The Princess and the Frog: Tiana and Her Princess Friends").
     albums.find(
       (x) =>
-        normalize(x.artistName) === a &&
-        normalize(x.title).startsWith(t) &&
-        !VARIANT.test(x.title.slice(cleanTitle(title).length)),
+        /^various artists$/i.test(x.artistName) &&
+        albumTitleKey(x.title) === albumTitleKey(original),
     ) ??
     null
   )

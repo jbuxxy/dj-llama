@@ -107,6 +107,13 @@ describe('verifyDownloaded length margin', () => {
       ).ok,
     ).toBe(true)
   })
+  it('accepts short intros and outros that vary between editions', () => {
+    const mp3 = (durationMs: number) => ({ codec: 'mp3', bitrateKbps: 320, durationMs, tags: {} })
+    expect(verifyDownloaded(mp3(26_000), { range, expectedDurationMs: 20_000 }).ok).toBe(true)
+    expect(verifyDownloaded(mp3(14_000), { range, expectedDurationMs: 15_000 }).ok).toBe(true)
+    expect(verifyDownloaded(mp3(40_000), { range, expectedDurationMs: 20_000 }).ok).toBe(false)
+    expect(verifyDownloaded(mp3(14_000), { range }).ok).toBe(false)
+  })
   it('still rejects an edit that is clearly different', () => {
     expect(
       verifyDownloaded(

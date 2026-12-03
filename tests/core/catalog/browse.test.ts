@@ -313,6 +313,51 @@ describe('finding by name', () => {
     )
   })
 
+  it('ignores punctuation, label prefixes and a trailing artist name', async () => {
+    const dz = (id: number, title: string, artist = 'The Cranberries') => ({
+      id,
+      title,
+      record_type: 'album',
+      artist: { id: 5, name: artist },
+    })
+    h.deezer['/search/album'] = {
+      data: [
+        dz(1, "Everybody Else Is Doing It, So Why Can't We?"),
+        dz(2, 'Disturbing Tha Peace Presents Bobby Valentino', 'Bobby V.'),
+        dz(3, 'The Very Best Of', 'UB40'),
+      ],
+    }
+    expect(
+      (await browse.findAlbum('The Cranberries', 'Everybody Else Is Doing It So Why Can’t We'))?.id,
+    ).toBe('deezer:1')
+    expect((await browse.findAlbum('Bobby V.', 'Bobby Valentino'))?.id).toBe('deezer:2')
+    expect((await browse.findAlbum('UB40', 'The Very Best of UB40: 1980–2000'))?.id).toBe(
+      'deezer:3',
+    )
+  })
+
+  it('takes a Various Artists album only under its full title', async () => {
+    h.deezer['/search/album'] = {
+      data: [
+        {
+          id: 4,
+          title: 'The Princess and the Frog: Tiana and Her Princess Friends',
+          record_type: 'album',
+          artist: { id: 6, name: 'Various Artists' },
+        },
+      ],
+    }
+    expect(await browse.findAlbum('Randy Newman', 'The Princess and the Frog')).toBeNull()
+    expect(
+      (
+        await browse.findAlbum(
+          'Randy Newman',
+          'The Princess and the Frog: Tiana and Her Princess Friends',
+        )
+      )?.id,
+    ).toBe('deezer:4')
+  })
+
   it('carries on past a service that fails', async () => {
     h.apple['/search?types=artists,albums'] = new Error('500')
     h.deezer['/search/album'] = {
