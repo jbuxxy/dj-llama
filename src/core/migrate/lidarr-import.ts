@@ -2,22 +2,21 @@ import { createHttpClient } from '@/core/clients/http'
 import { errMsg } from '@/core/validation'
 
 // Moving from Lidarr: read what a Lidarr install was waiting for, once, and
-// turn it into DJ Llama's own records -- wanted albums become album requests
-// (catalog ids, downloaded by the built-in downloader) and monitored artists
-// become follows that ask before downloading anything. Nothing from Lidarr
+// turn it into DJ Llama's own records -- its wanted (monitored, missing)
+// albums become album requests with catalog ids, downloaded by the built-in
+// downloader. Monitored artists are not followed: following is a separate,
+// deliberate choice in DJ Llama. Nothing from Lidarr
 // is kept afterwards: no URL, key, Lidarr id or MusicBrainz id is stored.
 
 export type LidarrConnection = { url: string; apiKey: string }
 
 export type WantedAlbum = { artistName: string; title: string; releaseDate?: string }
-export type MonitoredArtist = { name: string }
 
 type RawAlbum = {
   title?: string
   releaseDate?: string
   artist?: { artistName?: string }
 }
-type RawArtist = { artistName?: string; monitored?: boolean }
 
 const PAGE_SIZE = 250
 const MAX_PAGES = 200 // 50,000 albums: far past any real library
@@ -49,12 +48,6 @@ export function lidarrReader(conn: LidarrConnection) {
       }
       return out
     },
-    async monitoredArtists(): Promise<MonitoredArtist[]> {
-      const all = await http.get<RawArtist[]>('/artist')
-      return all
-        .filter((a) => a.monitored && a.artistName)
-        .map((a) => ({ name: a.artistName as string }))
-    },
   }
 }
 
@@ -74,8 +67,6 @@ export type LidarrImportDeps = {
     catalogAlbumId: string
     coverUrl?: string
   }) => Promise<void>
-  /** Follow an artist; new releases ask first. */
-  follow: (artist: MonitoredArtist) => Promise<void>
   onProgress?: (message: string, current: number, total: number) => void
 }
 
@@ -84,24 +75,20 @@ export type LidarrPreview = {
   owned: number
   alreadyRequested: number
   toFetch: number
-  monitoredArtists: number
 }
 
 export type LidarrImportResult = LidarrPreview & {
   requested: number
   notFound: number
   notFoundExamples: string[]
-  followed: number
 }
 
 /** What an import would do, without changing anything or searching the catalog. */
 export async function previewLidarrImport(
   reader: ReturnType<typeof lidarrReader>,
   deps: Pick<LidarrImportDeps, 'owned' | 'requested'>,
-): Promise<
-  LidarrPreview & { albums: WantedAlbum[]; artists: MonitoredArtist[]; skip: Set<number> }
-> {
-  const [albums, artists] = await Promise.all([reader.wantedAlbums(), reader.monitoredArtists()])
+): Promise<LidarrPreview & { albums: WantedAlbum[]; skip: Set<number> }> {
+  const albums = await reader.wantedAlbums()
   const [owned, requested] = await Promise.all([deps.owned(albums), deps.requested(albums)])
   const skip = new Set([...owned, ...requested])
   return {
@@ -109,20 +96,18 @@ export async function previewLidarrImport(
     owned: owned.size,
     alreadyRequested: [...requested].filter((i) => !owned.has(i)).length,
     toFetch: albums.length - skip.size,
-    monitoredArtists: artists.length,
     albums,
-    artists,
     skip,
   }
 }
 
-/** Run the import: request every wanted album the catalog lists, follow every monitored artist. */
+/** Run the import: request every wanted album the catalog lists. */
 export async function runLidarrImport(
   reader: ReturnType<typeof lidarrReader>,
   deps: LidarrImportDeps,
   opts: { limit?: number } = {},
 ): Promise<LidarrImportResult> {
-  const { albums, artists, skip, ...counts } = await previewLidarrImport(reader, deps)
+  const { albums, skip, ...counts } = await previewLidarrImport(reader, deps)
   const todo = albums
     .filter((_, i) => !skip.has(i))
     .slice(0, opts.limit ?? Number.POSITIVE_INFINITY)
@@ -131,7 +116,6 @@ export async function runLidarrImport(
     requested: 0,
     notFound: 0,
     notFoundExamples: [],
-    followed: 0,
   }
 
   let done = 0
@@ -160,13 +144,5 @@ export async function runLidarrImport(
     }
   }
 
-  for (const artist of artists.slice(0, opts.limit ?? Number.POSITIVE_INFINITY)) {
-    try {
-      await deps.follow(artist)
-      result.followed++
-    } catch (err) {
-      console.warn(`[lidarr-import] follow ${artist.name}: ${errMsg(err)}`)
-    }
-  }
   return result
 }

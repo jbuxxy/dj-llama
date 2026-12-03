@@ -336,8 +336,6 @@ export function createDownloaderService(deps: {
     let queued = 0
     let asked = 0
     for (const f of await listFollowedArtists(deps.db)) {
-      // 'off' follows are only a record; nothing to look up.
-      if (f.newReleases === 'off') continue
       if (f.lastCheckedAt && Date.now() - f.lastCheckedAt.getTime() < FOLLOW_CHECK_MS) continue
       try {
         const since = f.followedAt.toISOString().slice(0, 10)

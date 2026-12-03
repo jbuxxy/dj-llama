@@ -16,15 +16,14 @@ import { Segmented } from '../ui/segmented'
 const MODES = [
   { value: 'auto', label: 'Download' },
   { value: 'ask', label: 'Ask me' },
-  { value: 'off', label: 'Off' },
 ] as const satisfies ReadonlyArray<{ value: NewReleaseMode; label: string }>
 
 const PAGE = 50
 
 /**
  * Every followed artist and what their new releases do -- downloaded
- * automatically, waiting for an OK on the Requests page, or nothing (an
- * import from Lidarr starts every artist at Off). Change it any time.
+ * automatically, or waiting for an OK on the Requests page. Change it any
+ * time; unfollow to stop.
  */
 export function FollowedArtists() {
   const qc = useQueryClient()
@@ -71,7 +70,7 @@ export function FollowedArtists() {
       title="Followed Artists"
       subtitle={
         all.length > 0
-          ? `${all.length} followed: ${counts.auto} download new releases, ${counts.ask} ask first, ${counts.off} off.`
+          ? `${all.length} followed: ${counts.auto} download new releases, ${counts.ask} ask first.`
           : 'Artists you follow for new releases appear here.'
       }
     >

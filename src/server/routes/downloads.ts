@@ -139,15 +139,14 @@ export function downloadsRoutes(deps: AppDependencies) {
   })
 
   // Followed artists, and what each one's new releases do (admin-only:
-  // follows are server-wide). 'auto' downloads, 'ask' waits for an OK, 'off'
-  // does nothing.
+  // follows are server-wide): 'auto' downloads, 'ask' waits for an OK.
   router.get('/api/v1/follows', guard, async (c) => c.json({ follows: await listFollows(deps.db) }))
 
   router.patch(
     '/api/v1/follows/:id',
     guard,
     zParam(idParam),
-    zJson(z.object({ newReleases: z.enum(['auto', 'ask', 'off']) })),
+    zJson(z.object({ newReleases: z.enum(['auto', 'ask']) })),
     async (c) => {
       const ok = await setFollowMode(
         deps.db,

@@ -13,7 +13,6 @@ import {
   type WantedAlbum,
 } from '@/core/migrate/lidarr-import'
 import { errMsg } from '@/core/validation'
-import { followArtist } from '@/db/queries/downloads'
 import { findOwnedAlbumsByName } from '@/db/queries/library-ownership'
 import { getUserById } from '@/db/queries/users'
 import { requests } from '@/db/schema'
@@ -31,7 +30,7 @@ import { submitRequest } from './requests'
 const connectionSchema = z.object({
   url: z.string().trim().url().max(500),
   apiKey: z.string().trim().min(1).max(200),
-  /** Import at most this many albums and artists (a trial run). */
+  /** Import at most this many albums (a trial run). */
   limit: z.number().int().min(1).max(100_000).optional(),
 })
 
@@ -78,7 +77,6 @@ export function migrateRoutes(deps: AppDependencies) {
     try {
       const {
         albums: _a,
-        artists: _r,
         skip: _s,
         ...preview
       } = await previewLidarrImport(reader, {
@@ -126,19 +124,15 @@ export function migrateRoutes(deps: AppDependencies) {
           coverUrl: album.coverUrl,
         })
       },
-      follow: (artist) =>
-        followArtist(deps.db, { name: artist.name }, auth.userId, { newReleases: 'off' }),
       onProgress: (message, current, total) => activity.update({ message, current, total }),
     }
     void runLidarrImport(reader, importDeps, { limit })
       .then((result) => {
         last = { result, finishedAt: new Date().toISOString() }
         activity.done({
-          resultSummary: `${result.requested} albums requested, ${result.followed} artists followed, ${result.notFound} not found`,
+          resultSummary: `${result.requested} albums requested, ${result.notFound} not in the catalog`,
         })
-        console.log(
-          `[lidarr-import] ${result.requested} requested, ${result.notFound} not found, ${result.followed} followed`,
-        )
+        console.log(`[lidarr-import] ${result.requested} requested, ${result.notFound} not found`)
       })
       .catch((err) => {
         last = { error: errMsg(err), finishedAt: new Date().toISOString() }

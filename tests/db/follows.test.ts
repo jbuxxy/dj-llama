@@ -22,17 +22,16 @@ beforeEach(async () => {
 })
 
 describe('follows', () => {
-  it('an import (off) never overrides a mode chosen by hand', async () => {
+  it('following again sets the newly chosen mode', async () => {
     await followArtist(db, { name: 'Blur' }, undefined, { newReleases: 'ask' })
-    await followArtist(db, { name: 'Blur' }, undefined, { newReleases: 'off' })
-    expect((await listFollows(db))[0]?.newReleases).toBe('ask')
-    // ...but choosing again by hand does.
     await followArtist(db, { name: 'Blur' }, undefined, { newReleases: 'auto' })
-    expect((await listFollows(db))[0]?.newReleases).toBe('auto')
+    const follows = await listFollows(db)
+    expect(follows).toHaveLength(1)
+    expect(follows[0]?.newReleases).toBe('auto')
   })
 
   it('changes a follow any time, and unfollows', async () => {
-    await followArtist(db, { name: 'Pulp' }, undefined, { newReleases: 'off' })
+    await followArtist(db, { name: 'Pulp' }, undefined, { newReleases: 'auto' })
     const [f] = await listFollows(db)
     expect(await setFollowMode(db, f!.id, 'ask')).toBe(true)
     expect((await listFollows(db))[0]?.newReleases).toBe('ask')

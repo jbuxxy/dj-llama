@@ -85,7 +85,7 @@ function StepDownloads({
           }}
           className="rounded border-border"
         />
-        Coming from Lidarr? Bring over what it was waiting for
+        Coming from Lidarr? Download the albums it never got
       </label>
       {fromLidarr && <LidarrImport mode="setup" onReady={onLidarr} />}
       <Button onClick={onContinue} className="w-full">

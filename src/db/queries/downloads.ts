@@ -386,8 +386,7 @@ export const followKey = (artist: { mbid?: string; catalogId?: string; name: str
 
 /**
  * Follow an artist for new releases (see NewReleaseMode). Following an
- * artist already followed sets the chosen mode, except that an import
- * ('off') never overrides a choice made by hand.
+ * artist already followed sets the chosen mode.
  */
 export async function followArtist(
   db: Database,
@@ -395,19 +394,19 @@ export async function followArtist(
   userId?: number,
   opts: { newReleases: NewReleaseMode } = { newReleases: 'auto' },
 ): Promise<void> {
-  const insert = db.insert(followedArtists).values({
-    artistMbid: artist.mbid || null,
-    artistKey: followKey(artist),
-    artistName: artist.name,
-    userId,
-    newReleases: opts.newReleases,
-  })
-  await (opts.newReleases === 'off'
-    ? insert.onConflictDoNothing({ target: followedArtists.artistKey })
-    : insert.onConflictDoUpdate({
-        target: followedArtists.artistKey,
-        set: { newReleases: opts.newReleases },
-      }))
+  await db
+    .insert(followedArtists)
+    .values({
+      artistMbid: artist.mbid || null,
+      artistKey: followKey(artist),
+      artistName: artist.name,
+      userId,
+      newReleases: opts.newReleases,
+    })
+    .onConflictDoUpdate({
+      target: followedArtists.artistKey,
+      set: { newReleases: opts.newReleases },
+    })
 }
 
 /** Every follow, by name, for Settings. */

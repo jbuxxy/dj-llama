@@ -1362,7 +1362,7 @@ export const libraryTracks = pgTable(
 // Artists approved with "new releases only": checked weekly, and anything
 // released after followedAt is fetched as an album.
 /** What a followed artist's new release does. */
-export type NewReleaseMode = 'auto' | 'ask' | 'off'
+export type NewReleaseMode = 'auto' | 'ask'
 
 export const followedArtists = pgTable(
   'followed_artists',
@@ -1377,8 +1377,8 @@ export const followedArtists = pgTable(
     followedAt: timestamp('followed_at', { withTimezone: true }).defaultNow().notNull(),
     lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
     // What a new release does: 'auto' downloads it, 'ask' makes a request
-    // waiting for an admin's OK, 'off' does nothing (follows imported from
-    // Lidarr start here). Changeable any time in Settings > Downloader.
+    // waiting for an admin's OK. Changeable any time in Settings > Downloader;
+    // unfollowing stops it.
     newReleases: text('new_releases').$type<NewReleaseMode>().notNull().default('auto'),
     // When the follow's catalog id was last looked up (core/migrate/catalog-ids.ts).
     catalogCheckedAt: timestamp('catalog_checked_at', { withTimezone: true }),

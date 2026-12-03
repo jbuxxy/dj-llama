@@ -859,7 +859,7 @@ export const retryFailedRequests = () =>
   fetchApi<{ retrying: number }>('/requests/retry-failed', { method: 'POST' })
 
 // Followed artists: what each one's new releases do.
-export type NewReleaseMode = 'auto' | 'ask' | 'off'
+export type NewReleaseMode = 'auto' | 'ask'
 export type FollowedArtist = {
   id: number
   artistName: string
@@ -879,13 +879,11 @@ export type LidarrImportPreview = {
   owned: number
   alreadyRequested: number
   toFetch: number
-  monitoredArtists: number
 }
 export type LidarrImportResult = LidarrImportPreview & {
   requested: number
   notFound: number
   notFoundExamples: string[]
-  followed: number
 }
 export const previewLidarrImport = (conn: LidarrConnection) =>
   fetchApi<LidarrImportPreview>('/migrate/lidarr/preview', {

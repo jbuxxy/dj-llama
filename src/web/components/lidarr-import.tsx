@@ -16,9 +16,9 @@ import { Input } from './ui/input'
 
 /**
  * Moving from Lidarr: what it was waiting for becomes DJ Llama's own records.
- * Wanted albums are requested (downloaded by the built-in downloader) and
- * monitored artists are followed with new releases off (no downloads, no
- * questions) until changed under Followed Artists. The URL
+ * Its wanted (monitored, missing) albums are requested and downloaded by the
+ * built-in downloader. Artists aren't followed: that's a choice made per
+ * artist in DJ Llama. The URL
  * and key are only used for this; nothing from Lidarr is kept.
  *
  * mode 'setup': check only; the wizard runs the import once setup finishes
@@ -98,7 +98,7 @@ export function LidarrImport({
         <Button size="sm" variant="outline" onClick={check} disabled={!url || !apiKey || checking}>
           {checking ? 'Checking...' : 'Check'}
         </Button>
-        {mode === 'settings' && preview && preview.toFetch + preview.monitoredArtists > 0 && (
+        {mode === 'settings' && preview && preview.toFetch > 0 && (
           <Button size="sm" onClick={() => setConfirming(true)}>
             <ArrowRightLeft size={14} aria-hidden="true" />
             Import
@@ -119,11 +119,6 @@ export function LidarrImport({
               </span>
             )}
           </li>
-          <li>
-            <strong>{preview.monitoredArtists}</strong> monitored artist
-            {preview.monitoredArtists === 1 ? '' : 's'} to follow, with new releases off (turn any
-            on later under Settings &gt; Downloader)
-          </li>
           {mode === 'setup' && (
             <li className="text-muted">
               These are brought over when you finish setup. Albums the music catalog doesn't list
@@ -137,8 +132,8 @@ export function LidarrImport({
 
       {confirming && preview && (
         <ConfirmDialog
-          title={`Import ${preview.toFetch} albums and ${preview.monitoredArtists} artists?`}
-          message="Each album is looked up in the music catalog and downloaded; songs you already have are skipped. Followed artists start with new releases off, so nothing else downloads until you turn an artist on."
+          title={`Download ${preview.toFetch} albums Lidarr was missing?`}
+          message="Each album is looked up in the music catalog and downloaded; songs you already have are skipped. No artists are followed."
           confirmLabel="Import"
           onConfirm={runImport}
           onCancel={() => setConfirming(false)}
@@ -163,7 +158,7 @@ function ImportStatus({ refreshKey }: { refreshKey: number }) {
   if (!r) return null
   return (
     <p className="text-xs text-muted">
-      Last import: {r.requested} albums requested, {r.followed} artists followed
+      Last import: {r.requested} albums requested
       {r.notFound > 0 && `, ${r.notFound} not in the catalog`}
       {r.notFoundExamples.length > 0 && ` (e.g. ${r.notFoundExamples.slice(0, 3).join('; ')})`}.
     </p>

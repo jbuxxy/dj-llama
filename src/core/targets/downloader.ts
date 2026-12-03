@@ -37,7 +37,7 @@ export type DownloaderTargetDeps = {
   follow: (
     artist: ArtistRef,
     userId?: number,
-    opts?: { newReleases: 'auto' | 'ask' | 'off' },
+    opts?: { newReleases: 'auto' | 'ask' },
   ) => Promise<void>
   unfollow: (key: string) => Promise<void>
   /**

@@ -483,7 +483,7 @@ export function DownloaderTab({
       <CollapsibleCard
         defaultCollapsed
         title="Import from Lidarr"
-        subtitle="Bring over what Lidarr was waiting for: missing albums download here, and monitored artists are followed with new releases off (change any of them under Followed Artists). Nothing from Lidarr is kept."
+        subtitle="Download the albums Lidarr was monitoring but never got. Artists aren't followed. Nothing from Lidarr is kept."
       >
         <LidarrImport mode="settings" />
       </CollapsibleCard>
