@@ -1,0 +1,326 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Apple Music, Deezer and the YouTube Music bridge, faked by path. A path
+// missing from a map answers empty; an Error value is thrown.
+const h = vi.hoisted(() => ({
+  apple: {} as Record<string, unknown>,
+  deezer: {} as Record<string, unknown>,
+  yt: {} as Record<string, unknown>,
+}))
+const answer = (map: Record<string, unknown>, key: string) => {
+  const hit = Object.entries(map).find(([k]) => key.startsWith(k))?.[1]
+  if (hit instanceof Error) throw hit
+  return hit ?? {}
+}
+vi.mock('@/core/clients/apple-music', () => ({
+  getDeveloperToken: async () => 'dev',
+  fetchCatalog: async (path: string) => answer(h.apple, path.replace('/v1/catalog/us', '')),
+}))
+vi.mock('@/core/catalog/providers/deezer', () => ({
+  deezerGet: async (path: string) => answer(h.deezer, path),
+}))
+vi.mock('@/core/acquire/sources/youtube', () => ({
+  bridge: async (args: string[]) => answer(h.yt, args.join(' ')),
+}))
+
+const browse = await import('@/core/catalog/browse')
+
+beforeEach(() => {
+  h.apple = {}
+  h.deezer = {}
+  h.yt = {}
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+
+const ampAlbum = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+  id,
+  attributes: {
+    name,
+    artistName: 'Blur',
+    releaseDate: '1994-04-25',
+    trackCount: 16,
+    artwork: { url: 'https://img/{w}x{h}.jpg' },
+    ...over,
+  },
+})
+
+describe('searchCatalog', () => {
+  it('answers from Apple Music, dropping the catch-all "Music" genre', async () => {
+    h.apple['/search?types=artists,albums'] = {
+      results: {
+        artists: {
+          data: [{ id: '1', attributes: { name: 'Blur', genreNames: ['Rock', 'Music'] } }],
+        },
+        albums: {
+          data: [
+            ampAlbum('10', 'Parklife'),
+            ampAlbum('11', 'Country House - Single', { isSingle: true }),
+            ampAlbum('12', 'The Special Collectors Edition - EP'),
+            ampAlbum('13', 'Live at the Budokan'),
+            ampAlbum('14', 'Best Of', { isCompilation: true }),
+          ],
+        },
+      },
+    }
+    const res = await browse.searchCatalog('blur')
+    expect(res.artists).toEqual([
+      { id: 'apple:1', name: 'Blur', genres: ['Rock'], imageUrl: undefined },
+    ])
+    expect(res.albums.map((a) => [a.title, a.kind])).toEqual([
+      ['Parklife', 'album'],
+      ['Country House', 'single'],
+      ['The Special Collectors Edition', 'ep'],
+      ['Live at the Budokan', 'live'],
+      ['Best Of', 'compilation'],
+    ])
+    expect(res.albums[0]?.coverUrl).toBe('https://img/600x600.jpg')
+  })
+
+  it('falls back to Deezer, then YouTube Music, when Apple has nothing or fails', async () => {
+    h.apple['/search'] = new Error('503')
+    h.deezer['/search/artist'] = { data: [{ id: 5, name: 'Blur', picture_xl: 'https://dz/p.jpg' }] }
+    h.deezer['/search/album'] = {
+      data: [
+        {
+          id: 50,
+          title: 'Blur: The Best Of',
+          record_type: 'album',
+          artist: { id: 5, name: 'Blur' },
+        },
+        { id: 51, title: 'Tender', record_type: 'single' },
+        { id: 52, title: 'Bustin', record_type: 'ep' },
+      ],
+    }
+    const dz = await browse.searchCatalog('blur')
+    expect(dz.artists[0]).toMatchObject({ id: 'deezer:5', imageUrl: 'https://dz/p.jpg' })
+    expect(dz.albums.map((a) => a.kind)).toEqual(['compilation', 'single', 'ep'])
+
+    h.deezer = {}
+    h.yt.search = {
+      albums: [
+        { browseId: 'MP1', title: 'Blur', artists: ['Blur'], type: 'Album', year: '1997' },
+        { browseId: 'MP2', title: 'Song 2', artists: ['Blur'], type: 'Single' },
+      ],
+    }
+    const yt = await browse.searchCatalog('blur')
+    expect(yt.albums.map((a) => [a.id, a.kind])).toEqual([
+      ['youtube:MP1', 'album'],
+      ['youtube:MP2', 'single'],
+    ])
+  })
+})
+
+describe('searchSongs', () => {
+  it("reads Apple songs and their albums' real types", async () => {
+    h.apple['/search?types=songs'] = {
+      results: {
+        songs: {
+          data: [
+            {
+              id: '100',
+              attributes: {
+                name: 'Song 2',
+                artistName: 'Blur',
+                albumName: 'Blur',
+                isrc: 'GB1',
+                durationInMillis: 122_000,
+                url: 'https://music.apple.com/us/album/blur/200?i=100',
+              },
+            },
+          ],
+        },
+      },
+    }
+    h.apple['/albums?ids=200'] = { data: [ampAlbum('200', 'Blur', { isCompilation: true })] }
+    const [song] = await browse.searchSongs('song 2')
+    expect(song).toMatchObject({
+      id: 'apple:100',
+      isrc: 'GB1',
+      album: { id: 'apple:200', kind: 'compilation' },
+    })
+  })
+
+  it('falls back to Deezer and YouTube Music songs', async () => {
+    h.deezer['/search/track'] = {
+      data: [
+        {
+          id: 9,
+          title: 'Song 2',
+          duration: 122,
+          artist: { id: 5, name: 'Blur' },
+          album: { id: 50, title: 'Blur' },
+        },
+      ],
+    }
+    expect((await browse.searchSongs('song 2'))[0]).toMatchObject({
+      id: 'deezer:9',
+      durationMs: 122_000,
+      album: { id: 'deezer:50' },
+    })
+    h.deezer = {}
+    h.yt.search = {
+      songs: [
+        {
+          videoId: 'v',
+          title: 'Song 2',
+          artists: ['Blur'],
+          durationSeconds: 122,
+          albumId: 'MP1',
+          albumTitle: 'Blur',
+        },
+      ],
+    }
+    expect((await browse.searchSongs('song 2'))[0]).toMatchObject({
+      id: 'youtube:v',
+      album: { id: 'youtube:MP1', title: 'Blur' },
+    })
+  })
+})
+
+describe('getArtist', () => {
+  it('pages through an Apple discography, one edition per title, newest first', async () => {
+    h.apple['/artists/1/albums?limit=100'] = {
+      data: [
+        ampAlbum('10', 'Parklife', { trackCount: 16 }),
+        ampAlbum('15', 'Parklife', { trackCount: 18 }),
+      ],
+      next: '/v1/catalog/us/artists/1/albums?offset=100',
+    }
+    h.apple['/artists/1/albums?offset=100'] = {
+      data: [ampAlbum('20', 'The Ballad of Darren', { releaseDate: '2023-07-21' })],
+    }
+    h.apple['/artists/1'] = { data: [{ id: '1', attributes: { name: 'Blur' } }] }
+    const res = await browse.getArtist('apple:1')
+    expect(res?.artist.name).toBe('Blur')
+    expect(res?.albums.map((a) => [a.id, a.trackCount])).toEqual([
+      ['apple:20', 16],
+      ['apple:15', 18],
+    ])
+  })
+
+  it('reads Deezer artists, and has nothing for YouTube or unknown ids', async () => {
+    h.deezer['/artist/5/albums'] = {
+      data: [{ id: 50, title: 'Parklife', release_date: '1994-04-25' }],
+    }
+    h.deezer['/artist/5'] = { id: 5, name: 'Blur' }
+    expect((await browse.getArtist('deezer:5'))?.albums[0]).toMatchObject({
+      id: 'deezer:50',
+      artistName: 'Blur',
+    })
+    expect(await browse.getArtist('youtube:UC1')).toBeNull()
+    expect(await browse.getArtist('nonsense')).toBeNull()
+    h.apple['/artists/404'] = { data: [] }
+    expect(await browse.getArtist('apple:404')).toBeNull()
+  })
+})
+
+describe('getAlbum', () => {
+  it('reads Apple, Deezer and YouTube Music albums with their tracks', async () => {
+    h.apple['/albums/10'] = {
+      data: [
+        {
+          ...ampAlbum('10', 'Parklife'),
+          relationships: {
+            artists: { data: [{ id: '1' }] },
+            tracks: {
+              data: [
+                {
+                  id: 't1',
+                  attributes: { name: 'Girls & Boys', artistName: 'Blur', trackNumber: 1 },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    }
+    const apple = await browse.getAlbum('apple:10')
+    expect(apple?.album).toMatchObject({ artistId: 'apple:1' })
+    expect(apple?.tracks[0]).toMatchObject({ id: 'apple:t1', album: { id: 'apple:10' } })
+
+    h.deezer['/album/50'] = {
+      id: 50,
+      title: 'Parklife',
+      artist: { id: 5, name: 'Blur' },
+      tracks: {
+        data: [
+          { id: 1, title: 'Girls & Boys' },
+          { id: 2, title: 'Tracy Jacks' },
+        ],
+      },
+    }
+    const dz = await browse.getAlbum('deezer:50')
+    expect(dz?.tracks.map((t) => [t.trackNumber, t.artistName])).toEqual([
+      [1, 'Blur'],
+      [2, 'Blur'],
+    ])
+
+    h.yt['album MP1'] = {
+      title: 'Blur',
+      artists: ['Blur'],
+      year: '1997',
+      tracks: [{ videoId: 'v', title: 'Song 2', artists: [], durationSeconds: 122 }],
+    }
+    const yt = await browse.getAlbum('youtube:MP1')
+    expect(yt?.tracks[0]).toMatchObject({ id: 'youtube:v', artistName: 'Blur', trackNumber: 1 })
+
+    expect(await browse.getAlbum('bad')).toBeNull()
+    h.apple['/albums/404'] = { data: [] }
+    expect(await browse.getAlbum('apple:404')).toBeNull()
+  })
+})
+
+describe('finding by name', () => {
+  beforeEach(() => {
+    h.apple['/search?types=artists,albums'] = {
+      results: {
+        artists: {
+          data: [
+            { id: '1', attributes: { name: 'Blur' } },
+            { id: '2', attributes: { name: 'Blurry' } },
+          ],
+        },
+        albums: {
+          data: [ampAlbum('10', 'Parklife (Remixes)'), ampAlbum('11', 'Parklife (Deluxe Edition)')],
+        },
+      },
+    }
+  })
+
+  it('finds the artist with exactly that name', async () => {
+    expect((await browse.findArtistByName('blur'))?.id).toBe('apple:1')
+    expect(await browse.findArtistByName('Oasis')).toBeNull()
+  })
+
+  it('finds an album, accepting a deluxe edition but not a remix album', async () => {
+    expect((await browse.findAlbum('Blur', 'Parklife'))?.id).toBe('apple:11')
+    expect(await browse.findAlbum('Blur', 'Leisure')).toBeNull()
+  })
+})
+
+describe('artistTopSongs', () => {
+  it("uses Apple's top songs, or Deezer's when Apple has none", async () => {
+    h.apple['/search?types=artists,albums'] = {
+      results: { artists: { data: [{ id: '1', attributes: { name: 'Blur' } }] } },
+    }
+    h.apple['/artists/1/view/top-songs'] = {
+      data: [1, 2, 3, 4].map((i) => ({
+        id: `s${i}`,
+        attributes: { name: `Song ${i}`, artistName: 'Blur' },
+      })),
+    }
+    expect((await browse.artistTopSongs('Blur')).map((s) => s.id)).toEqual([
+      'apple:s1',
+      'apple:s2',
+      'apple:s3',
+    ])
+
+    h.apple['/artists/1/view/top-songs'] = { data: [] }
+    h.deezer['/search/artist'] = { data: [{ id: 5, name: 'Blur' }] }
+    h.deezer['/artist/5/top'] = { data: [{ id: 9, title: 'Song 2' }] }
+    expect(await browse.artistTopSongs('Blur', 1)).toMatchObject([
+      { id: 'deezer:9', artistName: 'Blur' },
+    ])
+  })
+})
