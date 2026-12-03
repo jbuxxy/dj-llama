@@ -63,7 +63,16 @@ export async function enqueueDownload(
               )
             : input.isrc
               ? eq(downloads.isrc, input.isrc)
-              : null
+              : // A song with no ISRC: the same artist and title (playlist
+                // re-syncs queued their missing songs again on every run).
+                // An upgrade only matches an upgrade of the same file.
+                and(
+                  sql`lower(${downloads.artistName}) = lower(${input.artistName})`,
+                  sql`lower(${downloads.title}) = lower(${input.title})`,
+                  input.replacesPath
+                    ? eq(downloads.replacesPath, input.replacesPath)
+                    : sql`${downloads.replacesPath} is null`,
+                )
   if (key) {
     const [existing] = await db
       .select()

@@ -138,7 +138,7 @@ describe('the download queue', () => {
     ).toMatchObject({ created: false, row: { id: b.row.id } })
   })
 
-  it('reuses a song by ISRC; a song with no ISRC is always new', async () => {
+  it('reuses a song by ISRC, or by artist and title when it has none', async () => {
     const s = await enqueueDownload(db, {
       kind: 'track',
       artistName: 'Blur',
@@ -151,7 +151,18 @@ describe('the download queue', () => {
     ).toBe(s.row.id)
     await enqueueDownload(db, { kind: 'track', artistName: 'Blur', title: 'Tender' })
     expect(
-      (await enqueueDownload(db, { kind: 'track', artistName: 'Blur', title: 'Tender' })).created,
+      (await enqueueDownload(db, { kind: 'track', artistName: 'blur', title: 'TENDER' })).created,
+    ).toBe(false)
+    // An upgrade of an owned file is its own download.
+    expect(
+      (
+        await enqueueDownload(db, {
+          kind: 'track',
+          artistName: 'Blur',
+          title: 'Tender',
+          replacesPath: '/music/Blur/13/01 Tender.mp3',
+        })
+      ).created,
     ).toBe(true)
   })
 
