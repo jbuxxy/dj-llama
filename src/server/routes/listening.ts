@@ -1,5 +1,4 @@
 import { Hono } from 'hono'
-import { TtlCache } from '@/core/cache/ttl-cache'
 import { createPlexClient } from '@/core/clients/plex'
 import { normalizeArtistName } from '@/core/library/normalize'
 import type { LibrarySyncStore } from '@/core/library/store'
@@ -9,6 +8,7 @@ import type { StoreDb } from '@/core/pipeline/store'
 import { realtimeBroker } from '@/core/realtime/broker'
 import type { Database } from '@/db'
 import { getArtistImageCacheByMbids, upsertArtist } from '@/db/queries/artists'
+import { getPlayHistoryPage, getTopArtistsSince } from '@/db/queries/listening-events'
 import type { SettingsRow } from '@/db/queries/settings'
 import { getUserConnections, type UserConnections } from '@/db/queries/users'
 import { mergePreferences } from '@/db/schema'
@@ -194,28 +194,6 @@ async function backfillListeningImages(
   }
 }
 
-// Windowed Plex history ("this year" can be 25 sequential pages of 200) is
-// shared by both dashboard panels and every page of each -- fetch it once per
-// user+range for a couple of minutes instead of on every request. A Plex
-// scrobble webhook clears it (see clearListeningCache) so new plays show up.
-type RecentPlays = Awaited<
-  ReturnType<ReturnType<typeof createPlexClient>['getRecentlyPlayedSince']>
->
-const recentPlaysCache = new TtlCache<RecentPlays>(2 * 60 * 1000, 200)
-
-function cachedRecentlyPlayed(
-  userId: number | undefined,
-  days: number,
-  load: () => Promise<RecentPlays>,
-): Promise<RecentPlays> {
-  if (userId == null) return load()
-  return recentPlaysCache.get(`${userId}:${days}`, load)
-}
-
-export function clearListeningCache(userId: number): void {
-  for (const days of [7, 30, 365]) recentPlaysCache.delete(`${userId}:${days}`)
-}
-
 export function listeningRoutes(deps: AppDependencies) {
   const router = new Hono<HonoEnv>()
 
@@ -273,21 +251,19 @@ export function listeningRoutes(deps: AppDependencies) {
             track: `${a.viewCount} plays ${label}`,
             source: 'plex',
           }))
-        } else {
-          const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
-          const recent = await cachedRecentlyPlayed(userId, days, () =>
-            client.getRecentlyPlayedSince(cutoff),
-          )
-          const counts = new Map<string, number>()
-          for (const t of recent) {
-            if (t.viewedAt < cutoff) continue
-            counts.set(t.artistName, (counts.get(t.artistName) ?? 0) + 1)
-          }
-          const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1])
-          total = ranked.length
-          tracks = ranked.slice(offset, offset + limit).map(([artist, count]) => ({
-            artist,
-            track: `${count} plays ${label}`,
+        } else if (userId != null) {
+          // Week / month / year: DJ Llama's own play history -- every play Plex
+          // recorded plus ones it never saw (LlamaAmp before it reported to
+          // Plex), and a database read instead of paging Plex's slow history.
+          const top = await getTopArtistsSince(deps.db, userId, {
+            since: new Date(Date.now() - days * 24 * 60 * 60 * 1000),
+            limit,
+            offset,
+          })
+          total = top.total
+          tracks = top.rows.map((a) => ({
+            artist: a.artistName,
+            track: `${a.plays} ${a.plays === 1 ? 'play' : 'plays'} ${label}`,
             source: 'plex',
           }))
         }
@@ -341,46 +317,23 @@ export function listeningRoutes(deps: AppDependencies) {
     let total = 0
     let source: 'plex' | null = null
 
-    // Plex is the only recent-tracks source. Spotify has no anonymous
-    // equivalent; Deezer skipped -- see top-artists above.
-    if (hasPlex(userConns)) {
-      try {
-        const client = createPlexClient(userConns?.plexUrl ?? '', userConns?.plexToken ?? '', {
-          sectionId: userConns?.plexSectionId,
-          historyToken: settings.plexAdminToken,
-          username: userConns?.username,
-        })
-        const days = daysForRange(range)
-        if (days == null) {
-          // All time: Plex's native container pagination over the entire
-          // history, same as before ranges existed here.
-          const recent = await client.getRecentlyPlayed(limit, offset)
-          total = recent.total
-          tracks = recent.tracks.map((t) => ({
-            artist: t.artistName,
-            track: t.trackName,
-            source: 'plex',
-            playedAt: new Date(t.viewedAt).toISOString(),
-          }))
-        } else {
-          // Windowed range: same cutoff-paginated fetch top-artists uses,
-          // then paginate the (already newest-first) in-memory result.
-          const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
-          const windowed = (
-            await cachedRecentlyPlayed(userId, days, () => client.getRecentlyPlayedSince(cutoff))
-          ).filter((t) => t.viewedAt >= cutoff)
-          total = windowed.length
-          tracks = windowed.slice(offset, offset + limit).map((t) => ({
-            artist: t.artistName,
-            track: t.trackName,
-            source: 'plex',
-            playedAt: new Date(t.viewedAt).toISOString(),
-          }))
-        }
-        if (tracks.length > 0) source = 'plex'
-      } catch (err: unknown) {
-        console.warn('[listening] Plex recent-tracks fetch failed:', err)
-      }
+    // DJ Llama's own play history (Plex's, plus plays it never recorded), for
+    // every range: a database read rather than paging Plex's slow history.
+    if (userId != null) {
+      const days = daysForRange(range)
+      const page = await getPlayHistoryPage(deps.db, userId, {
+        since: days == null ? null : new Date(Date.now() - days * 24 * 60 * 60 * 1000),
+        limit,
+        offset,
+      })
+      total = page.total
+      tracks = page.rows.map((t) => ({
+        artist: t.artistName,
+        track: t.trackName,
+        source: 'plex',
+        playedAt: t.playedAt.toISOString(),
+      }))
+      if (tracks.length > 0) source = 'plex'
     }
 
     // Spotify has no anonymous recently-played equivalent (see

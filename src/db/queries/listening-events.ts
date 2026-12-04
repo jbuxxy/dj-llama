@@ -151,3 +151,67 @@ export async function getRecentlyPlayedRatingKeys(
     .limit(limit)
   return rows.map((r) => r.ratingKey as string)
 }
+
+/**
+ * A user's plays, newest first (skips left out), since `since` when given --
+ * the dashboard's Recently Played. DJ Llama's own history, so plays Plex never
+ * recorded (imported from LlamaAmp) show too, without a slow Plex call.
+ */
+export async function getPlayHistoryPage(
+  db: Database,
+  userId: number,
+  opts: { since: Date | null; limit: number; offset: number },
+): Promise<{
+  total: number
+  rows: Array<{ artistName: string; trackName: string; playedAt: Date }>
+}> {
+  const where = and(
+    eq(listeningEvents.userId, userId),
+    eq(listeningEvents.skipped, false),
+    opts.since ? gte(listeningEvents.playedAt, opts.since) : undefined,
+  )
+  const [rows, [count]] = await Promise.all([
+    db
+      .select({
+        artistName: listeningEvents.artistName,
+        trackName: listeningEvents.trackName,
+        playedAt: listeningEvents.playedAt,
+      })
+      .from(listeningEvents)
+      .where(where)
+      .orderBy(desc(listeningEvents.playedAt))
+      .limit(opts.limit)
+      .offset(opts.offset),
+    db.select({ n: sql<number>`count(*)::int` }).from(listeningEvents).where(where),
+  ])
+  return { total: count?.n ?? 0, rows }
+}
+
+/** A user's most-played artists since `since` (skips left out), most plays first. */
+export async function getTopArtistsSince(
+  db: Database,
+  userId: number,
+  opts: { since: Date; limit: number; offset: number },
+): Promise<{ total: number; rows: Array<{ artistName: string; plays: number }> }> {
+  const where = and(
+    eq(listeningEvents.userId, userId),
+    eq(listeningEvents.skipped, false),
+    gte(listeningEvents.playedAt, opts.since),
+  )
+  const plays = sql<number>`count(*)::int`
+  const [rows, [count]] = await Promise.all([
+    db
+      .select({ artistName: listeningEvents.artistName, plays })
+      .from(listeningEvents)
+      .where(where)
+      .groupBy(listeningEvents.artistName)
+      .orderBy(desc(plays), desc(sql`max(${listeningEvents.playedAt})`))
+      .limit(opts.limit)
+      .offset(opts.offset),
+    db
+      .select({ n: sql<number>`count(distinct ${listeningEvents.artistName})::int` })
+      .from(listeningEvents)
+      .where(where),
+  ])
+  return { total: count?.n ?? 0, rows }
+}

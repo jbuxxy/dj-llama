@@ -12,6 +12,12 @@ vi.mock('@/core/clients/plex', () => ({
   createPlexClient: vi.fn(),
 }))
 
+const history = vi.hoisted(() => ({
+  getTopArtistsSince: vi.fn(),
+  getPlayHistoryPage: vi.fn(),
+}))
+vi.mock('@/db/queries/listening-events', () => history)
+
 import { createPlexClient } from '@/core/clients/plex'
 import { getUserConnections } from '@/db/queries/users'
 import { listeningRoutes } from '@/server/routes/listening'
@@ -144,20 +150,19 @@ describe('GET /api/v1/listening/top-artists', () => {
     ])
   })
 
-  it('aggregates Plex recent plays within the range cutoff for this_week', async () => {
+  it("ranks this week's artists from DJ Llama's own play history", async () => {
     mockGetUserConnections.mockResolvedValue({
       ...emptyConnections(),
       plexUrl: 'https://plex.example.com',
       plexToken: 'plex-token',
     })
-    const now = Date.now()
-    const getRecentlyPlayedSince = vi.fn(async () => [
-      { artistName: 'Recent Artist', trackName: 'A', viewedAt: now - 1 * 60 * 60 * 1000 },
-      { artistName: 'Recent Artist', trackName: 'B', viewedAt: now - 2 * 60 * 60 * 1000 },
-    ])
-    mockCreatePlexClient.mockReturnValue({
-      getRecentlyPlayedSince,
-    } as unknown as ReturnType<typeof createPlexClient>)
+    history.getTopArtistsSince.mockResolvedValue({
+      total: 2,
+      rows: [
+        { artistName: 'Recent Artist', plays: 2 },
+        { artistName: 'Once', plays: 1 },
+      ],
+    })
 
     const app = createTestApp(makeDeps())
     const res = await app.request('/api/v1/listening/top-artists?range=this_week&limit=5')
@@ -167,8 +172,11 @@ describe('GET /api/v1/listening/top-artists', () => {
     expect(body.source).toBe('plex')
     expect(body.tracks).toEqual([
       { artist: 'Recent Artist', track: '2 plays this week', source: 'plex' },
+      { artist: 'Once', track: '1 play this week', source: 'plex' },
     ])
-    expect(body.total).toBe(1)
+    expect(body.total).toBe(2)
+    const since = history.getTopArtistsSince.mock.calls[0]?.[2].since as Date
+    expect(Date.now() - since.getTime()).toBeCloseTo(7 * 24 * 3_600_000, -4)
   })
 
   it('maps back-compat range "month" to "this_month"', async () => {
@@ -177,16 +185,14 @@ describe('GET /api/v1/listening/top-artists', () => {
       plexUrl: 'https://plex.example.com',
       plexToken: 'plex-token',
     })
-    const getRecentlyPlayedSince = vi.fn(async () => [])
-    mockCreatePlexClient.mockReturnValue({
-      getRecentlyPlayedSince,
-    } as unknown as ReturnType<typeof createPlexClient>)
+    history.getTopArtistsSince.mockResolvedValue({ total: 0, rows: [] })
 
     const app = createTestApp(makeDeps())
     const res = await app.request('/api/v1/listening/top-artists?range=month')
 
     expect(res.status).toBe(200)
-    expect(getRecentlyPlayedSince).toHaveBeenCalled()
+    const since = history.getTopArtistsSince.mock.calls[0]?.[2].since as Date
+    expect(Date.now() - since.getTime()).toBeCloseTo(30 * 24 * 3_600_000, -4)
   })
 
   it('returns empty tracks with null source when no connections are configured', async () => {
@@ -229,25 +235,29 @@ describe('GET /api/v1/listening/recent-tracks', () => {
     })
   })
 
-  it('uses Plex when connected', async () => {
+  it("lists plays from DJ Llama's own history when connected", async () => {
     mockGetUserConnections.mockResolvedValue({
       ...emptyConnections(),
       plexUrl: 'https://plex.example.com',
       plexToken: 'plex-token',
     })
     const viewedAt = 1700000000000
-    const getRecentlyPlayed = vi.fn(async () => ({
-      tracks: [{ artistName: 'Boards of Canada', trackName: 'Roygbiv', viewedAt }],
+    history.getPlayHistoryPage.mockResolvedValue({
       total: 1,
-    }))
-    mockCreatePlexClient.mockReturnValue({
-      getRecentlyPlayed,
-    } as unknown as ReturnType<typeof createPlexClient>)
+      rows: [
+        { artistName: 'Boards of Canada', trackName: 'Roygbiv', playedAt: new Date(viewedAt) },
+      ],
+    })
 
     const app = createTestApp(makeDeps())
     const res = await app.request('/api/v1/listening/recent-tracks?range=all_time&limit=1')
 
     expect(res.status).toBe(200)
+    expect(history.getPlayHistoryPage).toHaveBeenCalledWith(expect.anything(), USER_ID, {
+      since: null,
+      limit: 1,
+      offset: 0,
+    })
     const body = await res.json()
     expect(body.source).toBe('plex')
     expect(body.hasSource).toBe(true)

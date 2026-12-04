@@ -5,7 +5,9 @@ import type { PlexRecentTrack } from '@/core/clients/plex'
 import { backfillPlexHistory } from '@/core/listening/history-backfill'
 import type { Database } from '@/db'
 import {
+  getPlayHistoryPage,
   getRecentPlays,
+  getTopArtistsSince,
   getTrackSkipStats,
   pruneListeningEvents,
   recordListeningEvent,
@@ -111,5 +113,53 @@ describe('listening events', () => {
       playedAt: new Date('2020-01-01'),
     })
     expect(await pruneListeningEvents(db, new Date('2021-01-01'))).toBe(1)
+  })
+})
+
+describe('dashboard history', () => {
+  const play = (artistName: string, trackName: string, hoursAgo: number, skipped = false) =>
+    recordListeningEvent(db, {
+      userId,
+      artistName,
+      trackName,
+      ratingKey: `${artistName}-${trackName}-${hoursAgo}`,
+      completed: !skipped,
+      skipped,
+      source: 'webhook',
+      playedAt: new Date(Date.now() - hoursAgo * HOUR),
+    })
+
+  it('pages plays newest first within the range, leaving skips out', async () => {
+    await play('A', 'one', 1)
+    await play('B', 'two', 2)
+    await play('C', 'skipped', 3, true)
+    await play('D', 'last month', 24 * 40)
+    const week = await getPlayHistoryPage(db, userId, {
+      since: new Date(Date.now() - 7 * 24 * HOUR),
+      limit: 1,
+      offset: 1,
+    })
+    expect(week.total).toBe(2)
+    expect(week.rows.map((r) => r.trackName)).toEqual(['two'])
+    const all = await getPlayHistoryPage(db, userId, { since: null, limit: 10, offset: 0 })
+    expect(all.rows.map((r) => r.trackName)).toEqual(['one', 'two', 'last month'])
+  })
+
+  it('ranks artists by plays in the range', async () => {
+    await play('A', 'one', 1)
+    await play('B', 'x', 2)
+    await play('B', 'y', 3)
+    await play('B', 'z', 4, true)
+    await play('C', 'old', 24 * 40)
+    const top = await getTopArtistsSince(db, userId, {
+      since: new Date(Date.now() - 30 * 24 * HOUR),
+      limit: 5,
+      offset: 0,
+    })
+    expect(top.total).toBe(2)
+    expect(top.rows).toEqual([
+      { artistName: 'B', plays: 2 },
+      { artistName: 'A', plays: 1 },
+    ])
   })
 })

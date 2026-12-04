@@ -5,7 +5,6 @@ import { recordListeningEvent } from '@/db/queries/listening-events'
 import { getUserByPlexAccountId } from '@/db/queries/users'
 import type { AppDependencies } from '@/server'
 import type { HonoEnv } from '@/server/types'
-import { clearListeningCache } from './listening'
 
 // Plex's webhook payload -- POSTed as multipart/form-data with a `payload`
 // field containing this JSON (plus an optional `thumb` image part we ignore).
@@ -127,7 +126,6 @@ export function webhookRoutes(deps: AppDependencies) {
         })
       }
       if (closed.some((p) => p.completed)) {
-        clearListeningCache(user.id)
         realtimeBroker.publish(user.id, { type: 'listening-updated' })
       }
       return c.body(null, 200)
