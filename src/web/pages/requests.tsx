@@ -111,11 +111,17 @@ export function requestSubtitle(req: RequestRecord): string {
       : 'Whole discography'
 }
 
+const DOWNLOADER_NOT_READY =
+  'The downloader is switched off, or it has no music folder. Set both under Settings → Downloader, then retry.'
+
 /** Members get a plain explanation; admins see what actually went wrong. */
 function friendlyFailure(req: RequestRecord, admin: boolean): string | null {
   const raw = requestFailureReason(req)
-  if (admin) return raw
+  if (raw) return raw
   if (req.status !== 'failed') return null
+  // Older failures were stored with no target error, so the row only said
+  // "Couldn't Start". The downloader was off or had no music folder.
+  if (admin) return DOWNLOADER_NOT_READY
   return "The download couldn't start. Try again, or it'll be looked at by an admin."
 }
 

@@ -145,7 +145,11 @@ describe('downloader settings', () => {
     })
     await updateSettings(db, { downloaderEnabled: false } as never)
     expect(await svc.isEnabled()).toBe(false)
+    expect(await svc.unavailableReason()).toMatch(/switched off/)
     expect(await h.workerDeps!.paths!()).toBeNull()
+    await updateSettings(db, { downloaderEnabled: true, musicRootPath: null } as never)
+    expect(await svc.isEnabled()).toBe(false)
+    expect(await svc.unavailableReason()).toMatch(/music folder/)
   })
 
   it('builds only configured sources, in the chosen order, minus switched-off ones', async () => {

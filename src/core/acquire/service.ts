@@ -554,6 +554,17 @@ export function createDownloaderService(deps: {
     }
   }
 
+  async function unavailableReason(): Promise<string | null> {
+    const s = await settings()
+    if (!s?.downloaderEnabled) {
+      return 'The downloader is switched off. Turn it on under Settings → Downloader, then retry.'
+    }
+    if (!s.musicRootPath) {
+      return 'No music folder is set. Choose the library folder under Settings → Downloader, then retry.'
+    }
+    return null
+  }
+
   return {
     downloader,
     catalog,
@@ -561,11 +572,17 @@ export function createDownloaderService(deps: {
     /** The request target: album and artist requests go here while the downloader is on. */
     target,
 
-    /** True while the downloader is switched on (Settings > Downloader). */
+    /** True while the downloader is switched on and has a music folder. */
     async isEnabled(): Promise<boolean> {
-      const s = await settings()
-      return Boolean(s?.downloaderEnabled && s.musicRootPath)
+      return (await unavailableReason()) == null
     },
+
+    /**
+     * Why album and song requests cannot be queued, or null when they can.
+     * A switched-on downloader with no music folder used to fail the request
+     * with no error at all (the Requests row only said "Couldn't Start").
+     */
+    unavailableReason,
 
     /** Where Plex sees the music folder (for Settings); `fresh` re-detects now. */
     async plexFolder(fresh = false) {
