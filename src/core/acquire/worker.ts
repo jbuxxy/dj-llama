@@ -563,6 +563,7 @@ export function createDownloader(deps: DownloaderDeps) {
     meta: TrackMeta
     expectedDurationMs?: number
     isrc?: string
+    onTracklist: boolean
   } {
     const snap = (row.catalog ?? {}) as CatalogSnapshot
     const album = snap.album ?? null
@@ -636,6 +637,12 @@ export function createDownloader(deps: DownloaderDeps) {
       expectedDurationMs:
         row.kind === 'track' ? (row.durationMs ?? undefined) : catalogTrack?.durationMs,
       isrc: meta.isrc,
+      // Named on the album's tracklist (by ISRC or title, not just position).
+      onTracklist:
+        row.kind === 'album' &&
+        !!snap.albumTracks?.some(
+          (t) => (hint.isrc && t.isrc === hint.isrc) || titleMatches(title, t.title),
+        ),
     }
   }
 
@@ -651,6 +658,21 @@ export function createDownloader(deps: DownloaderDeps) {
   ): Promise<string[]> {
     const placed: string[] = []
     let rejected = 0
+    // A release found by name alone (Usenet) can be another album with a
+    // similar name -- "Finding Nemo" for "Finding Nemo: The Musical". Most
+    // of its songs must be on the expected tracklist before anything lands.
+    const expected = ((row.catalog ?? {}) as CatalogSnapshot).albumTracks?.length ?? 0
+    if (row.kind === 'album' && !manual && expected >= 3 && files.length > 0) {
+      let onList = 0
+      for (const file of files) {
+        if (metaFor(row, file, await probe(file.path)).onTracklist) onList++
+      }
+      if (onList * 2 < Math.min(files.length, expected)) {
+        throw new Error(
+          `${candidate.label}: only ${onList} of ${files.length} songs are on this album's tracklist`,
+        )
+      }
+    }
     for (const file of files) {
       const probed = await probe(file.path)
       const { meta, expectedDurationMs, isrc } = metaFor(row, file, probed)

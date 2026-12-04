@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { folderMatchesAlbum } from '@/core/acquire/sources/slskd'
-import { albumTitleKey, sameAlbum, splitBundle, titleVariants } from '@/core/catalog/album-title'
+import {
+  albumTitleKey,
+  releaseTitleVariants,
+  sameAlbum,
+  splitBundle,
+  titleVariants,
+} from '@/core/catalog/album-title'
 
 describe('splitBundle', () => {
   it('splits combined releases into their albums', () => {
@@ -110,5 +116,23 @@ describe('sameAlbum', () => {
     ).toBe(true)
     expect(sameAlbum('Walt Disney World Band', 'Walt Disney World Official Album')).toBe(false)
     expect(sameAlbum(null, 'X')).toBe(false)
+  })
+})
+
+describe('language editions and release names', () => {
+  it('keeps a language edition apart from the original', () => {
+    expect(
+      albumTitleKey(
+        'The Little Mermaid (Mandarin Chinese Original Motion Picture Soundtrack/Deluxe Edition)',
+      ),
+    ).not.toBe(albumTitleKey('The Little Mermaid'))
+    expect(albumTitleKey('Coco (Spanish Version)')).not.toBe(albumTitleKey('Coco'))
+  })
+  it('offers a release its main title, never the part after the colon', () => {
+    expect(releaseTitleVariants('Gimme Some Truth: The Ultimate Mixes (Deluxe Edition)')).toEqual([
+      'Gimme Some Truth: The Ultimate Mixes (Deluxe Edition)',
+      'Gimme Some Truth',
+    ])
+    expect(releaseTitleVariants('Finding Nemo: The Musical')).not.toContain('The Musical')
   })
 })

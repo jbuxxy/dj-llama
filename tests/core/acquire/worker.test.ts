@@ -754,6 +754,37 @@ describe('downloader import checks', () => {
 const lastPatch = () =>
   (db.updateDownload.mock.calls.at(-1) as unknown[] | undefined)?.[2] as Record<string, unknown>
 
+describe('the wrong album under a similar name', () => {
+  it('rejects a release whose songs are mostly not on the tracklist', async () => {
+    const nzb = source('usenet', [cand('usenet', 'lossless', 'Finding Nemo OST')])
+    ;(nzb.download as ReturnType<typeof vi.fn>).mockResolvedValue(
+      ['Nemo Egg', 'Wow', 'Field Trip', 'Big Blue World'].map((title, i) => ({
+        path: `/w/${i}.flac`,
+        hint: { title },
+      })),
+    )
+    await downloader([nzb]).processOne(
+      row({
+        kind: 'album',
+        title: 'Finding Nemo: The Musical',
+        catalog: {
+          albumTracks: [
+            'Big Blue World',
+            'Fish Are Friends',
+            'In the Big Blue World',
+            'Just Keep Swimming',
+          ].map((title) => ({ title })),
+        },
+      }),
+    )
+    expect(io.moveFile).not.toHaveBeenCalled()
+    expect(lastPatch()).toMatchObject({
+      status: 'failed',
+      error: expect.stringMatching(/only 1 of 4 songs are on this album's tracklist/),
+    })
+  })
+})
+
 describe('a result picked by hand', () => {
   it('downloads only that result, without searching or the length check', async () => {
     // 4 minutes against an expected 3: an automatic match would reject it.

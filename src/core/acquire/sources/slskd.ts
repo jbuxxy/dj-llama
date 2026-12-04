@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { titleVariants } from '@/core/catalog/album-title'
+import { releaseTitleVariants, stripEdition, titleVariants } from '@/core/catalog/album-title'
 import { foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
 import { stripFeaturing } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
@@ -431,8 +431,22 @@ export function createSlskdSource(opts: {
           ),
         )
       }
-      const responses = await runSearch(queryText(wanted.artistName, wanted.title))
-      return albumCandidates(responses, wanted)
+      // The album's own words, then its main title ("Gimme Some Truth" for
+      // "Gimme Some Truth: The Ultimate Mixes (Deluxe Edition)"): folder
+      // names rarely carry subtitles or editions, and every searched word
+      // must appear in the path.
+      const queries = [
+        ...new Set(
+          releaseTitleVariants(wanted.title).map((v) =>
+            queryText(wanted.artistName, stripEdition(v)),
+          ),
+        ),
+      ]
+      for (const q of queries) {
+        const found = albumCandidates(await runSearch(q), wanted)
+        if (found.length > 0) return found
+      }
+      return []
     },
 
     async browse(q) {

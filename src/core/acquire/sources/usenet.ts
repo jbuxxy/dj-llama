@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
+import { releaseTitleVariants } from '@/core/catalog/album-title'
 import { titleMatches } from '@/core/catalog/match'
 import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
@@ -52,9 +53,18 @@ const words = (s: string) => normalize(s.replace(/[._\-[\]()]+/g, ' '))
  * live/karaoke/instrumental take of it.
  */
 export function releaseMatches(title: string, wanted: Pick<Wanted, 'artistName' | 'title'>) {
+  // Release names rarely carry a subtitle or edition: "Gimme Some Truth: The
+  // Ultimate Mixes (Deluxe Edition)" is posted as "John Lennon-Gimme Some
+  // Truth-Remastered-2CD-FLAC-2020".
+  return releaseTitleVariants(wanted.title).some((variant) =>
+    releaseMatchesTitle(title, wanted.artistName, variant),
+  )
+}
+
+function releaseMatchesTitle(title: string, artistName: string, albumTitle: string) {
   const t = words(title)
-  const artist = words(wanted.artistName)
-  const album = words(albumTitleKey(wanted.title))
+  const artist = words(artistName)
+  const album = words(albumTitleKey(albumTitle))
   if (!artist || !album) return false
   if (!(t === artist || t.startsWith(`${artist} `))) return false
   // The album title comes right after the artist (a year may sit between:
@@ -233,7 +243,11 @@ export function createUsenetSource(opts: {
             ref: { ...c.ref, wantedTrack: wanted.title, artistName: wanted.artistName },
           }))
       }
-      return usenetCandidates(await searchReleases(wanted.artistName, wanted.title), wanted)
+      for (const variant of releaseTitleVariants(wanted.title)) {
+        const found = usenetCandidates(await searchReleases(wanted.artistName, variant), wanted)
+        if (found.length > 0) return found
+      }
+      return []
     },
 
     async browse(q) {

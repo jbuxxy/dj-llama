@@ -52,6 +52,19 @@ export function titleVariants(title: string, artistName?: string): string[] {
   return [...new Set(out)]
 }
 
+/**
+ * Names a release or a folder may carry: the full title, then its main
+ * title before a colon ("Gimme Some Truth" for "Gimme Some Truth: The
+ * Ultimate Mixes"). Never the part after the colon alone -- "The Musical"
+ * would match any musical.
+ */
+export function releaseTitleVariants(title: string): string[] {
+  const out = [title]
+  const main = title.match(/^(.+?):\s+.+$/)?.[1]
+  if (main && standsAlone(main)) out.push(main.trim())
+  return out
+}
+
 // Edition words that name the same album: "Views (Deluxe)", "Rumours
 // (Super Deluxe Edition)", "OK Computer OKNOTOK 1997 2017" stays distinct.
 const EDITION =
@@ -63,13 +76,26 @@ const EDITION =
  * ("Everybody Else Is Doing It, So Why Can't We?" is the same record
  * without the comma and question mark).
  */
-export function albumTitleKey(title: string): string {
+// A language or regional edition is a different record, even when the
+// bracket also says "Deluxe Edition": "The Little Mermaid (Mandarin Chinese
+// Original Motion Picture Soundtrack/Deluxe Edition)" is not the English one.
+const LANGUAGE_EDITION =
+  /[([][^)\]]*\b(mandarin|cantonese|chinese|japanese|korean|spanish|español|latino|latin american|french|français|german|deutsch|italian|portuguese|brazilian|dutch|swedish|russian|hindi|tamil|telugu|thai|polish|turkish|arabic|hebrew)\b[^)\]]*[)\]]/i
+
+/** The title without Apple's " - Single"/" - EP" or edition brackets, as written. */
+export function stripEdition(title: string): string {
   let t = title.replace(/\s+-\s+(single|ep)$/i, '')
   for (let i = 0; i < 3; i++) {
+    if (LANGUAGE_EDITION.test(t.match(/[([][^)\]]*[)\]]\s*$/)?.[0] ?? '')) break
     const next = t.replace(EDITION, '')
     if (next === t) break
     t = next
   }
+  return t.trim() || title
+}
+
+export function albumTitleKey(title: string): string {
+  let t = stripEdition(title)
   t = t.replace(/^.+?\s+presents:?\s+(?=\S)/i, '')
   const n = normalize(t)
   // A title that is only symbols ("÷") keeps them.

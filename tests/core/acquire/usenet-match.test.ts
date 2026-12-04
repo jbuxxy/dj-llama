@@ -99,3 +99,20 @@ describe('self-titled albums', () => {
     ).toBe(true)
   })
 })
+
+describe('release names without the subtitle', () => {
+  it('matches a release named for the main title', () => {
+    expect(
+      releaseMatches('John Lennon-Gimme Some Truth-Remastered-2CD-FLAC-2020-THEVOiD', {
+        artistName: 'John Lennon',
+        title: 'Gimme Some Truth: The Ultimate Mixes (Deluxe Edition)',
+      }),
+    ).toBe(true)
+    expect(
+      releaseMatches('Various.Artists-The.Musical.Flash-Hits-2004', {
+        artistName: 'Various Artists',
+        title: 'Finding Nemo: The Musical',
+      }),
+    ).toBe(false)
+  })
+})
