@@ -4,8 +4,9 @@ import { strategyPolicy } from '@/core/playlists/policy'
 import { getSeasonalPreset } from '@/core/playlists/seasonal-presets'
 import type { PlaylistRow as PlaylistRowData } from '../lib/api'
 import {
+  formatAgoShort,
   formatPlaylistRelativeTime,
-  formatSchedule,
+  formatScheduleShort,
   STATUS_BADGES,
   strategyBadge,
 } from '../lib/playlist-format'
@@ -88,12 +89,20 @@ export function PlaylistRow({
 }) {
   const navigate = useNavigate()
   const { items, dialogs } = usePlaylistMenu(playlist, menu)
-  const section = strategyPolicy(playlist.strategy).section
+  const policy = strategyPolicy(playlist.strategy)
+  const section = policy.section
   const typeBadge = strategyBadge(playlist.strategy)
   const seasonal = section === 'seasonal'
-  // Seasonal 'pending_review' only means "out of season" -- not something to review.
-  const statusBadge = seasonal ? undefined : STATUS_BADGES[playlist.status]
+  // Seasonal 'pending_review' only means "out of season", and a playlist that
+  // always goes straight to Plex has nothing to review -- neither gets the badge.
+  const statusBadge =
+    seasonal || (policy.autoPush === 'always' && playlist.status === 'pending_review')
+      ? undefined
+      : STATUS_BADGES[playlist.status]
   const pendingReview = playlist.status === 'pending_review' && section === 'custom'
+  // Generated but not in Plex (Plex was down when it ran): Generate pushes it again.
+  const notInPlex =
+    policy.autoPush === 'always' && !!playlist.lastGeneratedAt && !playlist.pushedToPlex
   // Daily Mix is always on and seasonal rows are switched by their preset,
   // so neither gets its own toggle here.
   const showToggle = section !== 'daily-mix' && section !== 'seasonal'
@@ -112,82 +121,94 @@ export function PlaylistRow({
     const windowText = seasonalWindowText(playlist)
     if (windowText) meta.push(windowText)
   } else {
-    meta.push(formatSchedule(playlist.schedule))
+    meta.push(formatScheduleShort(playlist.schedule))
   }
   if (!seasonal || playlist.lastGeneratedAt) {
     meta.push(
-      playlist.lastGeneratedAt
-        ? `Updated ${formatPlaylistRelativeTime(playlist.lastGeneratedAt, 'never')}`
-        : 'Not generated yet',
+      playlist.lastGeneratedAt ? formatAgoShort(playlist.lastGeneratedAt) : 'Not generated yet',
     )
   }
-  if (!seasonal && playlist.status === 'pending_review' && playlist.reviewExpiresAt) {
+  if (!seasonal && pendingReview && playlist.reviewExpiresAt) {
     meta.push(`Expires ${formatPlaylistRelativeTime(playlist.reviewExpiresAt, 'never')}`)
   }
+  const updatedTitle = playlist.lastGeneratedAt
+    ? `Updated ${formatPlaylistRelativeTime(playlist.lastGeneratedAt, 'never')}`
+    : undefined
 
   return (
     <>
       {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: mouse convenience only -- the playlist name is the keyboard-reachable link */}
       <div
         onClick={href ? () => navigate(href) : undefined}
-        className={`flex flex-wrap items-center gap-x-3 gap-y-2 py-3 px-3 -mx-3 rounded-lg transition-colors ${
+        className={`flex items-center gap-3 py-3 px-3 -mx-3 rounded-lg transition-colors ${
           href ? 'cursor-pointer hover:bg-surface' : ''
         } ${playlist.enabled ? '' : 'opacity-70'}`}
       >
-        <div className="flex items-center gap-3 flex-1 min-w-[14rem]">
-          <PlaylistCover
-            name={playlist.name}
-            coverUrl={playlist.coverUrl}
-            collageUrls={playlist.collageUrls}
-            size={11}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {href ? (
-                <Link
-                  to={href}
-                  onClick={(e) => e.stopPropagation()}
-                  className="font-medium text-sm text-text truncate hover:text-accent transition-colors"
-                  title={playlist.name}
-                >
-                  {playlist.name}
-                </Link>
-              ) : (
-                <span className="font-medium text-sm text-text truncate" title={playlist.name}>
-                  {playlist.name}
-                </span>
-              )}
+        <PlaylistCover
+          name={playlist.name}
+          coverUrl={playlist.coverUrl}
+          collageUrls={playlist.collageUrls}
+          size={12}
+        />
+        <div className="min-w-0 flex-1">
+          {href ? (
+            <Link
+              to={href}
+              onClick={(e) => e.stopPropagation()}
+              className="block font-medium text-sm leading-snug text-text line-clamp-2 break-words hover:text-accent transition-colors"
+              title={playlist.name}
+            >
+              {playlist.name}
+            </Link>
+          ) : (
+            <span
+              className="block font-medium text-sm leading-snug text-text line-clamp-2 break-words"
+              title={playlist.name}
+            >
+              {playlist.name}
+            </span>
+          )}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-1 text-xs text-muted">
+            {/* The section tabs already say Daily Mix; the pill would repeat the name. */}
+            {section !== 'daily-mix' && (
               <Pill className={typeBadge.className}>{typeBadge.label}</Pill>
-              {statusBadge && <Pill className={statusBadge.className}>{statusBadge.label}</Pill>}
-              {!playlist.enabled && <Pill className="bg-muted/15 text-muted">Paused</Pill>}
-            </div>
-            <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-xs text-muted">
-              {playlist.config?.importSource && (
-                <ImportSourceBadge
-                  source={playlist.config.importSource}
-                  url={playlist.config.importPlaylistId}
-                />
-              )}
-              {owner && <span className="text-text font-medium shrink-0">{owner} ·</span>}
-              <span className="truncate">{meta.join(' · ')}</span>
-            </div>
-            {description && <p className="text-xs text-muted/80 truncate mt-0.5">{description}</p>}
-            {extra}
+            )}
+            {statusBadge && <Pill className={statusBadge.className}>{statusBadge.label}</Pill>}
+            {notInPlex && (
+              <Pill className="bg-warning/15 text-warning">
+                <span title="Plex couldn't be reached last time; Generate sends it again">
+                  Not in Plex
+                </span>
+              </Pill>
+            )}
+            {!playlist.enabled && <Pill className="bg-muted/15 text-muted">Paused</Pill>}
+            {playlist.config?.importSource && (
+              <ImportSourceBadge
+                source={playlist.config.importSource}
+                url={playlist.config.importPlaylistId}
+              />
+            )}
+            {owner && <span className="text-text font-medium">{owner} ·</span>}
+            <span className="min-w-0" title={updatedTitle}>
+              {meta.join(' · ')}
+            </span>
           </div>
+          {description && (
+            <p className="hidden sm:block text-xs text-muted/80 truncate mt-0.5">{description}</p>
+          )}
+          {extra}
         </div>
 
         {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: stops action clicks from opening the row */}
-        <div
-          className="flex items-center gap-2 ml-auto shrink-0"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
           {seasonal ? null : pendingReview ? (
-            <PushToPlexButton playlistId={playlist.id} onPushed={onChanged} />
+            <PushToPlexButton playlistId={playlist.id} onPushed={onChanged} size="row" />
           ) : (
             <GenerateButton
               playlistId={playlist.id}
               onGenerated={onChanged}
               generateFn={generateFn}
+              size="row"
               title={section === 'imported' ? 'Re-sync from the source playlist now' : undefined}
             />
           )}

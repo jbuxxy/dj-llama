@@ -6,6 +6,26 @@ export function formatSchedule(cron: string | null): string {
   return describeSchedule(cron)
 }
 
+/** Schedule for a list row: "Daily 5:00 AM", "Mondays 8:00 AM". */
+export function formatScheduleShort(cron: string | null): string {
+  return formatSchedule(cron)
+    .replace(/^Every day at /, 'Daily ')
+    .replace(/^Every (Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday) at /, '$1s ')
+    .replace(/^Monthly on the (\w+) at /, 'Monthly, $1, ')
+}
+
+/** "just now", "5m ago", "14h ago", "4d ago", else a date. */
+export function formatAgoShort(dateStr: string): string {
+  const minutes = Math.round((Date.now() - new Date(dateStr).getTime()) / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.round(hours / 24)
+  if (days < 30) return `${days}d ago`
+  return formatShortDate(new Date(dateStr))
+}
+
 export function formatPlaylistRelativeTime(dateStr: string | null, neverLabel: string): string {
   if (!dateStr) return neverLabel
   const date = new Date(dateStr)

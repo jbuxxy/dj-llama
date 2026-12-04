@@ -23,14 +23,25 @@ import { Toggle } from './toggle'
 import type { ActionMenuItem } from './ui/action-menu'
 import { Spinner } from './ui/spinner'
 
-type Size = 'sm' | 'lg'
+type Size = 'sm' | 'lg' | 'row'
 
 const GENERATE_CLASSES: Record<Size, string> = {
   sm: 'px-2.5 py-1.5 text-xs gap-1.5',
   lg: 'px-3 py-1.5 text-sm gap-1.5',
+  // List rows: a square icon button on phones, icon + label from sm up.
+  row: 'justify-center h-9 w-9 sm:w-auto sm:px-2.5 text-xs gap-1.5',
 }
-const ICON_SIZE: Record<Size, number> = { sm: 11, lg: 14 }
-const SPINNER_SIZE: Record<Size, string | undefined> = { sm: undefined, lg: 'w-3.5 h-3.5' }
+// The label next to the icon; hidden on phones for list rows (the button
+// keeps it as its accessible name).
+function ButtonLabel({ size, children }: { size: Size; children: ReactNode }) {
+  return <span className={size === 'row' ? 'hidden sm:inline' : undefined}>{children}</span>
+}
+const ICON_SIZE: Record<Size, number> = { sm: 11, lg: 14, row: 14 }
+const SPINNER_SIZE: Record<Size, string | undefined> = {
+  sm: undefined,
+  lg: 'w-3.5 h-3.5',
+  row: 'w-3.5 h-3.5',
+}
 
 // Every "kick off a generate" button on the playlists page and its detail
 // page shares this exact shape (spinner-while-in-flight via the shared
@@ -74,15 +85,16 @@ export function GenerateButton({
       type="button"
       onClick={handleGenerate}
       disabled={generating}
-      className={`flex items-center ${GENERATE_CLASSES[size]} bg-accent/15 text-accent rounded font-medium hover:bg-accent/25 disabled:opacity-60 disabled:cursor-not-allowed transition-colors`}
+      className={`flex items-center ${GENERATE_CLASSES[size]} bg-accent/15 text-accent rounded-md font-medium hover:bg-accent/25 disabled:opacity-60 disabled:cursor-not-allowed transition-colors`}
       title={title}
+      aria-label={generating ? 'Generating...' : ACTIONS.generate.label}
     >
       {generating ? (
         <Spinner className={SPINNER_SIZE[size]} />
       ) : (
         <Icon size={ICON_SIZE[size]} aria-hidden="true" />
       )}
-      {generating ? 'Generating...' : ACTIONS.generate.label}
+      <ButtonLabel size={size}>{generating ? 'Generating...' : ACTIONS.generate.label}</ButtonLabel>
     </button>
   )
 }
@@ -235,14 +247,16 @@ export function PushToPlexButton({
       type="button"
       onClick={handlePush}
       disabled={pushing}
-      className={`flex items-center ${GENERATE_CLASSES[size]} bg-approve/15 text-approve rounded font-medium hover:bg-approve/25 disabled:opacity-60 disabled:cursor-not-allowed transition-colors`}
+      className={`flex items-center ${GENERATE_CLASSES[size]} bg-approve/15 text-approve rounded-md font-medium hover:bg-approve/25 disabled:opacity-60 disabled:cursor-not-allowed transition-colors`}
+      title={ACTIONS.pushToPlex.label}
+      aria-label={pushing ? 'Pushing...' : ACTIONS.pushToPlex.label}
     >
       {pushing ? (
         <Spinner className={SPINNER_SIZE[size]} />
       ) : (
         <Icon size={ICON_SIZE[size]} aria-hidden="true" />
       )}
-      {pushing ? 'Pushing...' : ACTIONS.pushToPlex.label}
+      <ButtonLabel size={size}>{pushing ? 'Pushing...' : ACTIONS.pushToPlex.label}</ButtonLabel>
     </button>
   )
 }

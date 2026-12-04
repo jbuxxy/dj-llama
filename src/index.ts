@@ -1722,6 +1722,10 @@ async function generatePlaylistNow(playlistId: number): Promise<void> {
 
     const reviewWindowDays = prefs.reviewWindowDays ?? 14
     const usesReviewExpiry = !pushed && policy.reviewExpires
+    // A playlist that always goes straight to Plex (Daily Mix, curated,
+    // imports) has nothing to review when a push fails (Plex down): it stays
+    // active, marked not in Plex, and the next run or Generate pushes it.
+    const awaitingReview = !pushed && policy.autoPush !== 'always'
 
     // Once pushed, trackCount reflects what Plex actually added, not the
     // pre-push candidate list -- otherwise a partial/failed match silently
@@ -1733,15 +1737,16 @@ async function generatePlaylistNow(playlistId: number): Promise<void> {
       description: playlist.description,
       lastGeneratedAt: new Date(),
       trackCount,
-      status: pushed ? 'active' : 'pending_review',
+      status: awaitingReview ? 'pending_review' : 'active',
       pushedToPlex: pushed,
-      reviewExpiresAt: usesReviewExpiry
-        ? new Date(Date.now() + reviewWindowDays * 24 * 60 * 60 * 1000)
-        : null,
+      reviewExpiresAt:
+        usesReviewExpiry && awaitingReview
+          ? new Date(Date.now() + reviewWindowDays * 24 * 60 * 60 * 1000)
+          : null,
     })
 
     console.log(
-      `[playlist-scheduler] Playlist '${playlist.name}' (id=${playlist.id}): ${trackCount} tracks${pushed ? ', pushed to Plex' : ', awaiting review'}`,
+      `[playlist-scheduler] Playlist '${playlist.name}' (id=${playlist.id}): ${trackCount} tracks${pushed ? ', pushed to Plex' : awaitingReview ? ', awaiting review' : ', not pushed (Plex unavailable)'}`,
     )
 
     // Per-user, only when the playlist actually landed in 'pending_review' just
@@ -1749,7 +1754,7 @@ async function generatePlaylistNow(playlistId: number): Promise<void> {
     // awaiting a decision, not the common auto-pushed case. `playlist.status`
     // itself is stale here (updatePlaylistRow doesn't mutate the local object),
     // so branch on `pushed` directly rather than re-reading it.
-    if (!pushed && playlist.userId != null) {
+    if (awaitingReview && playlist.userId != null) {
       getUserById(db, playlist.userId)
         .then((user) => {
           const userChannels = decryptChannelSecrets(

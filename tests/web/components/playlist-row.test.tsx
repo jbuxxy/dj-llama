@@ -55,16 +55,31 @@ describe('PlaylistRow', () => {
   it('shows type badge, schedule and track count on one meta line', () => {
     renderRow()
     expect(screen.getByText('Weekly Digest')).toBeInTheDocument()
-    expect(screen.getByText(/18 tracks · Every day at 12:00 AM · Not generated yet/)).toBeTruthy()
+    expect(screen.getByText('18 tracks · Daily 12:00 AM · Not generated yet')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Weekend Mix' })).toHaveAttribute(
       'href',
       '/playlists/7',
     )
   })
 
-  it('formats the last-generated date', () => {
-    renderRow({ lastGeneratedAt: '2026-02-11T10:30:00.000Z' })
-    expect(screen.getByText(/Updated .*Feb\s*11/)).toBeTruthy()
+  it('says how long ago it was updated, with the full time on hover', () => {
+    const fiveHoursAgo = new Date(Date.now() - 5 * 3_600_000).toISOString()
+    renderRow({ lastGeneratedAt: fiveHoursAgo })
+    const meta = screen.getByText(/18 tracks · Daily 12:00 AM · 5h ago/)
+    expect(meta).toHaveAttribute('title', 'Updated 5 hours ago')
+  })
+
+  it('never shows a Daily Mix as pending review; says when it is not in Plex', () => {
+    renderRow({
+      strategy: 'daily_mix',
+      status: 'pending_review',
+      pushedToPlex: false,
+      lastGeneratedAt: new Date().toISOString(),
+    })
+    expect(screen.queryByText('Pending Review')).toBeNull()
+    expect(screen.queryByText('Daily Mix')).toBeNull()
+    expect(screen.getByText('Not in Plex')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeInTheDocument()
   })
 
   it('labels a disabled playlist as paused', () => {
