@@ -48,6 +48,10 @@ export type BridgeAlbum = {
   tracks: BridgeSong[]
 }
 
+// What a pasted link may hand yt-dlp and the bridge: ids only, never options.
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
+const BROWSE_ID = /^MPRE[A-Za-z0-9_-]{5,60}$/
+
 /** One call to the ytmusicapi bridge (also the catalog's YouTube Music fallback). */
 export function bridge<T>(args: string[]): Promise<T> {
   return cachedCatalog('youtube', args.join(' '), () => bridgeNow<T>(args))
@@ -154,6 +158,41 @@ export function createYoutubeSource(): AcquireSource {
     return join(dir, file)
   }
 
+  function songCandidate(hit: BridgeSong): SourceCandidate {
+    return {
+      source: 'youtube',
+      tier: 'standard',
+      label: `YouTube Music: ${hit.artists.join(', ')} - ${hit.title}`,
+      ref: {
+        coverUrl: hit.coverUrl ?? undefined,
+        albumId: hit.albumId ?? undefined,
+        videos: [
+          { videoId: hit.videoId, title: hit.title, artists: hit.artists, album: hit.albumTitle },
+        ],
+      },
+      detail: {
+        artistName: hit.artists.join(', '),
+        title: hit.title,
+        albumTitle: hit.albumTitle ?? undefined,
+        durationMs: hit.durationSeconds ? hit.durationSeconds * 1000 : undefined,
+      },
+    }
+  }
+
+  function albumRef(album: BridgeAlbum, playable: BridgeSong[]): Record<string, unknown> {
+    return {
+      albumTitle: album.title,
+      year: album.year,
+      coverUrl: album.coverUrl,
+      videos: playable.map((t) => ({
+        videoId: t.videoId,
+        title: t.title,
+        artists: t.artists,
+        trackNumber: t.trackNumber,
+      })),
+    }
+  }
+
   return {
     id: 'youtube',
 
@@ -236,6 +275,14 @@ export function createYoutubeSource(): AcquireSource {
     },
 
     async download(candidate: SourceCandidate, destDir, onProgress) {
+      // A manually chosen album carries only its id.
+      if (!candidate.ref.videos && typeof candidate.ref.browseId === 'string') {
+        const album = await bridge<BridgeAlbum>(['album', candidate.ref.browseId])
+        const playable = album.tracks.filter((t) => t.videoId)
+        if (playable.length === 0)
+          throw new Error('That YouTube Music album has no playable tracks')
+        candidate = { ...candidate, ref: albumRef(album, playable) }
+      }
       const videos = candidate.ref.videos as Array<{
         videoId: string
         title: string
@@ -281,6 +328,76 @@ export function createYoutubeSource(): AcquireSource {
         onProgress?.(Math.round(((i + 1) / videos.length) * 100))
       }
       return files
+    },
+
+    async browse(q) {
+      const text = query(q.artistName, q.title)
+      if (q.kind === 'track') {
+        const res = await bridge<{ songs: BridgeSong[] }>(['search', text, '--limit', '15'])
+        return res.songs
+          .filter((s) => VIDEO_ID.test(s.videoId))
+          .slice(0, 12)
+          .map(songCandidate)
+      }
+      const res = await bridge<{ albums: BridgeAlbumHit[] }>([
+        'search',
+        text,
+        '--kind',
+        'albums',
+        '--limit',
+        '10',
+      ])
+      return res.albums
+        .filter((a) => BROWSE_ID.test(a.browseId))
+        .map((a) => ({
+          source: 'youtube' as const,
+          tier: 'standard' as const,
+          label: `YouTube Music album: ${a.artists.join(', ')} - ${a.title}`,
+          ref: { browseId: a.browseId },
+          detail: { artistName: a.artists.join(', '), title: a.title },
+        }))
+    },
+
+    async fromLink(url, kind) {
+      let u: URL
+      try {
+        u = new URL(url)
+      } catch {
+        return null
+      }
+      const host = u.hostname.replace(/^(www|m|music)\./, '')
+      if (host !== 'youtube.com' && host !== 'youtu.be') return null
+      const browse = u.pathname.match(/^\/browse\/([A-Za-z0-9_-]+)$/)?.[1]
+      if (browse) {
+        if (!BROWSE_ID.test(browse)) throw new Error('Not a YouTube Music album link')
+        if (kind === 'track') throw new Error('That is an album link; this download is a song')
+        const album = await bridge<BridgeAlbum>(['album', browse])
+        const playable = album.tracks.filter((t) => t.videoId)
+        if (playable.length === 0) throw new Error('That album has no playable tracks')
+        return {
+          source: 'youtube',
+          tier: 'standard',
+          label: `YouTube Music album: ${album.artists.join(', ')} - ${album.title}`,
+          ref: albumRef(album, playable),
+          detail: {
+            artistName: album.artists.join(', '),
+            title: album.title,
+            fileCount: playable.length,
+          },
+        }
+      }
+      const id =
+        host === 'youtu.be'
+          ? u.pathname.slice(1)
+          : (u.searchParams.get('v') ?? u.pathname.match(/^\/shorts\/([^/]+)$/)?.[1] ?? '')
+      if (!VIDEO_ID.test(id)) throw new Error('Could not find a video in that YouTube link')
+      if (kind === 'album') throw new Error('That is a single video; this download is an album')
+      return {
+        source: 'youtube',
+        tier: 'standard',
+        label: `YouTube video ${id}`,
+        ref: { videos: [{ videoId: id, title: '', artists: [] }] },
+      }
     },
 
     async testConnection() {

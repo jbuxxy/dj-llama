@@ -1601,6 +1601,33 @@ export const retryDownloadApi = (id: number) =>
   fetchApi<void>(`/downloads/${id}/retry`, { method: 'POST' })
 export const cancelDownloadApi = (id: number) =>
   fetchApi<void>(`/downloads/${id}/cancel`, { method: 'POST' })
+export type ManualResult = {
+  id: string
+  source: 'deezer' | 'soulseek' | 'youtube' | 'usenet'
+  tier: 'standard' | 'high' | 'lossless' | 'hires'
+  label: string
+  detail?: {
+    artistName?: string
+    title?: string
+    albumTitle?: string
+    durationMs?: number
+    sizeBytes?: number
+    fileCount?: number
+  }
+}
+export type ManualSearchResponse = {
+  results: ManualResult[]
+  errors: Partial<Record<ManualResult['source'], string>>
+}
+export const manualSearchApi = (id: number, artistName: string, title: string) =>
+  fetchApi<ManualSearchResponse>(`/downloads/${id}/search`, {
+    method: 'POST',
+    body: JSON.stringify({ artistName, title }),
+  })
+export const pickManualResultApi = (id: number, resultId: string) =>
+  fetchApi<void>(`/downloads/${id}/pick`, { method: 'POST', body: JSON.stringify({ resultId }) })
+export const downloadFromLinkApi = (id: number, url: string) =>
+  fetchApi<void>(`/downloads/${id}/link`, { method: 'POST', body: JSON.stringify({ url }) })
 export const testDownloaderSources = () =>
   fetchApi<Record<string, { success: boolean; message: string }>>('/downloads/sources/test')
 export type PlexFolderStatus = {
@@ -1626,6 +1653,7 @@ export type ActivityItem = DownloadRecord & {
   triedCount: number
   parentId: number | null
   isrc: string | null
+  durationMs: number | null
   replacesPath: string | null
   catalog: Record<string, unknown> | null
   requestId: number | null

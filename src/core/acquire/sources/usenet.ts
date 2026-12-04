@@ -1,17 +1,20 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
+import { titleMatches } from '@/core/catalog/match'
 import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import type { QualityTier } from '../quality'
 import { albumTitleKey } from '../request-album'
 import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
+import { titleFromFilename } from './slskd'
 
-// Usenet, albums only: Prowlarr searches the Usenet indexers, SABnzbd
+// Usenet: Prowlarr searches the Usenet indexers, SABnzbd
 // downloads and unpacks. A release name says the format ("WEB-FLAC",
 // "320kbps", "24BIT"); the importer checks the real files afterwards
 // anyway. Downloads go in their own SABnzbd category so nothing else
-// watching "music" tries to import them too.
+// watching "music" tries to import them too. A single song is found
+// through its album: the whole release downloads, and only that song is kept.
 
 const AUDIO = /\.(mp3|flac|m4a|aac|ogg|opus|wav|alac)$/i
 const POLL_MS = 5_000
@@ -106,6 +109,22 @@ export function usenetCandidates(releases: ProwlarrRelease[], wanted: Wanted): S
   return out
 }
 
+/** The one file in a release that is this song (by its file name), or none. */
+export function pickSong(files: string[], title: string, artistName: string): string[] {
+  const hit = files.find((f) => {
+    // Scene names: "03-kanye_west-stronger.flac", "03 - Kanye West - Stronger.flac".
+    const name = basename(f).replace(/_/g, ' ')
+    const plain = titleFromFilename(name, artistName)
+    const lastPart =
+      name
+        .replace(/\.[^.]+$/, '')
+        .split(/\s*-\s*/)
+        .pop() ?? ''
+    return titleMatches(plain, title) || titleMatches(lastPart, title)
+  })
+  return hit ? [hit] : []
+}
+
 async function audioFiles(dir: string): Promise<string[]> {
   const out: string[] = []
   for (const e of await readdir(dir, { withFileTypes: true })) {
@@ -157,6 +176,13 @@ export function createUsenetSource(opts: {
     return body
   }
 
+  async function searchReleases(artistName: string, title: string): Promise<ProwlarrRelease[]> {
+    const query = `${artistName} ${albumTitleKey(title)}`
+    const params = new URLSearchParams({ query, type: 'search', limit: '100' })
+    params.append('categories', '3000')
+    return prowlarrGet<ProwlarrRelease[]>(`/api/v1/search?${params}`)
+  }
+
   let sabCompleteDir: string | null = null
   /** Map SABnzbd's path for a finished job to DJ Llama's. */
   async function localPath(storage: string): Promise<string> {
@@ -188,12 +214,48 @@ export function createUsenetSource(opts: {
     },
 
     async search(wanted) {
-      if (wanted.kind !== 'album') return []
-      const query = `${wanted.artistName} ${albumTitleKey(wanted.title)}`
-      const params = new URLSearchParams({ query, type: 'search', limit: '100' })
-      params.append('categories', '3000')
-      const releases = await prowlarrGet<ProwlarrRelease[]>(`/api/v1/search?${params}`)
-      return usenetCandidates(releases, wanted)
+      if (wanted.kind !== 'album') {
+        // A song: its album's release, keeping only that song. Two at most --
+        // each is a whole album to download for one track.
+        if (!wanted.albumTitle) return []
+        const album: Wanted = {
+          ...wanted,
+          kind: 'album',
+          title: wanted.albumTitle,
+          tracks: undefined,
+          isrc: undefined,
+        }
+        return usenetCandidates(await searchReleases(album.artistName, album.title), album)
+          .slice(0, 2)
+          .map((c) => ({
+            ...c,
+            label: `${c.label} (for “${wanted.title}”)`,
+            ref: { ...c.ref, wantedTrack: wanted.title, artistName: wanted.artistName },
+          }))
+      }
+      return usenetCandidates(await searchReleases(wanted.artistName, wanted.title), wanted)
+    },
+
+    async browse(q) {
+      const releases = (await searchReleases(q.artistName, q.title))
+        .filter((r) => (!r.protocol || r.protocol === 'usenet') && r.downloadUrl)
+        .sort((a, b) => (b.publishDate ?? '').localeCompare(a.publishDate ?? ''))
+        .slice(0, 25)
+      return releases.map((r) => ({
+        source: 'usenet' as const,
+        tier: releaseTier(r.title) ?? 'high',
+        label: `Usenet ${r.indexer ?? ''}: ${r.title}`.replace(/\s+/g, ' '),
+        ref: {
+          guid: r.guid,
+          title: r.title,
+          downloadUrl: r.downloadUrl,
+          size: r.size,
+          ...(q.kind === 'track'
+            ? { wantedTrack: q.wantedTrack ?? q.title, artistName: q.artistName }
+            : {}),
+        },
+        detail: { title: r.title, sizeBytes: r.size },
+      }))
     },
 
     async download(candidate: SourceCandidate, destDir, onProgress) {
@@ -238,8 +300,18 @@ export function createUsenetSource(opts: {
           if (['Completed'].includes(done.status)) {
             if (!done.storage) throw new Error('SABnzbd finished without a folder')
             const folder = await localPath(done.storage)
-            const found = await audioFiles(folder)
+            let found = await audioFiles(folder)
             if (found.length === 0) throw new Error('Release had no audio files')
+            if (typeof candidate.ref.wantedTrack === 'string') {
+              const want = candidate.ref.wantedTrack
+              const artist = String(candidate.ref.artistName ?? '')
+              found = pickSong(found, want, artist)
+              if (found.length === 0) {
+                await removeJob(nzoId, 'history')
+                await rm(folder, { recursive: true, force: true }).catch(() => {})
+                throw new Error(`“${want}” is not in that release`)
+              }
+            }
             // Move into the scratch folder (same disk: a rename), then let
             // SABnzbd forget the job and its leftovers.
             await mkdir(destDir, { recursive: true })

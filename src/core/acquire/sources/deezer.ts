@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { artistCreditMatches, titleMatches } from '@/core/catalog/match'
 import { errMsg } from '@/core/validation'
 import type { QualityTier } from '../quality'
-import type { AcquireSource, DownloadedFile, Wanted } from '../types'
+import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
 
 // Deezer source: the same protocol Lidarr's Deezer plugin and deemix use.
 // An ARL session cookie unlocks the private gateway (gw-light) for track
@@ -53,6 +53,13 @@ type Session = {
   licenseToken: string
   formats: Format[]
   offer: string
+}
+
+type PublicAlbum = {
+  id: number
+  title: string
+  nb_tracks?: number
+  artist?: { name: string }
 }
 
 type PublicTrack = {
@@ -265,6 +272,36 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
     }
   }
 
+  async function bestTier(): Promise<QualityTier> {
+    const s = await getSession()
+    return FORMAT_TIER[s.formats.at(-1) ?? 'MP3_128']
+  }
+
+  function trackCandidate(t: PublicTrack, format: Format): SourceCandidate {
+    return {
+      source: 'deezer',
+      tier: FORMAT_TIER[format],
+      label: `Deezer ${format.replace('_', ' ')}: ${t.artist.name} - ${t.title}`,
+      ref: { trackIds: [t.id], format },
+      detail: {
+        artistName: t.artist.name,
+        title: t.title,
+        albumTitle: t.album?.title,
+        durationMs: t.duration * 1000,
+      },
+    }
+  }
+
+  function albumCandidate(a: PublicAlbum, tier: QualityTier): SourceCandidate {
+    return {
+      source: 'deezer',
+      tier,
+      label: `Deezer album: ${a.artist?.name ?? ''} - ${a.title}`,
+      ref: { albumId: a.id },
+      detail: { artistName: a.artist?.name, title: a.title, fileCount: a.nb_tracks },
+    }
+  }
+
   return {
     id: 'deezer',
 
@@ -325,8 +362,18 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
     },
 
     async download(candidate, destDir, onProgress) {
-      const ids = (candidate.ref.trackIds as number[]) ?? []
-      const format = candidate.ref.format as Format
+      let ids = (candidate.ref.trackIds as number[] | undefined) ?? []
+      // A manually chosen album carries only its id.
+      if (ids.length === 0 && typeof candidate.ref.albumId === 'number') {
+        const tracks = await publicGet<{ data?: PublicTrack[] }>(
+          `/album/${candidate.ref.albumId}/tracks?limit=200`,
+        )
+        ids = (tracks.data ?? []).filter((t) => t.readable !== false).map((t) => t.id)
+        if (ids.length === 0) throw new Error('That Deezer album has no playable tracks')
+      }
+      const format =
+        (candidate.ref.format as Format | undefined) ?? (await bestFormat(String(ids[0])))
+      if (!format) throw new Error('Not available on this Deezer account')
       await mkdir(destDir, { recursive: true })
       const files: DownloadedFile[] = []
       for (let i = 0; i < ids.length; i++) {
@@ -340,6 +387,44 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
       }
       onProgress?.(100)
       return files
+    },
+
+    async browse(query) {
+      const q = encodeURIComponent(`${query.artistName} ${query.title}`.trim())
+      if (query.kind === 'track') {
+        const res = await publicGet<{ data?: PublicTrack[] }>(`/search?q=${q}&limit=12`)
+        const out: SourceCandidate[] = []
+        for (const t of (res.data ?? []).filter((t) => t.readable !== false).slice(0, 10)) {
+          const format = await bestFormat(String(t.id)).catch(() => null)
+          if (!format) continue
+          out.push(trackCandidate(t, format))
+        }
+        return out
+      }
+      const res = await publicGet<{ data?: PublicAlbum[] }>(`/search/album?q=${q}&limit=10`)
+      const tier = await bestTier()
+      return (res.data ?? []).map((a) => albumCandidate(a, tier))
+    },
+
+    async fromLink(url, kind) {
+      const m = url.match(
+        /^https?:\/\/(?:www\.)?deezer\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(track|album)\/(\d{1,12})(?:[/?#]|$)/i,
+      )
+      if (!m) return null
+      const [, type, id] = m
+      if (type?.toLowerCase() === 'track') {
+        if (kind === 'album')
+          throw new Error('That is a Deezer song link; this download is an album')
+        const t = await publicGet<PublicTrack>(`/track/${id}`)
+        if (!t?.id) throw new Error('Deezer has no track with that link')
+        const format = await bestFormat(String(t.id))
+        if (!format) throw new Error('That Deezer track is not playable on this account')
+        return trackCandidate(t, format)
+      }
+      if (kind === 'track') throw new Error('That is a Deezer album link; this download is a song')
+      const a = await publicGet<PublicAlbum>(`/album/${id}`)
+      if (!a?.id) throw new Error('Deezer has no album with that link')
+      return albumCandidate(a, await bestTier())
     },
 
     async testConnection() {

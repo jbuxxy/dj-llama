@@ -223,6 +223,68 @@ export function albumCandidates(responses: SlskResponse[], wanted: Wanted): Sour
     .map(({ score: _score, ...c }) => c)
 }
 
+const BROWSE_LIMIT = 25
+
+/** Manual search: every audio file (songs) or folder (albums), best quality and peer first. */
+export function browseCandidates(
+  responses: SlskResponse[],
+  kind: 'track' | 'album',
+): SourceCandidate[] {
+  const found: Array<SourceCandidate & { score: number }> = []
+  for (const r of responses) {
+    const audio = r.files.filter((f) => !f.isLocked && fileTier(f))
+    if (kind === 'track') {
+      for (const file of audio) {
+        const { base } = remoteParts(file.filename)
+        found.push({
+          source: 'soulseek',
+          tier: fileTier(file) as QualityTier,
+          label: `Soulseek ${r.username}: ${base}`,
+          ref: { username: r.username, files: [{ filename: file.filename, size: file.size }] },
+          detail: {
+            title: base,
+            albumTitle: remoteParts(file.filename).dir,
+            durationMs: file.length ? file.length * 1000 : undefined,
+            sizeBytes: file.size,
+          },
+          score: peerScore(r),
+        })
+      }
+      continue
+    }
+    const byDir = new Map<string, SlskFile[]>()
+    for (const f of audio) {
+      const dir = f.filename.slice(0, Math.max(0, f.filename.search(/[\\/][^\\/]*$/)))
+      byDir.set(dir, [...(byDir.get(dir) ?? []), f])
+    }
+    for (const [dir, files] of byDir) {
+      const tier = files
+        .map((f) => fileTier(f) as QualityTier)
+        .reduce((lo, t) => (tierRank(t) < tierRank(lo) ? t : lo))
+      const name = remoteParts(`${dir}\\x`).dir
+      found.push({
+        source: 'soulseek',
+        tier,
+        label: `Soulseek ${r.username}: ${name} (${files.length} files)`,
+        ref: {
+          username: r.username,
+          files: files.map((fl) => ({ filename: fl.filename, size: fl.size })),
+        },
+        detail: {
+          title: name,
+          fileCount: files.length,
+          sizeBytes: files.reduce((n, f) => n + f.size, 0),
+        },
+        score: peerScore(r),
+      })
+    }
+  }
+  return found
+    .sort((a, b) => b.score - a.score || tierRank(b.tier) - tierRank(a.tier))
+    .slice(0, BROWSE_LIMIT)
+    .map(({ score: _score, ...c }) => c)
+}
+
 export function createSlskdSource(opts: {
   baseUrl: string
   apiKey?: string
@@ -346,6 +408,10 @@ export function createSlskdSource(opts: {
       }
       const responses = await runSearch(queryText(wanted.artistName, wanted.title))
       return albumCandidates(responses, wanted)
+    },
+
+    async browse(q) {
+      return browseCandidates(await runSearch(queryText(q.artistName, q.title)), q.kind)
     },
 
     async download(candidate, _destDir, onProgress) {

@@ -44,6 +44,18 @@ const service = {
   downloader: { planMissingSong: vi.fn(async () => ({ outcome: 'queued', downloadId: 3 })) },
   isEnabled: async () => true,
   target: { id: 'downloader-builtin' },
+  manual: {
+    search: vi.fn(async () => ({ results: [{ id: 'r1', label: 'dz' }], errors: {} })),
+    take: vi.fn((_id: number, resultId: string) =>
+      resultId === '00000000-0000-4000-8000-000000000001'
+        ? { source: 'deezer', tier: 'standard', label: 'dz', ref: { trackIds: [1] } }
+        : null,
+    ),
+    fromLink: vi.fn(async (url: string) => {
+      if (url.includes('youtu')) return { source: 'youtube', tier: 'standard', label: 'v', ref: {} }
+      throw new Error('Paste a YouTube, YouTube Music or Deezer link')
+    }),
+  },
 }
 
 const apps = new Map<boolean, Hono<HonoEnv>>()
@@ -243,6 +255,88 @@ describe('downloads API', () => {
       (await call(admin, 'POST', '/api/v1/downloads/queue', { artistName: 'A', title: 'B' }, false))
         .status,
     ).toBe(503)
+  })
+})
+
+describe('manual search API', () => {
+  const PICK = '00000000-0000-4000-8000-000000000001'
+  async function notFound() {
+    const { row } = await enqueueDownload(db, {
+      kind: 'track',
+      artistName: 'Blur',
+      title: 'Tender',
+    })
+    await updateDownload(db, row.id, { status: 'not_found', nextAttemptAt: new Date() })
+    return row.id
+  }
+
+  it('is for admins only', async () => {
+    const id = await notFound()
+    const body = { artistName: 'Blur', title: 'Tender' }
+    expect((await call(member, 'POST', `/api/v1/downloads/${id}/search`, body)).status).toBe(403)
+    expect(
+      (await call(member, 'POST', `/api/v1/downloads/${id}/pick`, { resultId: PICK })).status,
+    ).toBe(403)
+  })
+
+  it('searches with what the admin typed, for that download', async () => {
+    const id = await notFound()
+    const res = await call(admin, 'POST', `/api/v1/downloads/${id}/search`, {
+      artistName: ' Blur ',
+      title: 'Tender (Single)',
+    })
+    expect(res.status).toBe(200)
+    expect(service.manual.search).toHaveBeenCalledWith(id, {
+      kind: 'track',
+      artistName: 'Blur',
+      title: 'Tender (Single)',
+      wantedTrack: 'Tender',
+    })
+  })
+
+  it('queues the picked result as the next attempt', async () => {
+    const id = await notFound()
+    expect(
+      (await call(admin, 'POST', `/api/v1/downloads/${id}/pick`, { resultId: PICK })).status,
+    ).toBe(204)
+    const row = await getDownload(db, id)
+    expect(row).toMatchObject({ status: 'queued', nextAttemptAt: null, error: null })
+    expect(row?.catalog).toMatchObject({ manualPick: { label: 'dz' } })
+
+    const stale = '00000000-0000-4000-8000-000000000009'
+    await updateDownload(db, id, { status: 'not_found' })
+    expect(
+      (await call(admin, 'POST', `/api/v1/downloads/${id}/pick`, { resultId: stale })).status,
+    ).toBe(410)
+    expect(
+      (await call(admin, 'POST', `/api/v1/downloads/${id}/pick`, { resultId: 'nope' })).status,
+    ).toBe(400)
+  })
+
+  it('takes a pasted link, and says why one is refused', async () => {
+    const id = await notFound()
+    const ok = await call(admin, 'POST', `/api/v1/downloads/${id}/link`, {
+      url: 'https://youtu.be/dQw4w9WgXcQ',
+    })
+    expect(ok.status).toBe(204)
+    expect((await getDownload(db, id))?.catalog).toHaveProperty('manualPick')
+
+    await updateDownload(db, id, { status: 'not_found' })
+    const bad = await call(admin, 'POST', `/api/v1/downloads/${id}/link`, {
+      url: 'https://example.com/song',
+    })
+    expect(bad.status).toBe(400)
+    expect(((await bad.json()) as { title?: string; detail?: string }).title ?? '').toMatch(
+      /YouTube/,
+    )
+  })
+
+  it("won't change a download that is running", async () => {
+    const id = await notFound()
+    await updateDownload(db, id, { status: 'downloading' })
+    expect(
+      (await call(admin, 'POST', `/api/v1/downloads/${id}/pick`, { resultId: PICK })).status,
+    ).toBe(409)
   })
 })
 

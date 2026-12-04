@@ -50,6 +50,12 @@ const activityQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
   offset: z.coerce.number().int().min(0).default(0),
 })
+const manualSearchBody = z.object({
+  artistName: z.string().trim().min(1).max(300),
+  title: z.string().trim().min(1).max(500),
+})
+const pickBody = z.object({ resultId: z.string().uuid() })
+const linkBody = z.object({ url: z.string().trim().url().max(1000) })
 const queueBody = z.object({
   artistName: z.string().min(1).max(300),
   title: z.string().min(1).max(500),
@@ -135,6 +141,89 @@ export function downloadsRoutes(deps: AppDependencies) {
         'errors.download.notFound',
       )
     await cancelDownload(deps.db, id)
+    return c.body(null, 204)
+  })
+
+  // Manual search (admins): every source's plausible results for what the
+  // admin typed; picking one (or pasting a link) queues exactly that.
+  async function manualRow(c: Context<HonoEnv>, id: number) {
+    const row = await getDownload(deps.db, id)
+    if (!row) {
+      return {
+        error: notFoundProblem(
+          c,
+          'download-not-found',
+          'Download not found',
+          'errors.download.notFound',
+        ),
+      }
+    }
+    if (['searching', 'downloading', 'importing'].includes(row.status)) {
+      return { error: apiError(c, 409, 'That download is running right now; try again shortly') }
+    }
+    return { row }
+  }
+
+  async function queuePick(id: number, row: { catalog: unknown }, pick: unknown) {
+    await updateDownload(deps.db, id, {
+      status: 'queued',
+      attempts: 0,
+      error: null,
+      nextAttemptAt: null,
+      progress: null,
+      catalog: { ...((row.catalog as Record<string, unknown> | null) ?? {}), manualPick: pick },
+    })
+  }
+
+  router.post(
+    '/api/v1/downloads/:id/search',
+    guard,
+    zParam(idParam),
+    zJson(manualSearchBody),
+    async (c) => {
+      if (!deps.downloaderService) return apiError(c, 503, 'Downloader not available')
+      const { id } = c.req.valid('param')
+      const found = await manualRow(c, id)
+      if (found.error) return found.error
+      const { artistName, title } = c.req.valid('json')
+      const kind = found.row.kind as 'track' | 'album'
+      return c.json(
+        await deps.downloaderService.manual.search(id, {
+          kind,
+          artistName,
+          title,
+          wantedTrack: kind === 'track' ? found.row.title : undefined,
+        }),
+      )
+    },
+  )
+
+  router.post('/api/v1/downloads/:id/pick', guard, zParam(idParam), zJson(pickBody), async (c) => {
+    if (!deps.downloaderService) return apiError(c, 503, 'Downloader not available')
+    const { id } = c.req.valid('param')
+    const found = await manualRow(c, id)
+    if (found.error) return found.error
+    const pick = deps.downloaderService.manual.take(id, c.req.valid('json').resultId)
+    if (!pick) return apiError(c, 410, 'Those results have expired; search again')
+    await queuePick(id, found.row, pick)
+    return c.body(null, 204)
+  })
+
+  router.post('/api/v1/downloads/:id/link', guard, zParam(idParam), zJson(linkBody), async (c) => {
+    if (!deps.downloaderService) return apiError(c, 503, 'Downloader not available')
+    const { id } = c.req.valid('param')
+    const found = await manualRow(c, id)
+    if (found.error) return found.error
+    let pick: unknown
+    try {
+      pick = await deps.downloaderService.manual.fromLink(
+        c.req.valid('json').url,
+        found.row.kind as 'track' | 'album',
+      )
+    } catch (err) {
+      return apiError(c, 400, err instanceof Error ? err.message : 'Could not use that link')
+    }
+    await queuePick(id, found.row, pick)
     return c.body(null, 204)
   })
 

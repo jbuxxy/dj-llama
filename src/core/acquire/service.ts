@@ -31,6 +31,7 @@ import { getSettings } from '@/db/queries/settings'
 import { getOwnerUserId } from '@/db/queries/users'
 import { isNewMusic } from './new-releases'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
+import { createManualSearch } from './manual-search'
 import { createPlexPacing } from './plex-pacing'
 import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './quality'
 import { createSourceHealth } from './resilience'
@@ -433,6 +434,18 @@ export function createDownloaderService(deps: {
 
   let followTimer: ReturnType<typeof setInterval> | null = null
 
+  const enabledSources = async (): Promise<AcquireSource[]> => {
+    const s = await settings()
+    if (!s) return []
+    const map = sourcesFor(s)
+    const off = new Set(s.downloaderDisabledSources ?? [])
+    return completeSourceOrder(s.downloaderSourceOrder)
+      .filter((id) => !off.has(id))
+      .map((id) => map.get(id as SourceId))
+      .filter((src): src is AcquireSource => !!src)
+  }
+  const manual = createManualSearch({ sources: enabledSources })
+
   async function testSourcesNow(): Promise<Record<string, { success: boolean; message: string }>> {
     const s = await settings()
     if (!s) return {}
@@ -465,6 +478,9 @@ export function createDownloaderService(deps: {
     sourceHealth: () => sourceHealth.snapshot(),
 
     testSources: testSourcesNow,
+
+    /** Manual search for a download, and queuing what the person picked. */
+    manual,
 
     checkFollowedArtists,
     planUpgrades,

@@ -34,6 +34,24 @@ export type SourceCandidate = {
   label: string
   /** Source-specific data needed to download it (ids, usernames, file paths). JSON-serializable. */
   ref: Record<string, unknown>
+  /** What it is, for a person choosing between results (manual search). */
+  detail?: {
+    artistName?: string
+    title?: string
+    albumTitle?: string
+    durationMs?: number
+    sizeBytes?: number
+    fileCount?: number
+  }
+}
+
+/** A person's own search: artist and title as they typed them. */
+export type ManualQuery = {
+  kind: 'track' | 'album'
+  artistName: string
+  title: string
+  /** For a song: its own title, when the search names its album instead (Usenet). */
+  wantedTrack?: string
 }
 
 export type DownloadedFile = {
@@ -66,6 +84,13 @@ export interface AcquireSource {
     onProgress?: (percent: number) => void,
   ): Promise<DownloadedFile[]>
   testConnection(): Promise<{ success: boolean; message: string }>
+  /**
+   * Manual search: everything plausible for what a person typed, best
+   * first, without the automatic search's checks -- the person decides.
+   */
+  browse?(query: ManualQuery): Promise<SourceCandidate[]>
+  /** A pasted link to this source (a YouTube video, a Deezer track), or null when it isn't one. */
+  fromLink?(url: string, kind: 'track' | 'album'): Promise<SourceCandidate | null>
 }
 
 export const ALL_SOURCES: SourceId[] = ['deezer', 'soulseek', 'usenet', 'youtube']

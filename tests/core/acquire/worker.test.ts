@@ -728,3 +728,48 @@ describe('downloader import checks', () => {
     expect(io.moveFile).not.toHaveBeenCalled()
   })
 })
+
+
+/** The patch passed to the last updateDownload call. */
+const lastPatch = () =>
+  (db.updateDownload.mock.calls.at(-1) as unknown[] | undefined)?.[2] as Record<string, unknown>
+
+describe('a result picked by hand', () => {
+  it('downloads only that result, without searching or the length check', async () => {
+    // 4 minutes against an expected 3: an automatic match would reject it.
+    io.probe.mockResolvedValue({ codec: 'mp3', bitrateKbps: 128, durationMs: 240_000, tags: {} })
+    const picked = cand('youtube', 'standard', 'picked')
+    const yt = source('youtube', [cand('youtube', 'standard', 'auto')])
+    await downloader([yt]).processOne(row({ catalog: { manualPick: picked, album: null } }))
+    expect(yt.search).not.toHaveBeenCalled()
+    expect(yt.download.mock.calls[0]?.[0].label).toBe('picked')
+    const last = lastPatch()
+    expect(last).toMatchObject({ status: 'imported' })
+    expect(last.catalog).not.toHaveProperty('manualPick')
+  })
+
+  it('when the pick fails, says so and lets the automatic search take over', async () => {
+    const yt = source('youtube', [])
+    yt.download.mockRejectedValueOnce(new Error('video unavailable'))
+    await downloader([yt]).processOne(
+      row({ catalog: { manualPick: cand('youtube', 'standard', 'picked') } }),
+    )
+    const last = lastPatch()
+    expect(last).toMatchObject({
+      status: 'failed',
+      error: 'Your choice failed: video unavailable',
+      nextAttemptAt: expect.any(Date),
+    })
+    expect(last.catalog).toEqual({})
+  })
+
+  it('fails clearly when the picked source has since been turned off', async () => {
+    await downloader([]).processOne(
+      row({ catalog: { manualPick: cand('usenet', 'lossless', 'nzb') } }),
+    )
+    expect(lastPatch()).toMatchObject({
+      status: 'failed',
+      error: 'Your choice failed: usenet is turned off',
+    })
+  })
+})

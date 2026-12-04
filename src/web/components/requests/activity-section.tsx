@@ -8,6 +8,7 @@ import {
   Loader2,
   Music,
   RotateCcw,
+  Search,
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -23,6 +24,7 @@ import {
 } from '../../lib/api'
 import { formatRelativeTime } from '../../lib/format-time'
 import { Button } from '../ui/button'
+import { ManualSearchDialog } from './manual-search-dialog'
 
 // The built-in downloader's view on the Requests page: four status tiles
 // (each a filter), a banner when a source needs a person, and rows that say
@@ -194,6 +196,8 @@ export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
               <ActivityRow
                 key={item.id}
                 item={item}
+                isAdmin={isAdmin}
+                onChanged={() => qc.invalidateQueries({ queryKey: ['request-activity'] })}
                 onRetry={() => act(() => retryDownloadApi(item.id), 'Trying again now')}
                 onCancel={() => act(() => cancelDownloadApi(item.id), 'Stopped')}
               />
@@ -329,14 +333,19 @@ function plainError(error: string | null): string {
 
 function ActivityRow({
   item,
+  isAdmin,
+  onChanged,
   onRetry,
   onCancel,
 }: {
   item: ActivityItem
+  isAdmin: boolean
+  onChanged: () => void
   onRetry: () => void
   onCancel: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const [searching, setSearching] = useState(false)
   const { headline, details } = describe(item)
   const active = ['queued', 'searching', 'downloading', 'importing'].includes(item.status)
   const retryable =
@@ -402,6 +411,17 @@ function ActivityRow({
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {isAdmin && (item.status === 'failed' || item.status === 'not_found') && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSearching(true)}
+              title="Search for it yourself"
+              aria-label="Search for it yourself"
+            >
+              <Search size={14} />
+            </Button>
+          )}
           {retryable && (
             <Button
               variant="ghost"
@@ -426,6 +446,9 @@ function ActivityRow({
           )}
         </div>
       </div>
+      {searching && (
+        <ManualSearchDialog item={item} onClose={() => setSearching(false)} onQueued={onChanged} />
+      )}
     </li>
   )
 }

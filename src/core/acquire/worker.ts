@@ -87,6 +87,8 @@ export type DownloaderDeps = {
 }
 
 type CatalogSnapshot = {
+  /** A result a person chose by hand (manual search or a pasted link): tried alone, once. */
+  manualPick?: SourceCandidate
   provider?: string
   /** No catalog lists this album: no tracklist, file-sharing sources only. */
   uncatalogued?: boolean
@@ -640,13 +642,18 @@ export function createDownloader(deps: DownloaderDeps) {
     workDir: string,
     range: QualityRange,
     musicRoot: string,
+    manual = false,
   ): Promise<string[]> {
     const placed: string[] = []
     let rejected = 0
     for (const file of files) {
       const probed = await probe(file.path)
       const { meta, expectedDurationMs, isrc } = metaFor(row, file, probed)
-      let check = verifyDownloaded(probed, { range, expectedDurationMs })
+      // A person chose this file: they've judged it's the song, whatever its length.
+      let check = verifyDownloaded(probed, {
+        range,
+        expectedDurationMs: manual ? undefined : expectedDurationMs,
+      })
       if (check.ok) {
         const decoded = await decodesCleanly(file.path)
         if (!decoded.ok) check = decoded
@@ -834,6 +841,12 @@ export function createDownloader(deps: DownloaderDeps) {
         }
       }
 
+      const pick = (row.catalog as CatalogSnapshot | null)?.manualPick
+      if (pick) {
+        await tryCandidates(row, [pick], workDir, range, paths.musicRoot, true)
+        return
+      }
+
       // Queued before the library knew about it (the first scan was still
       // running, or another download landed it since): nothing to fetch.
       if (!row.replacesPath && (await alreadyOwned(row))) {
@@ -911,65 +924,98 @@ export function createDownloader(deps: DownloaderDeps) {
         return
       }
 
-      let lastError = ''
-      for (const candidate of candidates.slice(0, CANDIDATES_TRIED)) {
-        await rm(workDir, { recursive: true, force: true })
-        await mkdir(workDir, { recursive: true })
-        try {
-          await set(row, {
-            status: 'downloading',
-            source: candidate.source,
-            candidate: { label: candidate.label, tier: candidate.tier, ...candidate.ref },
-            qualityTier: candidate.tier,
-            progress: 0,
-            error: null,
-          })
-          const source = (await deps.sources()).find(
-            (s) => s.id === candidate.source,
-          ) as AcquireSource
-          let lastReported = 0
-          const files = await source.download(candidate, workDir, (pct) => {
-            if (pct - lastReported >= 10 || pct === 100) {
-              lastReported = pct
-              void set(row, { progress: pct })
-            }
-          })
-          await set(row, { status: 'importing', progress: 100 })
-          const placed = await importFiles(row, candidate, files, workDir, range, paths.musicRoot)
-          // Remember the art actually embedded, for the Requests/Library pages
-          // (singles often have no catalog album cover).
-          const embeddedCover = files.find((f) => f.hint?.coverUrl)?.hint?.coverUrl
-          await set(row, {
-            status: 'imported',
-            files: placed,
-            ...(embeddedCover && !(row.catalog as CatalogSnapshot | null)?.album?.coverUrl
-              ? { catalog: { ...(row.catalog ?? {}), coverUrl: embeddedCover } }
-              : {}),
-            completedAt: new Date(),
-            error: placed.length === 0 ? 'Already in the library' : null,
-          })
-          log(
-            `imported ${placed.length} file(s) for "${row.artistName} - ${row.title}" via ${candidate.label}`,
-          )
-          if (placed.length > 0) await deps.onImported?.(row, placed)
-          await completeAlbum(row).catch((err) =>
-            log(`could not queue the rest of "${row.title}": ${errMsg(err)}`),
-          )
-          return
-        } catch (err) {
-          lastError = errMsg(err)
-          log(`candidate failed (${candidate.label}): ${lastError}`)
-          // Never retry this exact peer/file/stream for this download again.
-          blocklist.add(candidateKey(candidate))
-          await set(row, { blocklist: [...blocklist] })
-        }
-      }
-      await set(row, { status: 'failed', error: lastError, nextAttemptAt: retryAt(row.attempts) })
+      await tryCandidates(
+        row,
+        candidates.slice(0, CANDIDATES_TRIED),
+        workDir,
+        range,
+        paths.musicRoot,
+        false,
+      )
     } catch (err) {
       await set(row, { status: 'failed', error: errMsg(err), nextAttemptAt: retryAt(row.attempts) })
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {})
     }
+  }
+
+  /** Downloads and imports the first candidate that works; marks the row failed when none does. */
+  async function tryCandidates(
+    row: DownloadRow,
+    candidates: SourceCandidate[],
+    workDir: string,
+    range: QualityRange,
+    musicRoot: string,
+    manual: boolean,
+  ): Promise<void> {
+    const blocklist = new Set(row.blocklist ?? [])
+    let lastError = ''
+    for (const candidate of candidates) {
+      await rm(workDir, { recursive: true, force: true })
+      await mkdir(workDir, { recursive: true })
+      try {
+        await set(row, {
+          status: 'downloading',
+          source: candidate.source,
+          candidate: { label: candidate.label, tier: candidate.tier, ...candidate.ref },
+          qualityTier: candidate.tier,
+          progress: 0,
+          error: null,
+        })
+        const source = (await deps.sources()).find((s) => s.id === candidate.source)
+        if (!source) throw new Error(`${candidate.source} is turned off`)
+        let lastReported = 0
+        const files = await source.download(candidate, workDir, (pct) => {
+          if (pct - lastReported >= 10 || pct === 100) {
+            lastReported = pct
+            void set(row, { progress: pct })
+          }
+        })
+        await set(row, { status: 'importing', progress: 100 })
+        const placed = await importFiles(row, candidate, files, workDir, range, musicRoot, manual)
+        // Remember the art actually embedded, for the Requests/Library pages
+        // (singles often have no catalog album cover).
+        const embeddedCover = files.find((f) => f.hint?.coverUrl)?.hint?.coverUrl
+        await set(row, {
+          status: 'imported',
+          files: placed,
+          ...(embeddedCover && !(row.catalog as CatalogSnapshot | null)?.album?.coverUrl
+            ? { catalog: { ...withoutPick(row), coverUrl: embeddedCover } }
+            : manual
+              ? { catalog: withoutPick(row) }
+              : {}),
+          completedAt: new Date(),
+          error: placed.length === 0 ? 'Already in the library' : null,
+        })
+        log(
+          `imported ${placed.length} file(s) for "${row.artistName} - ${row.title}" via ${candidate.label}`,
+        )
+        if (placed.length > 0) await deps.onImported?.(row, placed)
+        await completeAlbum(row).catch((err) =>
+          log(`could not queue the rest of "${row.title}": ${errMsg(err)}`),
+        )
+        return
+      } catch (err) {
+        lastError = errMsg(err)
+        log(`candidate failed (${candidate.label}): ${lastError}`)
+        // Never retry this exact peer/file/stream for this download again.
+        blocklist.add(candidateKey(candidate))
+        await set(row, { blocklist: [...blocklist] })
+      }
+    }
+    await set(row, {
+      status: 'failed',
+      // The choice is used once; automatic searching takes over again.
+      ...(manual
+        ? { error: `Your choice failed: ${lastError}`, catalog: withoutPick(row) }
+        : { error: lastError }),
+      nextAttemptAt: retryAt(row.attempts),
+    })
+  }
+
+  function withoutPick(row: DownloadRow): Record<string, unknown> {
+    const { manualPick: _pick, ...rest } = (row.catalog ?? {}) as CatalogSnapshot
+    return rest
   }
 
   function retryAt(attempts: number): Date {
