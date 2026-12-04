@@ -77,9 +77,33 @@ export async function enqueueDownload(
     const [existing] = await db
       .select()
       .from(downloads)
-      .where(and(eq(downloads.kind, input.kind), key, inArray(downloads.status, ACTIVE)))
+      .where(
+        and(
+          eq(downloads.kind, input.kind),
+          key,
+          // A download waiting for its retry is still pending work: playlist
+          // re-syncs otherwise queued a fresh copy of every song not found yet.
+          or(
+            inArray(downloads.status, ACTIVE),
+            and(
+              inArray(downloads.status, ['not_found', 'failed']),
+              isNotNull(downloads.nextAttemptAt),
+            ),
+          ),
+        ),
+      )
       .limit(1)
-    if (existing) return { row: existing, created: false }
+    if (existing) {
+      // Someone asking for it again (a request, not a re-sync) brings the
+      // retry forward.
+      if (input.requestId && (existing.status === 'not_found' || existing.status === 'failed')) {
+        await db
+          .update(downloads)
+          .set({ nextAttemptAt: new Date(), updatedAt: new Date() })
+          .where(eq(downloads.id, existing.id))
+      }
+      return { row: existing, created: false }
+    }
   }
   const [row] = await db.insert(downloads).values(input).returning()
   if (!row) throw new Error('enqueueDownload: no row returned')

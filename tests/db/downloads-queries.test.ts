@@ -166,6 +166,25 @@ describe('the download queue', () => {
     ).toBe(true)
   })
 
+  it('reuses a download waiting for its retry', async () => {
+    const a = await enqueueDownload(db, { kind: 'track', artistName: 'Blur', title: 'Beetlebum' })
+    const later = new Date(Date.now() + 3_600_000)
+    await updateDownload(db, a.row.id, { status: 'not_found', nextAttemptAt: later })
+    const again = await enqueueDownload(db, {
+      kind: 'track',
+      artistName: 'Blur',
+      title: 'Beetlebum',
+    })
+    expect(again).toMatchObject({ created: false, row: { id: a.row.id } })
+
+    // Given up for good (no retry time): a new ask is a new download.
+    await updateDownload(db, a.row.id, { status: 'failed', nextAttemptAt: null })
+    expect(
+      (await enqueueDownload(db, { kind: 'track', artistName: 'Blur', title: 'Beetlebum' }))
+        .created,
+    ).toBe(true)
+  })
+
   it('claims queued work first, then retries that are due, never twice', async () => {
     const retry = await enqueueDownload(db, { kind: 'track', artistName: 'A', title: 'retry' })
     await updateDownload(db, retry.row.id, {
