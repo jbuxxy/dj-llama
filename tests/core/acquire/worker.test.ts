@@ -330,6 +330,27 @@ describe('automatic failure handling', () => {
       expect.objectContaining({ kind: 'track', title: 'Two', parentId: 1, playlistId: 7 }),
     )
   })
+
+  it("queues a soundtrack's missing songs under each song's own artist", async () => {
+    db.enqueueDownload.mockResolvedValue({ row: { id: 51 }, created: true })
+    const dz = source('deezer', [cand('deezer', 'standard', 'album')], ['standard'])
+    ;(dz.download as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    await downloader([dz]).processOne(
+      row({
+        kind: 'album',
+        artistName: 'Various Artists',
+        title: 'Furious 7',
+        catalog: {
+          album: { provider: 'deezer', id: '9', title: 'Furious 7', artistName: 'Various Artists' },
+          albumTracks: [{ title: 'Get Low', artistName: 'Dillon Francis', durationMs: 213_000 }],
+        },
+      }),
+    )
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'track', title: 'Get Low', artistName: 'Dillon Francis' }),
+    )
+  })
 })
 
 import { largerCover } from '@/core/acquire/worker'

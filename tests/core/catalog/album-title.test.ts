@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { folderMatchesAlbum } from '@/core/acquire/sources/slskd'
-import { albumTitleKey, splitBundle, titleVariants } from '@/core/catalog/album-title'
+import { albumTitleKey, sameAlbum, splitBundle, titleVariants } from '@/core/catalog/album-title'
 
 describe('splitBundle', () => {
   it('splits combined releases into their albums', () => {
@@ -94,5 +94,21 @@ describe('titleVariants with the artist', () => {
     expect(titleVariants('The Very Best of UB40: 1980–2000', 'UB40')).toContain('The Very Best of')
     expect(titleVariants('Bobby Valentino', 'Bobby V.')).toEqual(['Bobby Valentino'])
     expect(titleVariants('VOID', 'VOID')).toEqual(['VOID'])
+  })
+})
+
+describe('sameAlbum', () => {
+  it('matches the album whatever the punctuation or edition', () => {
+    expect(
+      sameAlbum(
+        'Furious 7 (Original Motion Picture Soundtrack)',
+        'Furious 7: Original Motion Picture Soundtrack',
+      ),
+    ).toBe(true)
+    expect(
+      sameAlbum('Walt Disney World Official Album (Deluxe)', 'Walt Disney World Official Album'),
+    ).toBe(true)
+    expect(sameAlbum('Walt Disney World Band', 'Walt Disney World Official Album')).toBe(false)
+    expect(sameAlbum(null, 'X')).toBe(false)
   })
 })

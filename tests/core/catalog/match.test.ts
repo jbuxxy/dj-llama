@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { artistCreditMatches, searchQueries, titleMatches } from '@/core/catalog/match'
+import {
+  artistCreditMatches,
+  foldAccents,
+  searchQueries,
+  searchTitle,
+  titleMatches,
+} from '@/core/catalog/match'
 
 describe('titleMatches', () => {
   it('ignores feat. credits and same-song qualifiers', () => {
@@ -144,5 +150,20 @@ describe('titleMatches: where the song is from', () => {
   })
   it('keeps a "From" that is part of the title', () => {
     expect(titleMatches('Love (From a Distance)', 'Love')).toBe(false)
+  })
+})
+
+describe('searchTitle', () => {
+  it('searches without tags a file or catalog entry rarely carries', () => {
+    expect(searchTitle('Hot Potato (From "Toy Story Midway Mania!")')).toBe('Hot Potato')
+    expect(searchTitle('No Love (From The Rush Hour Soundtrack)')).toBe('No Love')
+    expect(
+      searchTitle('Much Too Young (To Feel This Damn Old) - Recorded at Spotify Studios NYC'),
+    ).toBe('Much Too Young (To Feel This Damn Old)')
+    expect(searchTitle('Six Days (feat. Mos Def) (Remix)')).toBe('Six Days (Remix)')
+    expect(searchTitle('Celebration (Single Version)')).toBe('Celebration')
+  })
+  it('folds accents', () => {
+    expect(foldAccents('JAŸ-Z')).toBe('JAY-Z')
   })
 })

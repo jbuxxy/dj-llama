@@ -41,7 +41,11 @@ const FROM_QUALIFIER =
 function songTitle(value: string): string {
   let s = stripFeaturing(value)
   for (let i = 0; i < 3; i++) {
-    const next = s.replace(SAME_SONG_QUALIFIER, '').replace(FROM_QUALIFIER, '').trim()
+    const next = s
+      .replace(SAME_SONG_QUALIFIER, '')
+      .replace(FROM_QUALIFIER, '')
+      .replace(SESSION_NOTE, '')
+      .trim()
     if (next === s || !next) break
     s = next
   }
@@ -156,6 +160,8 @@ export function searchQueries(artistName: string, title: string): Array<[string,
   const plain = stripFeaturing(title)
   const out: Array<[string, string]> = [[artistName, title]]
   if (plain !== title) out.push([artistName, plain])
+  const clean = searchTitle(title)
+  if (clean !== plain && clean !== title) out.push([folded, clean])
   if (title.includes('*')) {
     const words = plain
       .split(/\s+/)
@@ -167,6 +173,33 @@ export function searchQueries(artistName: string, title: string): Array<[string,
   }
   return out
 }
+
+// Session notes that aren't part of how anyone else names the song:
+// "Much Too Young - Recorded at Spotify Studios NYC".
+const SESSION_NOTE =
+  /\s*(?:[-([]\s*)?(?:recorded (?:live )?at|from the)\s+[^)\]]*(?:studios?|sessions?|soundtrack)[^)\]]*[)\]]?\s*$/i
+
+/**
+ * The words to search a source with: the title without featured artists,
+ * edition/remaster notes, "From ..." soundtrack tags or session notes --
+ * a file or catalog entry rarely carries those, and Soulseek needs every
+ * searched word in the file name. Accents are folded ("JAŸ-Z" is "JAY-Z").
+ */
+export function searchTitle(title: string): string {
+  let s = stripFeaturing(title)
+  for (let i = 0; i < 3; i++) {
+    const next = s
+      .replace(SAME_SONG_QUALIFIER, '')
+      .replace(FROM_QUALIFIER, '')
+      .replace(SESSION_NOTE, '')
+      .trim()
+    if (next === s || !next) break
+    s = next
+  }
+  return foldAccents(s || title)
+}
+
+export const foldAccents = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
 /** Key for "do I already own this song?" lookups (library_tracks.match_key). */
 export function matchKeyFor(artistName: string, title: string): string {

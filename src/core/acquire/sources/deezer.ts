@@ -2,7 +2,8 @@ import { createDecipheriv, createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { artistCreditMatches, titleMatches } from '@/core/catalog/match'
+import { sameAlbum } from '@/core/catalog/album-title'
+import { artistCreditMatches, foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
 import { errMsg } from '@/core/validation'
 import type { QualityTier } from '../quality'
 import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
@@ -147,13 +148,23 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
     }
     // The strict query misses titles Deezer extends ("The Tiki, Tiki, Tiki
     // Room (From \"The Enchanted Tiki Room\")"); the plain one finds them.
-    const queries = [
-      `artist:"${wanted.artistName}" track:"${wanted.title}"`,
-      `${wanted.artistName} ${wanted.title}`,
-    ]
+    const title = searchTitle(wanted.title)
+    const artist = foldAccents(wanted.artistName)
+    const queries = [`artist:"${artist}" track:"${title}"`, `${artist} ${title}`]
     const seen = new Set<number>()
     for (const query of queries) {
-      const hit = await firstVerified(query, wanted, seen)
+      const hit = await firstVerified(query, wanted, seen, false)
+      if (hit) return hit
+    }
+    // Credited to someone else (a soundtrack under its composer): the same
+    // title on the same album, at the right length.
+    if (wanted.albumTitle) {
+      const hit = await firstVerified(
+        `track:"${title}" album:"${searchTitle(wanted.albumTitle)}"`,
+        wanted,
+        seen,
+        true,
+      )
       if (hit) return hit
     }
     return null
@@ -163,6 +174,7 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
     query: string,
     wanted: Wanted,
     seen: Set<number>,
+    byAlbum: boolean,
   ): Promise<PublicTrack | null> {
     const q = encodeURIComponent(query)
     const res = await publicGet<{ data?: PublicTrack[] }>(`/search?q=${q}&limit=10`)
@@ -170,7 +182,12 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
       if (seen.has(hit.id)) continue
       seen.add(hit.id)
       if (!titleMatches(hit.title, wanted.title)) continue
-      if (!artistCreditMatches(hit.artist.name, wanted.artistName)) continue
+      if (
+        byAlbum
+          ? !sameAlbum(hit.album.title, wanted.albumTitle) || !wanted.durationMs
+          : !artistCreditMatches(hit.artist.name, wanted.artistName)
+      )
+        continue
       if (wanted.durationMs && Math.abs(hit.duration * 1000 - wanted.durationMs) > 3_000) continue
       // Search hits lack ISRC; fetch the full record so the match is by recording.
       const full = await publicGet<PublicTrack>(`/track/${hit.id}`)

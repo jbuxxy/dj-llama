@@ -2,11 +2,12 @@ import { execFile, spawn } from 'node:child_process'
 import { mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import PQueue from 'p-queue'
+import { sameAlbum } from '@/core/catalog/album-title'
 import { cachedCatalog } from '@/core/catalog/cache'
-import { artistCreditMatches, titleMatches } from '@/core/catalog/match'
+import { artistCreditMatches, foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
 import { stripFeaturing } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
-import type { AcquireSource, DownloadedFile, SourceCandidate } from '../types'
+import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
 
 // YouTube source, replacing the lidatube container: YouTube Music search via
 // the ytmusicapi bridge (album first for album fetches, then songs -- the
@@ -97,6 +98,17 @@ export function songMatches(
   return true
 }
 
+/** The same title on the wanted album, whoever it's credited to, at the same length. */
+export function songOnAlbum(
+  song: BridgeSong,
+  wanted: { title: string; albumTitle: string; durationMs?: number },
+) {
+  if (!wanted.durationMs || !song.durationSeconds) return false
+  if (!sameAlbum(song.albumTitle, wanted.albumTitle)) return false
+  if (!titleMatches(song.title, wanted.title)) return false
+  return Math.abs(song.durationSeconds - wanted.durationMs / 1000) <= DURATION_TOLERANCE_S
+}
+
 /** Official audio ("ATV") before music videos, which can carry intros/skits. */
 const officialFirst = (a: BridgeSong, b: BridgeSong) =>
   Number(b.videoType === 'MUSIC_VIDEO_TYPE_ATV') - Number(a.videoType === 'MUSIC_VIDEO_TYPE_ATV')
@@ -106,7 +118,7 @@ export function createYoutubeSource(): AcquireSource {
     // Punctuation is stripped: YouTube treats "-word" as an exclusion
     // operator, so "Cypher A -RAPSTAR 2026-" hid the very song searched for.
     return parts
-      .map((p) => stripFeaturing(p))
+      .map((p, i) => (i === 1 ? searchTitle(p) : foldAccents(stripFeaturing(p))))
       .join(' ')
       .replace(/[^\p{L}\p{N}\s]/gu, ' ')
       .replace(/\s+/g, ' ')
@@ -208,7 +220,22 @@ export function createYoutubeSource(): AcquireSource {
           '--limit',
           '20',
         ])
-        const hit = res.songs.filter((s) => songMatches(s, wanted)).sort(officialFirst)[0]
+        let hit = res.songs.filter((s) => songMatches(s, wanted)).sort(officialFirst)[0]
+        // Credited to someone else (a soundtrack under its composer): the
+        // same title on the same album, at the right length, is the song.
+        // Only with a known length: without it, any same-named song on a
+        // same-named single would pass (".wavrunner - GAY" is not "Gauntlet. - Gay").
+        if (!hit && wanted.albumTitle && wanted.durationMs) {
+          const byAlbum = await bridge<{ songs: BridgeSong[] }>([
+            'search',
+            query(wanted.albumTitle, wanted.title),
+            '--limit',
+            '20',
+          ])
+          hit = byAlbum.songs
+            .filter((s) => songOnAlbum(s, wanted as Wanted & { albumTitle: string }))
+            .sort(officialFirst)[0]
+        }
         if (!hit) return []
         return [
           {

@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { titleVariants } from '@/core/catalog/album-title'
-import { titleMatches } from '@/core/catalog/match'
+import { foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
 import { stripFeaturing } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import { type QualityTier, tierOf, tierRank } from '../quality'
@@ -225,6 +225,16 @@ export function albumCandidates(responses: SlskResponse[], wanted: Wanted): Sour
 
 const BROWSE_LIMIT = 25
 
+/** A few distinctive words of an album title, to narrow a Soulseek search. */
+function albumWords(title: string): string {
+  return foldAccents(searchTitle(title))
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !FILLER.has(w.toLowerCase()))
+    .slice(0, 3)
+    .join(' ')
+}
+
 /** Manual search: every audio file (songs) or folder (albums), best quality and peer first. */
 export function browseCandidates(
   responses: SlskResponse[],
@@ -344,10 +354,10 @@ export function createSlskdSource(opts: {
     return responses ?? []
   }
 
-  function queryText(...parts: string[]): string {
-    // Soulseek matches on whole words; punctuation and feat. credits only hurt.
-    return parts
-      .map((p) => stripFeaturing(p))
+  function queryText(artistName: string, title: string): string {
+    // Soulseek matches on whole words; punctuation, feat. credits and
+    // "(From ...)" tags only hurt.
+    return [foldAccents(stripFeaturing(artistName)), searchTitle(title)]
       .join(' ')
       .replace(/[^\p{L}\p{N}\s]/gu, ' ')
       .replace(/\s+/g, ' ')
@@ -404,7 +414,22 @@ export function createSlskdSource(opts: {
     async search(wanted) {
       if (wanted.kind === 'track') {
         const responses = await runSearch(queryText(wanted.artistName, wanted.title))
-        return trackCandidates(responses, wanted)
+        const found = trackCandidates(responses, wanted)
+        // Credited to someone else (a soundtrack under its composer): search
+        // by title and album, and keep files in a folder named for the album.
+        if (found.length > 0 || !wanted.albumTitle || !wanted.durationMs) return found
+        const album = albumWords(wanted.albumTitle)
+        if (!album) return found
+        const byAlbum = await runSearch(
+          `${searchTitle(wanted.title)} ${album}`.replace(/[^\p{L}\p{N}\s]/gu, ' '),
+        )
+        return trackCandidates(byAlbum, wanted).filter((c) =>
+          folderMatchesAlbum(
+            remoteParts((c.ref.files as Array<{ filename: string }>)[0]?.filename ?? '').dir,
+            '',
+            wanted.albumTitle as string,
+          ),
+        )
       }
       const responses = await runSearch(queryText(wanted.artistName, wanted.title))
       return albumCandidates(responses, wanted)

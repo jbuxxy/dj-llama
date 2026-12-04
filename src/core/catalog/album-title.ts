@@ -79,3 +79,16 @@ export function albumTitleKey(title: string): string {
     .trim()
   return bare || n
 }
+
+/**
+ * The song's album is this album: same title, edition words aside, or one
+ * extending it ("Walt Disney World Official Album" / "... (Deluxe)"). Lets a
+ * search accept a song credited to someone else when it sits on the right
+ * album -- soundtracks and compilations credit performers, not composers.
+ */
+export function sameAlbum(candidate: string | null | undefined, wanted: string | null | undefined) {
+  if (!candidate || !wanted) return false
+  const c = albumTitleKey(candidate)
+  const w = albumTitleKey(wanted)
+  return !!w && (c === w || c.startsWith(`${w} `) || w.startsWith(`${c} `))
+}

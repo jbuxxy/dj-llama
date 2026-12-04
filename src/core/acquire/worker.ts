@@ -94,7 +94,10 @@ type CatalogSnapshot = {
   uncatalogued?: boolean
   album?: CatalogAlbum | null
   albumTracks?: Array<
-    Pick<CatalogTrack, 'title' | 'trackNumber' | 'discNumber' | 'isrc' | 'durationMs'>
+    Pick<CatalogTrack, 'title' | 'trackNumber' | 'discNumber' | 'isrc' | 'durationMs'> & {
+      /** The track's own artist (compilations, soundtracks); the album's when absent. */
+      artistName?: string
+    }
   >
   // The single-song fallback when the album can't be found anywhere.
   song?: {
@@ -212,6 +215,7 @@ export function createDownloader(deps: DownloaderDeps) {
         album,
         albumTracks: albumTracks.map((t) => ({
           title: t.title,
+          artistName: t.artistName,
           trackNumber: t.trackNumber,
           discNumber: t.discNumber,
           isrc: t.isrc,
@@ -378,6 +382,7 @@ export function createDownloader(deps: DownloaderDeps) {
         artistName: album.artistName,
         tracks: tracks.map((t) => ({
           title: t.title,
+          artistName: t.artistName,
           trackNumber: t.trackNumber,
           discNumber: t.discNumber,
           isrc: t.isrc,
@@ -406,7 +411,7 @@ export function createDownloader(deps: DownloaderDeps) {
     for (const t of tracks) {
       const hit = await findOwnedTrack(deps.db, {
         isrc: t.isrc,
-        matchKey: matchKeyFor(planned.artistName, t.title),
+        matchKey: matchKeyFor(t.artistName ?? planned.artistName, t.title),
         durationMs: t.durationMs,
       })
       if (hit) owned++
@@ -765,14 +770,15 @@ export function createDownloader(deps: DownloaderDeps) {
     for (const t of snap.albumTracks) {
       const owned = await findOwnedTrack(deps.db, {
         isrc: t.isrc,
-        matchKey: matchKeyFor(artist, t.title),
+        matchKey: matchKeyFor(t.artistName ?? artist, t.title),
         durationMs: t.durationMs,
       })
       if (owned) continue
       const isWanted = !!row.wantedTrackTitle && titleMatches(t.title, row.wantedTrackTitle)
       const res = await enqueueSingle(
         {
-          artistName: artist,
+          // Each song under its own artist: a soundtrack's songs aren't all its composer's.
+          artistName: t.artistName ?? artist,
           title: t.title,
           isrc: t.isrc,
           durationMs: t.durationMs,
@@ -810,7 +816,7 @@ export function createDownloader(deps: DownloaderDeps) {
     for (const t of tracks) {
       const hit = await findOwnedTrack(deps.db, {
         isrc: t.isrc,
-        matchKey: matchKeyFor(row.artistName, t.title),
+        matchKey: matchKeyFor(t.artistName ?? row.artistName, t.title),
         durationMs: t.durationMs,
       })
       if (!hit) return false
