@@ -729,7 +729,6 @@ describe('downloader import checks', () => {
   })
 })
 
-
 /** The patch passed to the last updateDownload call. */
 const lastPatch = () =>
   (db.updateDownload.mock.calls.at(-1) as unknown[] | undefined)?.[2] as Record<string, unknown>

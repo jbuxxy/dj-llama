@@ -103,14 +103,18 @@ export function ManualSearchDialog({
       </p>
 
       <form onSubmit={search} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-        <label className="text-xs text-muted space-y-1">
-          <span>Artist</span>
-          <Input value={artistName} onChange={(e) => setArtistName(e.target.value)} />
-        </label>
-        <label className="text-xs text-muted space-y-1">
-          <span>{isAlbum ? 'Album' : 'Song'}</span>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
+        <div className="text-xs text-muted space-y-1">
+          <label htmlFor={`artist-${item.id}`}>Artist</label>
+          <Input
+            id={`artist-${item.id}`}
+            value={artistName}
+            onChange={(e) => setArtistName(e.target.value)}
+          />
+        </div>
+        <div className="text-xs text-muted space-y-1">
+          <label htmlFor={`title-${item.id}`}>{isAlbum ? 'Album' : 'Song'}</label>
+          <Input id={`title-${item.id}`} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </div>
         <div className="flex items-end">
           <Button type="submit" disabled={searching} className="w-full sm:w-auto">
             {searching ? (
