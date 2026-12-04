@@ -67,6 +67,9 @@ const MAX_CANDIDATES_KEPT = 80
 const GENRE_FILLER_ARTISTS = 8
 const GENRE_FILLER_SHARE = 0.4
 
+// Online playlists that must include a song with no seasonal word in its title.
+const UNTHEMED_MIN_PLAYLISTS = 2
+
 const BASE_SCORE: Record<SeasonalReason, number> = {
   pinned: 100,
   classic: 10,
@@ -104,7 +107,13 @@ function escapeRegExp(s: string): string {
 
 export function titleKeywordPattern(keywords: string[]): RegExp | null {
   if (keywords.length === 0) return null
-  return new RegExp(`\\b(?:${keywords.map(escapeRegExp).join('|')})\\b`, 'i')
+  // Punctuation between words doesn't matter ("O Come, All Ye Faithful"), and
+  // apostrophes are optional ("Marys Boy Child").
+  const loose = (k: string) =>
+    escapeRegExp(k)
+      .replace(/['\u2019]/g, "['\u2019]?")
+      .replace(/ /g, '[^\\p{L}\\p{N}]+')
+  return new RegExp(`\\b(?:${keywords.map(loose).join('|')})\\b`, 'iu')
 }
 
 function isUsableTrack(track: LocalTrack): boolean {
@@ -157,9 +166,12 @@ export async function generateSeasonalTracks(
     (await deps.getLibraryArtistKeys?.().catch(() => undefined)) ??
     new Set(tasteArtists.map((a) => normalizeArtistName(a.name)))
 
+  const themedTitle = titleKeywordPattern(preset.titleKeywords)
+  const excludedTitle = titleKeywordPattern(preset.titleExclude ?? [])
   const candidates = new Map<string, SeasonalCandidate>()
   function offer(track: LocalTrack, reason: SeasonalReason, extra = 0) {
     if (!isUsableTrack(track)) return
+    if (excludedTitle?.test(track.name)) return
     const key = seasonalTrackKey(track.artist, track.name)
     if (excludedKeys.has(key)) return
     const taste = tasteByArtist.get(normalizeArtistName(track.artist)) ?? 0
@@ -204,7 +216,12 @@ export async function generateSeasonalTracks(
     wanted.set(libraryKey, entry)
   }
   for (const song of online) {
-    if (song.playlistCount < preset.onlineMinPlaylists) continue
+    // A song whose title doesn't say the season ("2 Become 1" on a UK
+    // Christmas list) needs several lists to agree before it counts.
+    const lists = themedTitle?.test(song.title)
+      ? preset.onlineMinPlaylists
+      : Math.max(preset.onlineMinPlaylists, UNTHEMED_MIN_PLAYLISTS)
+    if (song.playlistCount < lists) continue
     want(song.artist, song.title, Math.min(song.playlistCount, 5) * 2)
   }
   for (const song of preset.songs) {
@@ -231,7 +248,7 @@ export async function generateSeasonalTracks(
     }
 
     // 2. Seasonal words in the title, anywhere in the library.
-    const pattern = titleKeywordPattern(preset.titleKeywords)
+    const pattern = themedTitle
     if (pattern) {
       for (const keyword of preset.titleKeywords) {
         const results = await deps.searchByTitle(keyword).catch(() => [])

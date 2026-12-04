@@ -56,6 +56,41 @@ describe('generateSeasonalTracks', () => {
     expect(tracks.map((t) => t.trackName)).toEqual(['All I Want for Christmas Is You'])
   })
 
+  it("leaves out titles that only look seasonal ('Santa Monica', 'Jingle Jangle')", async () => {
+    const library = [
+      track('Everclear', 'Santa Monica'),
+      track('Hot Hot Heat', 'Jingle Jangle'),
+      track('Bobby Helms', 'Jingle Bell Rock'),
+      track('Dean Martin', 'Silver Bells'),
+    ]
+    const { tracks } = await generateSeasonalTracks(libraryDeps(library), {
+      preset: christmas,
+      size: 25,
+    })
+    expect(tracks.map((t) => t.trackName).sort()).toEqual(['Jingle Bell Rock', 'Silver Bells'])
+  })
+
+  it('takes an online song without a seasonal title only when several lists agree', async () => {
+    const library = [
+      track('Spice Girls', '2 Become 1'),
+      track('The Pogues', 'Fairytale of New York'),
+      track('Percy Faith', 'O Come, All Ye Faithful'),
+    ]
+    const online = [
+      { artist: 'Spice Girls', title: '2 Become 1', playlistCount: 1 },
+      { artist: 'The Pogues', title: 'Fairytale of New York', playlistCount: 3 },
+      { artist: 'Percy Faith', title: 'O Come, All Ye Faithful', playlistCount: 1 },
+    ]
+    const { tracks } = await generateSeasonalTracks(
+      { ...libraryDeps(library), fetchOnlineSongs: async () => online as never },
+      { preset: christmas, size: 25 },
+    )
+    expect(tracks.map((t) => t.trackName).sort()).toEqual([
+      'Fairytale of New York',
+      'O Come, All Ye Faithful',
+    ])
+  })
+
   it('never re-adds removed songs and always keeps added ones', async () => {
     const library = [track('Michael Jackson', 'Thriller'), track('Ray Parker Jr.', 'Ghostbusters')]
     const { tracks, candidates } = await generateSeasonalTracks(libraryDeps(library), {
