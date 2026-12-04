@@ -127,3 +127,22 @@ describe('album titles are only a hint', () => {
     expect(found.map((r) => r.album?.title)).toEqual(['Nothing Was the Same'])
   })
 })
+
+describe('titleMatches: where the song is from', () => {
+  it('ignores a quoted or soundtrack "From ..." tag', () => {
+    expect(titleMatches('Hot Potato (From "Toy Story Midway Mania!")', 'Hot Potato')).toBe(true)
+    expect(
+      titleMatches(
+        'The Tiki, Tiki, Tiki Room (From "The Enchanted Tiki Room")',
+        'The Tiki, Tiki, Tiki Room',
+      ),
+    ).toBe(true)
+    expect(
+      titleMatches('Kiss the Girl (From The Little Mermaid Soundtrack)', 'Kiss the Girl'),
+    ).toBe(true)
+    expect(titleMatches('Song - From "A Movie"', 'Song')).toBe(true)
+  })
+  it('keeps a "From" that is part of the title', () => {
+    expect(titleMatches('Love (From a Distance)', 'Love')).toBe(false)
+  })
+})

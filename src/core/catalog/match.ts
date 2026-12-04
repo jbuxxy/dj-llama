@@ -31,10 +31,17 @@ export function artistCreditMatches(credit: string, wanted: string): boolean {
 const SAME_SONG_QUALIFIER =
   /\s*[-([]\s*(single version|album version|radio edit|single edit|original mix|mono|stereo|explicit|clean|(\d{4}\s*)?remaster(ed)?(\s*\d{4})?(\s*version)?)\s*[)\]]?\s*$/i
 
+// Where the song appears, not a different recording: Deezer's "Hot Potato
+// (From \"Toy Story Midway Mania!\")" is the playlist's "Hot Potato". Only a
+// quoted source or a soundtrack/film/series one, so "(From Here to
+// Eternity)"-style titles stay whole.
+const FROM_QUALIFIER =
+  /\s*(?:[([]\s*from\s+(?:["“'‘][^)\]]*|[^)\]]*\b(?:soundtrack|motion picture|film|movie|series|musical)\b[^)\]]*)[)\]]|\s-\s+from\s+["“'‘].*)$/i
+
 function songTitle(value: string): string {
   let s = stripFeaturing(value)
   for (let i = 0; i < 3; i++) {
-    const next = s.replace(SAME_SONG_QUALIFIER, '').trim()
+    const next = s.replace(SAME_SONG_QUALIFIER, '').replace(FROM_QUALIFIER, '').trim()
     if (next === s || !next) break
     s = next
   }

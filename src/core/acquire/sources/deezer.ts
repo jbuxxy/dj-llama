@@ -2,7 +2,7 @@ import { createDecipheriv, createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { titleMatches } from '@/core/catalog/match'
+import { artistCreditMatches, titleMatches } from '@/core/catalog/match'
 import { errMsg } from '@/core/validation'
 import type { QualityTier } from '../quality'
 import type { AcquireSource, DownloadedFile, Wanted } from '../types'
@@ -138,10 +138,32 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
       ).catch(() => null)
       if (byIsrc?.id && byIsrc.readable !== false) return byIsrc
     }
-    const q = encodeURIComponent(`artist:"${wanted.artistName}" track:"${wanted.title}"`)
+    // The strict query misses titles Deezer extends ("The Tiki, Tiki, Tiki
+    // Room (From \"The Enchanted Tiki Room\")"); the plain one finds them.
+    const queries = [
+      `artist:"${wanted.artistName}" track:"${wanted.title}"`,
+      `${wanted.artistName} ${wanted.title}`,
+    ]
+    const seen = new Set<number>()
+    for (const query of queries) {
+      const hit = await firstVerified(query, wanted, seen)
+      if (hit) return hit
+    }
+    return null
+  }
+
+  async function firstVerified(
+    query: string,
+    wanted: Wanted,
+    seen: Set<number>,
+  ): Promise<PublicTrack | null> {
+    const q = encodeURIComponent(query)
     const res = await publicGet<{ data?: PublicTrack[] }>(`/search?q=${q}&limit=10`)
     for (const hit of res.data ?? []) {
+      if (seen.has(hit.id)) continue
+      seen.add(hit.id)
       if (!titleMatches(hit.title, wanted.title)) continue
+      if (!artistCreditMatches(hit.artist.name, wanted.artistName)) continue
       if (wanted.durationMs && Math.abs(hit.duration * 1000 - wanted.durationMs) > 3_000) continue
       // Search hits lack ISRC; fetch the full record so the match is by recording.
       const full = await publicGet<PublicTrack>(`/track/${hit.id}`)
