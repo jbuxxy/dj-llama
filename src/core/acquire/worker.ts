@@ -559,6 +559,8 @@ export function createDownloader(deps: DownloaderDeps) {
     row: DownloadRow,
     file: DownloadedFile,
     probed: Awaited<ReturnType<typeof probe>>,
+    /** Who the source credits, when it found the song on its album under someone else. */
+    creditedArtist?: string,
   ): {
     meta: TrackMeta
     expectedDurationMs?: number
@@ -600,7 +602,10 @@ export function createDownloader(deps: DownloaderDeps) {
       : undefined
 
     const meta: TrackMeta = {
-      artistName: row.kind === 'track' ? row.artistName : (hint.artistName ?? row.artistName),
+      artistName:
+        row.kind === 'track'
+          ? (creditedArtist ?? row.artistName)
+          : (hint.artistName ?? row.artistName),
       albumArtist: libraryAlbumArtist(
         album?.artistName ??
           hint.albumArtist ??
@@ -675,7 +680,9 @@ export function createDownloader(deps: DownloaderDeps) {
     }
     for (const file of files) {
       const probed = await probe(file.path)
-      const { meta, expectedDurationMs, isrc } = metaFor(row, file, probed)
+      const credited =
+        typeof candidate.ref.creditedArtist === 'string' ? candidate.ref.creditedArtist : undefined
+      const { meta, expectedDurationMs, isrc } = metaFor(row, file, probed, credited)
       // A person chose this file: they've judged it's the song, whatever its length.
       let check = verifyDownloaded(probed, {
         range,

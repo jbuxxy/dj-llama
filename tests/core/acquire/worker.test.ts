@@ -785,6 +785,21 @@ describe('the wrong album under a similar name', () => {
   })
 })
 
+describe('a song found on its album under another credit', () => {
+  it("is filed under the source's artist, not the row's", async () => {
+    const yt = source('youtube', [
+      { ...cand('youtube', 'standard', 'yt'), ref: { creditedArtist: 'Don Rickles' } },
+    ])
+    await downloader([yt]).processOne(
+      row({ artistName: 'Richard M. Sherman', title: 'Hot Potato' }),
+    )
+    expect(io.moveFile).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/^\/music\/Don Rickles\//),
+    )
+  })
+})
+
 describe('a result picked by hand', () => {
   it('downloads only that result, without searching or the length check', async () => {
     // 4 minutes against an expected 3: an automatic match would reject it.

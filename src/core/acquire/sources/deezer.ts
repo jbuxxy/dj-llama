@@ -333,12 +333,16 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
         if (!track) return []
         const format = await bestFormat(String(track.id))
         if (!format) return []
+        // Found on its album under another credit: tag it as the source credits it.
+        const credited = artistCreditMatches(track.artist.name, wanted.artistName)
+          ? {}
+          : { creditedArtist: track.artist.name }
         return [
           {
             source: 'deezer',
             tier: FORMAT_TIER[format],
             label: `Deezer ${format.replace('_', ' ')}`,
-            ref: { trackIds: [track.id], format },
+            ref: { trackIds: [track.id], format, ...credited },
           },
         ]
       }

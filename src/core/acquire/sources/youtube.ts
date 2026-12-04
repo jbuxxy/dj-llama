@@ -237,12 +237,15 @@ export function createYoutubeSource(): AcquireSource {
             .sort(officialFirst)[0]
         }
         if (!hit) return []
+        const credit = hit.artists.join(', ')
         return [
           {
             source: 'youtube',
             tier: 'standard',
-            label: `YouTube Music: ${hit.artists.join(', ')} - ${hit.title}`,
+            label: `YouTube Music: ${credit} - ${hit.title}`,
             ref: {
+              // Found on its album under another credit: tag it as the source credits it.
+              ...(artistCreditMatches(credit, wanted.artistName) ? {} : { creditedArtist: credit }),
               coverUrl: hit.coverUrl ?? undefined,
               albumId: hit.albumId ?? undefined,
               videos: [
