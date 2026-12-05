@@ -101,6 +101,14 @@ interface PlexResource {
   connections: PlexConnection[]
 }
 
+/**
+ * A Plex Media Server in plex.tv's resource list. plex.tv sometimes lists a server's
+ * provides without "server" (seen as just "sync"), so the product name counts too.
+ */
+export function isPlexServer(r: { provides?: string; product?: string }): boolean {
+  return r.product === 'Plex Media Server' || (r.provides ?? '').split(',').includes('server')
+}
+
 async function getPlexResources(token: string): Promise<PlexResource[]> {
   const res = await fetch(`${PLEX_API_BASE}/api/v2/resources?includeHttps=1&includeRelay=1`, {
     headers: plexHeaders({ 'X-Plex-Token': token }),
@@ -110,25 +118,24 @@ async function getPlexResources(token: string): Promise<PlexResource[]> {
   const data = (await res.json()) as Array<{
     name: string
     provides: string
+    product?: string
     owned: boolean
     clientIdentifier: string
     accessToken: string
     connections?: Array<{ uri: string; local: boolean; relay: boolean }>
   }>
-  return data
-    .filter((d) => d.provides.split(',').includes('server'))
-    .map((d) => ({
-      name: d.name,
-      provides: d.provides,
-      owned: d.owned,
-      clientIdentifier: d.clientIdentifier,
-      accessToken: d.accessToken,
-      connections: (d.connections ?? []).map((c) => ({
-        uri: c.uri,
-        local: c.local,
-        relay: c.relay,
-      })),
-    }))
+  return data.filter(isPlexServer).map((d) => ({
+    name: d.name,
+    provides: d.provides,
+    owned: d.owned,
+    clientIdentifier: d.clientIdentifier,
+    accessToken: d.accessToken,
+    connections: (d.connections ?? []).map((c) => ({
+      uri: c.uri,
+      local: c.local,
+      relay: c.relay,
+    })),
+  }))
 }
 
 export interface OwnedPlexServer {

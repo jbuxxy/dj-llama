@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getPlexServerSharedUsers, resolvePlexServerConnection } from '@/core/auth/plex'
+import {
+  getPlexServerSharedUsers,
+  isPlexServer,
+  resolvePlexServerConnection,
+} from '@/core/auth/plex'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -295,5 +299,17 @@ describe('resolvePlexServerConnection', () => {
     const result = await resolvePlexServerConnection('identity-token')
 
     expect(result).toBeNull()
+  })
+})
+
+describe('isPlexServer', () => {
+  it('counts a Plex server even when plex.tv leaves "server" out of what it provides', () => {
+    expect(isPlexServer({ product: 'Plex Media Server', provides: 'sync' })).toBe(true)
+    expect(isPlexServer({ product: 'Plex Media Server', provides: 'server' })).toBe(true)
+    expect(isPlexServer({ provides: 'server,client' })).toBe(true)
+    expect(isPlexServer({ product: 'Plexamp', provides: 'client,player,pubsub-player' })).toBe(
+      false,
+    )
+    expect(isPlexServer({ product: 'Plex for Roku', provides: 'player,pubsub-player' })).toBe(false)
   })
 })
