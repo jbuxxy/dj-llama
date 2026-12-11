@@ -99,8 +99,10 @@ beforeAll(async () => {
       return
     }
 
-    // Echo request headers as JSON
+    // Echo request headers as JSON. Drain any body first so a following
+    // request on the same connection is not stuck behind unread bytes.
     if (path === '/headers') {
+      await readBody(req)
       sendJson(res, 200, req.headers)
       return
     }
@@ -151,6 +153,15 @@ describe('createHttpClient', () => {
       const client = createHttpClient({ baseUrl })
       const result = await client.post<{ received: { name: string } }>('/echo', { name: 'test' })
       expect(result.received).toEqual({ name: 'test' })
+    })
+
+    it('sends a JSON content type with a body and omits it without one', async () => {
+      const client = createHttpClient({ baseUrl })
+      const withBody = await client.post<Record<string, string>>('/headers', { name: 'test' })
+      expect(withBody['content-type']).toBe('application/json')
+
+      const withoutBody = await client.post<Record<string, string>>('/headers')
+      expect(withoutBody['content-type']).toBeUndefined()
     })
   })
 
