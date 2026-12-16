@@ -31,6 +31,8 @@ vi.mock('sonner', () => ({
 }))
 
 vi.mock('@/web/lib/api', () => ({
+  getSourceAlerts: vi.fn(async () => ({ alerts: [] })),
+  checkSourcesNow: vi.fn(async () => ({ alerts: [] })),
   getRecommendations: vi.fn(async () => ({ items: [], total: 0 })),
   updateRecommendation: vi.fn(),
   approveRecommendation: vi.fn().mockResolvedValue({}),

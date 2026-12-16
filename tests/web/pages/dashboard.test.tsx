@@ -46,6 +46,8 @@ vi.mock('@/web/components/pipeline-progress', () => ({
 }))
 
 vi.mock('@/web/lib/api', () => ({
+  getSourceAlerts: vi.fn(async () => ({ alerts: [] })),
+  checkSourcesNow: vi.fn(async () => ({ alerts: [] })),
   getRecommendations: vi.fn(),
   updateRecommendation: vi.fn(),
   approveRecommendation: vi.fn().mockResolvedValue({}),
