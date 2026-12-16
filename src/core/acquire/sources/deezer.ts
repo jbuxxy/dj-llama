@@ -166,6 +166,44 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
         true,
       )
       if (hit) return hit
+      // Deezer's album:"..." filter often finds nothing even when the album
+      // is there (every Disney/compilation song we checked): open the album
+      // itself and look the song up in its tracklist.
+      if (wanted.durationMs) {
+        const fromAlbum = await fromAlbumTracklist(wanted as Wanted & { albumTitle: string }, seen)
+        if (fromAlbum) return fromAlbum
+      }
+    }
+    return null
+  }
+
+  /**
+   * The wanted song in its album's tracklist: same title and length (within
+   * 3 s), whoever Deezer credits. Apple credits compilations to a compiler or
+   * narrator ("Bob Moline", "Fil Callendar") where Deezer has the performer,
+   * so the credit can't be required -- album + title + length must all agree.
+   */
+  async function fromAlbumTracklist(
+    wanted: Wanted & { albumTitle: string },
+    seen: Set<number>,
+  ): Promise<PublicTrack | null> {
+    const q = encodeURIComponent(searchTitle(wanted.albumTitle))
+    const albums = await publicGet<{ data?: PublicAlbum[] }>(`/search/album?q=${q}&limit=5`)
+    const matching = (albums.data ?? []).filter((a) => sameAlbum(a.title, wanted.albumTitle))
+    for (const album of matching.slice(0, 3)) {
+      const tracks = await publicGet<{ data?: PublicTrack[] }>(
+        `/album/${album.id}/tracks?limit=300`,
+      )
+      for (const t of tracks.data ?? []) {
+        if (seen.has(t.id)) continue
+        if (!titleMatches(t.title, wanted.title)) continue
+        if (Math.abs(t.duration * 1000 - (wanted.durationMs ?? 0)) > 3_000) continue
+        seen.add(t.id)
+        const full = await publicGet<PublicTrack>(`/track/${t.id}`)
+        if (wanted.isrc && full.isrc && full.isrc !== wanted.isrc) continue
+        if (full.readable === false) continue
+        return full
+      }
     }
     return null
   }

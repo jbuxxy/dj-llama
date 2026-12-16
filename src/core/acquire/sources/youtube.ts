@@ -236,6 +236,20 @@ export function createYoutubeSource(): AcquireSource {
             .filter((s) => songOnAlbum(s, wanted as Wanted & { albumTitle: string }))
             .sort(officialFirst)[0]
         }
+        // The album + title query can bury it ("Pirates of the Caribbean
+        // Various Pirates" missed Paul Frees' track); the title on its own
+        // finds it. Same album/title/length check, so no looser.
+        if (!hit && wanted.albumTitle && wanted.durationMs) {
+          const byTitle = await bridge<{ songs: BridgeSong[] }>([
+            'search',
+            query('', wanted.title),
+            '--limit',
+            '20',
+          ])
+          hit = byTitle.songs
+            .filter((s) => songOnAlbum(s, wanted as Wanted & { albumTitle: string }))
+            .sort(officialFirst)[0]
+        }
         if (!hit) return []
         const credit = hit.artists.join(', ')
         return [

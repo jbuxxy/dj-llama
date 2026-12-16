@@ -99,6 +99,48 @@ describe('YouTube source search', () => {
     ).toEqual([])
   })
 
+  it('searches the title alone when the album search buries a song credited to someone else', async () => {
+    const paulFrees = song({
+      videoId: 'pf',
+      title: 'Various Pirates',
+      artists: ['Paul Frees'],
+      albumTitle: 'Pirates of the Caribbean',
+      durationSeconds: 85,
+    })
+    h.bridge.mockImplementation((args) =>
+      args[1] === 'Various Pirates' ? { songs: [paulFrees] } : { songs: [] },
+    )
+    const [hit] = await createYoutubeSource().search({
+      kind: 'track',
+      artistName: 'George Bruns',
+      title: 'Various Pirates',
+      albumTitle: 'Pirates of the Caribbean',
+      durationMs: 85_000,
+    } as never)
+    expect(h.bridge.mock.calls.map((c) => c[0][1])).toEqual([
+      'George Bruns Various Pirates',
+      'Pirates of the Caribbean Various Pirates',
+      'Various Pirates',
+    ])
+    expect(hit?.ref).toMatchObject({ creditedArtist: 'Paul Frees', videos: [{ videoId: 'pf' }] })
+
+    // Wrong length on the same album: still nothing.
+    h.bridge.mockImplementation((args) =>
+      args[1] === 'Various Pirates'
+        ? { songs: [{ ...paulFrees, durationSeconds: 120 }] }
+        : { songs: [] },
+    )
+    expect(
+      await createYoutubeSource().search({
+        kind: 'track',
+        artistName: 'George Bruns',
+        title: 'Various Pirates',
+        albumTitle: 'Pirates of the Caribbean',
+        durationMs: 85_000,
+      } as never),
+    ).toEqual([])
+  })
+
   it('finds an album and lists its playable tracks', async () => {
     h.bridge.mockImplementation((args) =>
       args[0] === 'search'

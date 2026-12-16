@@ -133,6 +133,60 @@ describe('Deezer search', () => {
     expect(hit?.ref.trackIds).toEqual([4])
   })
 
+  it("finds a compilation song in its album's tracklist when Deezer credits someone else", async () => {
+    // Apple credits the compiler ("Fil Callendar"); Deezer the performer.
+    // Neither the plain search nor the album:"..." filter finds it.
+    pub['/search'] = { data: [] }
+    pub['/search/album'] = {
+      data: [
+        { id: 70, title: 'Lovers Rock (The Soulful Sound of Romantic Reggae)' },
+        { id: 71, title: 'Something Else' },
+      ],
+    }
+    const onAlbum = (over: Record<string, unknown>) =>
+      track({
+        artist: { name: 'Delroy Wilson' },
+        album: { id: 70, title: 'Lovers Rock (The Soulful Sound of Romantic Reggae)' },
+        ...over,
+      })
+    pub['/album/70/tracks'] = {
+      data: [
+        onAlbum({ id: 81, title: 'Hooked On You', duration: 250 }), // wrong length
+        onAlbum({ id: 82, title: 'Choose Me', duration: 300 }), // wrong title
+        onAlbum({ id: 83, title: 'Hooked On You', duration: 300 }),
+      ],
+    }
+    pub['/track/83'] = onAlbum({ id: 83, title: 'Hooked On You', duration: 300 })
+    const [hit] = await source().search({
+      kind: 'track',
+      artistName: 'Fil Callendar',
+      title: 'Hooked On You',
+      albumTitle: 'Lovers Rock (The Soulful Sound of Romantic Reggae)',
+      durationMs: 301_000,
+    } as never)
+    expect(hit?.ref).toMatchObject({ trackIds: [83], creditedArtist: 'Delroy Wilson' })
+
+    // Not playable on Deezer, or no known length: nothing.
+    pub['/track/83'] = onAlbum({ id: 83, title: 'Hooked On You', duration: 300, readable: false })
+    expect(
+      await source().search({
+        kind: 'track',
+        artistName: 'Fil Callendar',
+        title: 'Hooked On You',
+        albumTitle: 'Lovers Rock (The Soulful Sound of Romantic Reggae)',
+        durationMs: 301_000,
+      } as never),
+    ).toEqual([])
+    expect(
+      await source().search({
+        kind: 'track',
+        artistName: 'Fil Callendar',
+        title: 'Hooked On You',
+        albumTitle: 'Lovers Rock (The Soulful Sound of Romantic Reggae)',
+      } as never),
+    ).toEqual([])
+  })
+
   it('finds nothing when no format is available or no song matches', async () => {
     pub['/search'] = { data: [] }
     expect(await source().search({ kind: 'track', artistName: 'A', title: 'B' } as never)).toEqual(
