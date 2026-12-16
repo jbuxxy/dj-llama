@@ -244,11 +244,13 @@ export async function countLibraryTracks(db: Database): Promise<number> {
 
 export type ActivityBucket = 'progress' | 'attention' | 'waiting' | 'done'
 
-// "Needs attention" = a person could plausibly help: repeated failures,
-// or the low-disk pause. Everything else still retrying on its own is
-// "waiting"; cancelled rows count as done.
+// "Needs attention" = something is broken that a person can fix: a download
+// that keeps failing, a source that didn't respond, or the low-disk pause.
+// A song no source has yet ('not_found') is "waiting" however often it's been
+// tried -- it's rechecked weekly on its own, and its row still offers manual
+// search / paste a link. Cancelled rows count as done.
 const ATTENTION_SQL = sql`(
-  d.status IN ('failed', 'not_found') AND coalesce(d.error, '') <> 'Cancelled'
+  d.status = 'failed' AND coalesce(d.error, '') <> 'Cancelled'
   AND (d.attempts >= 4 OR coalesce(d.error, '') LIKE 'Paused:%' OR coalesce(d.error, '') LIKE 'Search failed:%')
 )`
 const BUCKET_SQL: Record<ActivityBucket, ReturnType<typeof sql>> = {

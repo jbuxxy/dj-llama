@@ -300,13 +300,19 @@ export function describe(item: ActivityItem): { headline: string; details: strin
         details,
       }
     }
-    case 'not_found':
+    case 'not_found': {
+      if (item.error?.includes('fetching the single'))
+        return { headline: 'Album not available — getting the single instead', details }
+      // After a few tries it's on the weekly recheck: point at the way forward.
+      if (item.attempts >= 4)
+        details.push(
+          'Not found on any source yet. Know where it is? Use 🔍 to search by hand or paste a link.',
+        )
       return {
-        headline: item.error?.includes('fetching the single')
-          ? 'Album not available — getting the single instead'
-          : `Not available yet — checking again ${formatRelativeTime(item.nextAttemptAt, 'later')}`,
+        headline: `Not available yet — checking again ${formatRelativeTime(item.nextAttemptAt, 'later')}`,
         details,
       }
+    }
     default: {
       if (item.error === 'Cancelled') return { headline: 'Stopped', details }
       const why = plainError(item.error)

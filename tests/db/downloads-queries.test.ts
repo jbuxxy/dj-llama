@@ -300,7 +300,15 @@ describe('activity', () => {
       title: 'stuck',
       requestedByUserId: member,
     })
-    await updateDownload(db, stuck.row.id, { status: 'not_found', attempts: 4 })
+    await updateDownload(db, stuck.row.id, { status: 'failed', attempts: 4 })
+    // Not found anywhere after many tries: still just waiting (weekly recheck).
+    const notFound = await enqueueDownload(db, {
+      kind: 'track',
+      artistName: 'A',
+      title: 'not found',
+      requestedByUserId: other,
+    })
+    await updateDownload(db, notFound.row.id, { status: 'not_found', attempts: 8 })
     const waiting = await enqueueDownload(db, {
       kind: 'track',
       artistName: 'A',
@@ -320,7 +328,7 @@ describe('activity', () => {
     expect(await activityCounts(db, null)).toEqual({
       progress: 1,
       attention: 1,
-      waiting: 1,
+      waiting: 2,
       done: 1,
     })
     expect(await activityCounts(db, member)).toEqual({
