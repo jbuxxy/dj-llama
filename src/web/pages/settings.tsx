@@ -252,6 +252,7 @@ const NOTIFICATION_EVENTS: NotificationEvent[] = [
   'request_auto_approved',
   'recommendation_approved',
   'ai_budget_reached',
+  'source_problem',
 ]
 
 // recommendations_available/playlist_generated are per-user-only events (dispatched
@@ -269,6 +270,7 @@ const EVENT_LABEL: Record<NotificationEvent, string> = {
   recommendations_available: 'New recommendations available',
   playlist_generated: 'Playlist generated',
   ai_budget_reached: 'AI budget reached',
+  source_problem: 'Download source down / back',
 }
 
 function makeChannel(type: ChannelType): NotificationChannel {

@@ -152,6 +152,18 @@ export function formatDiscordPayload(payload: WebhookPayload): Record<string, un
           },
         ],
       }
+    case 'source_problem':
+      return {
+        embeds: [
+          {
+            title: payload.status === 'down' ? 'Download Source Down' : 'Download Source Back',
+            description: payload.message,
+            color: payload.status === 'down' ? 0xdc2626 : 0x16a34a,
+            timestamp: payload.timestamp,
+            footer,
+          },
+        ],
+      }
   }
 }
 

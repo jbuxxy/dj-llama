@@ -255,6 +255,19 @@ export function downloadsRoutes(deps: AppDependencies) {
     return c.json(deps.downloaderService?.sourceHealth() ?? {})
   })
 
+  // Getters that are down or need fixing -- the dashboard banner and the
+  // badge on the profile button. Admin-only (guard): only they can fix it.
+  router.get('/api/v1/downloads/sources/alerts', guard, async (c) => {
+    return c.json({ alerts: (await deps.downloaderService?.sourceAlerts()) ?? [] })
+  })
+
+  // "Check again" on the banner: test every getter now instead of waiting.
+  router.post('/api/v1/downloads/sources/check', guard, async (c) => {
+    if (!deps.downloaderService) return c.json({ alerts: [] })
+    await deps.downloaderService.checkSources()
+    return c.json({ alerts: await deps.downloaderService.sourceAlerts() })
+  })
+
   router.get('/api/v1/downloads/plex-folder', guard, async (c) => {
     if (!deps.downloaderService) return c.json({ plexPath: null, sectionKeys: [], source: 'none' })
     return c.json(await deps.downloaderService.plexFolder(c.req.query('fresh') === '1'))

@@ -32,6 +32,7 @@ const notificationEvent = z.enum([
   'recommendations_available',
   'playlist_generated',
   'ai_budget_reached',
+  'source_problem',
 ])
 const channelBase = {
   id: z.string().min(1),

@@ -30,6 +30,8 @@ export const queryKeys = {
     topArtists: (...params: unknown[]) => ['dashboard', 'listening', 'top-artists', ...params],
     recentTracks: (...params: unknown[]) => ['dashboard', 'listening', 'recent-tracks', ...params],
   },
+  /** Download getters that are down (dashboard banner + profile badge). */
+  sourceAlerts: ['source-alerts'] as const,
   requests: {
     all: ['requests'] as const,
     /** The caller's own requests, in every view (Requests page tabs, Dashboard). */

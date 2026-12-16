@@ -57,6 +57,10 @@ export type SourceHealthState = {
   sidelinedUntil?: string
   /** Needs a person (e.g. paste a fresh Deezer ARL) -- not just a blip. */
   needsAttention?: boolean
+  /** When it first started failing (this run of failures). */
+  since?: string
+  /** Last periodic connection check, pass or fail. */
+  lastCheckedAt?: string
 }
 
 /**
@@ -77,21 +81,38 @@ export function createSourceHealth(now: () => number = Date.now) {
       return !!s.sidelinedUntil && Date.parse(s.sidelinedUntil) > now()
     },
     recordSuccess(id: SourceId) {
-      state.set(id, { ok: true, consecutiveFailures: 0 })
+      state.set(id, { ok: true, consecutiveFailures: 0, lastCheckedAt: get(id).lastCheckedAt })
     },
-    recordFailure(id: SourceId, error: string) {
+    /**
+     * `checked`: the failure came from a direct connection test, which is
+     * conclusive on its own -- sideline straight away rather than after three.
+     */
+    recordFailure(id: SourceId, error: string, opts: { checked?: boolean } = {}) {
       const prev = get(id)
       const failures = prev.consecutiveFailures + 1
       const auth = AUTH_ERROR.test(error)
-      const sideline = auth || failures >= SIDELINE_AFTER_FAILURES
+      const sideline = auth || opts.checked || failures >= SIDELINE_AFTER_FAILURES
       state.set(id, {
         ok: false,
         consecutiveFailures: failures,
         lastError: error,
         needsAttention: auth || prev.needsAttention,
+        since:
+          prev.ok === false
+            ? (prev.since ?? new Date(now()).toISOString())
+            : new Date(now()).toISOString(),
+        lastCheckedAt: opts.checked ? new Date(now()).toISOString() : prev.lastCheckedAt,
         sidelinedUntil: sideline
           ? new Date(now() + (auth ? AUTH_SIDELINE_MS : SIDELINE_MS)).toISOString()
           : prev.sidelinedUntil,
+      })
+    },
+    /** A periodic connection test passed: clear any failure state. */
+    recordCheckPassed(id: SourceId) {
+      state.set(id, {
+        ok: true,
+        consecutiveFailures: 0,
+        lastCheckedAt: new Date(now()).toISOString(),
       })
     },
     /** Clear a sideline early, e.g. after an admin pastes a new ARL. */
@@ -106,6 +127,17 @@ export function createSourceHealth(now: () => number = Date.now) {
 }
 
 export type SourceHealth = ReturnType<typeof createSourceHealth>
+
+/**
+ * Whether a source is in a state a person should hear about: it needs them
+ * (bad login), it's sidelined, or a connection test just failed. A single
+ * failed search on its own is a blip, not an alert.
+ */
+export function isSourceProblem(h: SourceHealthState, nowMs = Date.now()): boolean {
+  if (h.ok) return false
+  if (h.needsAttention) return true
+  return !!h.sidelinedUntil && Date.parse(h.sidelinedUntil) > nowMs
+}
 
 // ---------------------------------------------------------------- disk + temp
 

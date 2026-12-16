@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { queryKeys } from '@/web/lib/query-keys'
 import {
   cancelDownloadApi,
   type DownloadRecord,
@@ -195,6 +196,7 @@ export function DownloaderTab({
       })
       toast.success('Downloader settings saved')
       await qc.invalidateQueries({ queryKey: ['plex-folder'] })
+      void qc.invalidateQueries({ queryKey: queryKeys.sourceAlerts })
       onSaved()
     } catch (err) {
       toast.error(`Failed to save: ${err instanceof Error ? err.message : 'unknown error'}`)
@@ -207,6 +209,9 @@ export function DownloaderTab({
     setTesting(true)
     try {
       setTestResults(await testDownloaderSources())
+      // The test also updates each getter's health: refresh the dashboard
+      // banner / profile badge so a fix clears them right away.
+      void qc.invalidateQueries({ queryKey: queryKeys.sourceAlerts })
     } catch {
       toast.error('Could not test the sources')
     } finally {

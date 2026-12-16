@@ -1630,6 +1630,20 @@ export const downloadFromLinkApi = (id: number, url: string) =>
   fetchApi<void>(`/downloads/${id}/link`, { method: 'POST', body: JSON.stringify({ url }) })
 export const testDownloaderSources = () =>
   fetchApi<Record<string, { success: boolean; message: string }>>('/downloads/sources/test')
+/** A getter (Deezer, Soulseek, ...) that's down or needs fixing. Admin-only. */
+export type SourceAlert = {
+  source: string
+  name: string
+  kind: 'login' | 'unreachable'
+  message: string
+  since?: string
+  retryAt?: string
+  lastCheckedAt?: string
+}
+export const getSourceAlerts = () =>
+  fetchApi<{ alerts: SourceAlert[] }>('/downloads/sources/alerts')
+export const checkSourcesNow = () =>
+  fetchApi<{ alerts: SourceAlert[] }>('/downloads/sources/check', { method: 'POST' })
 export type PlexFolderStatus = {
   plexPath: string | null
   sectionTitle?: string

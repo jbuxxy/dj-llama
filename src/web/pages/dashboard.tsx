@@ -13,6 +13,7 @@ import type { MonitorOption } from '../components/monitoring-options'
 import { PagerBar } from '../components/pager-bar'
 import { PipelineProgress } from '../components/pipeline-progress'
 import { RecentlyApproved } from '../components/recently-approved'
+import { SourceAlertBanner } from '../components/source-alert-banner'
 import { type Recommendation, TodaysPick } from '../components/todays-pick'
 import { Segmented } from '../components/ui/segmented'
 import { Skeleton } from '../components/ui/skeleton'
@@ -763,6 +764,8 @@ export function Dashboard() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-6xl xl:max-w-7xl mx-auto">
       <h1 className="sr-only">Dashboard</h1>
+      {/* A broken download getter (Deezer, Soulseek, ...) -- admins only, self-hides */}
+      <SourceAlertBanner isAdmin={isAdmin} />
       {/* Pipeline progress (self-hides) */}
       <PipelineProgress
         onComplete={() => {

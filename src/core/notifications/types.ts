@@ -7,6 +7,7 @@ export type NotificationEvent =
   | 'recommendations_available'
   | 'playlist_generated'
   | 'ai_budget_reached'
+  | 'source_problem'
 
 export type WebhookPayload =
   | {
@@ -70,6 +71,13 @@ export type WebhookPayload =
       event: 'ai_budget_reached'
       spentUsd: number
       budgetUsd: number
+      message: string
+      timestamp: string
+    }
+  | {
+      event: 'source_problem'
+      source: string
+      status: 'down' | 'recovered'
       message: string
       timestamp: string
     }

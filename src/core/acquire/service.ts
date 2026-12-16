@@ -34,7 +34,7 @@ import { isNewMusic } from './new-releases'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
 import { createPlexPacing } from './plex-pacing'
 import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './quality'
-import { createSourceHealth } from './resilience'
+import { createSourceHealth, isSourceProblem } from './resilience'
 import { createDeezerSource } from './sources/deezer'
 import { createSlskdSource } from './sources/slskd'
 import { createUsenetSource } from './sources/usenet'
@@ -53,6 +53,29 @@ const PLEX_PING_TIMEOUT_MS = 5_000
 
 type Settings = NonNullable<Awaited<ReturnType<typeof getSettings>>>
 
+// How often every enabled source gets a direct connection test, so a broken
+// getter is noticed even when nothing is downloading.
+const SOURCE_CHECK_MS = 10 * 60_000
+
+export const SOURCE_NAMES: Record<SourceId, string> = {
+  deezer: 'Deezer',
+  soulseek: 'Soulseek',
+  usenet: 'Usenet',
+  youtube: 'YouTube',
+}
+
+/** A getter that's down or needs a person, in the shape the UI and notifications use. */
+export type SourceAlert = {
+  source: SourceId
+  name: string
+  /** 'login': a person has to fix credentials. 'unreachable': down or not answering. */
+  kind: 'login' | 'unreachable'
+  message: string
+  since?: string
+  retryAt?: string
+  lastCheckedAt?: string
+}
+
 export function createDownloaderService(deps: {
   db: Database
   /** Re-run an imported playlist so newly downloaded songs get added to it. */
@@ -62,6 +85,8 @@ export function createDownloaderService(deps: {
    * New downloads wait so their imports don't add to that load.
    */
   playlistsBusy?: () => boolean
+  /** A getter just went down, or came back (for push notifications). */
+  onSourceAlert?: (change: { alert: SourceAlert; status: 'down' | 'recovered' }) => void
 }) {
   // Apple Music first (the best data); Deezer, then YouTube Music, answer
   // whenever Apple errors, has nothing, or is sitting out a rate-limit
@@ -450,8 +475,83 @@ export function createDownloaderService(deps: {
     const s = await settings()
     if (!s) return {}
     const out: Record<string, { success: boolean; message: string }> = {}
-    for (const [id, src] of sourcesFor(s)) out[id] = await src.testConnection()
+    for (const [id, src] of sourcesFor(s)) {
+      out[id] = await src.testConnection()
+      recordCheck(id, out[id])
+    }
+    await notifyTransitions()
     return out
+  }
+
+  function recordCheck(id: SourceId, r: { success: boolean; message: string }) {
+    if (r.success) sourceHealth.recordCheckPassed(id)
+    else sourceHealth.recordFailure(id, r.message || 'Connection test failed', { checked: true })
+  }
+
+  /** Problems with the sources the downloader would actually use right now. */
+  async function sourceAlerts(): Promise<SourceAlert[]> {
+    const s = await settings()
+    if (!s?.downloaderEnabled || !s.musicRootPath) return []
+    const active = new Set((await enabledSources()).map((src) => src.id))
+    const snap = sourceHealth.snapshot()
+    const out: SourceAlert[] = []
+    for (const id of active) {
+      const h = snap[id]
+      if (!h || !isSourceProblem(h)) continue
+      out.push({
+        source: id,
+        name: SOURCE_NAMES[id],
+        kind: h.needsAttention ? 'login' : 'unreachable',
+        message: h.lastError ?? 'Not responding',
+        since: h.since,
+        retryAt: h.sidelinedUntil,
+        lastCheckedAt: h.lastCheckedAt,
+      })
+    }
+    return out
+  }
+
+  // Which sources were alerting at the last check, so a notification goes
+  // out once per outage (down, then recovered) instead of every check.
+  const alerting = new Map<SourceId, SourceAlert>()
+  async function notifyTransitions() {
+    const now = await sourceAlerts()
+    const ids = new Set(now.map((a) => a.source))
+    for (const a of now) {
+      if (!alerting.has(a.source)) deps.onSourceAlert?.({ alert: a, status: 'down' })
+      alerting.set(a.source, a)
+    }
+    for (const [id, a] of alerting) {
+      if (ids.has(id)) continue
+      alerting.delete(id)
+      // Gone because it was switched off or unconfigured isn't a recovery.
+      const active = (await enabledSources()).some((src) => src.id === id)
+      if (active && sourceHealth.snapshot()[id]?.ok !== false) {
+        deps.onSourceAlert?.({ alert: a, status: 'recovered' })
+      }
+    }
+  }
+
+  let checkTimer: ReturnType<typeof setInterval> | null = null
+  let checking = false
+  async function checkSources() {
+    if (checking) return
+    checking = true
+    try {
+      const s = await settings()
+      if (!s?.downloaderEnabled || !s.musicRootPath) return
+      for (const src of await enabledSources()) {
+        recordCheck(
+          src.id,
+          await src.testConnection().catch((err) => ({ success: false, message: errMsg(err) })),
+        )
+      }
+      await notifyTransitions()
+    } catch (err) {
+      console.warn('[downloader] source check failed:', errMsg(err))
+    } finally {
+      checking = false
+    }
   }
 
   return {
@@ -477,6 +577,12 @@ export function createDownloaderService(deps: {
     /** Circuit-breaker state per source (sidelined, needs attention, last error). */
     sourceHealth: () => sourceHealth.snapshot(),
 
+    /** Getters that are down or need a person, for the dashboard and profile badge. */
+    sourceAlerts,
+
+    /** Test every enabled getter now (also runs every 10 minutes). */
+    checkSources,
+
     testSources: testSourcesNow,
 
     /** Manual search for a download, and queuing what the person picked. */
@@ -498,11 +604,15 @@ export function createDownloaderService(deps: {
       }
       setTimeout(run, 60_000)
       followTimer = setInterval(run, 6 * 60 * 60_000)
+      setTimeout(() => void checkSources(), 30_000)
+      checkTimer = setInterval(() => void checkSources(), SOURCE_CHECK_MS)
     },
 
     stop() {
       if (followTimer) clearInterval(followTimer)
       followTimer = null
+      if (checkTimer) clearInterval(checkTimer)
+      checkTimer = null
       pacing.stop()
       // A slot can be mid-download for minutes; don't hold shutdown for it --
       // interrupted rows are requeued on the next boot.

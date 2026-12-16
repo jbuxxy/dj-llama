@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { candidateKey, createSourceHealth, nextRetryAt } from '@/core/acquire/resilience'
+import {
+  candidateKey,
+  createSourceHealth,
+  isSourceProblem,
+  nextRetryAt,
+} from '@/core/acquire/resilience'
 
 describe('nextRetryAt', () => {
   it('retries quickly at first, then weekly forever', () => {
@@ -53,5 +58,43 @@ describe('candidateKey', () => {
         ref: { videos: [{ videoId: 'x' }] },
       }),
     ).toBe('youtube:x')
+  })
+})
+
+describe('source alerts', () => {
+  it('one failed search is a blip, not an alert', () => {
+    const h = createSourceHealth(() => 0)
+    h.recordFailure('soulseek', 'timeout')
+    expect(isSourceProblem(h.snapshot().soulseek as never, 0)).toBe(false)
+  })
+
+  it('a failed connection test alerts straight away and records since', () => {
+    const h = createSourceHealth(() => 1_000)
+    h.recordFailure('soulseek', 'ECONNREFUSED', { checked: true })
+    const s = h.snapshot().soulseek
+    expect(s && isSourceProblem(s, 1_000)).toBe(true)
+    expect(s?.since).toBe(new Date(1_000).toISOString())
+    expect(s?.lastCheckedAt).toBe(new Date(1_000).toISOString())
+  })
+
+  it('a bad login needs attention', () => {
+    const h = createSourceHealth(() => 0)
+    h.recordFailure('deezer', 'ARL is invalid')
+    const s = h.snapshot().deezer
+    expect(s?.needsAttention).toBe(true)
+    expect(s && isSourceProblem(s, 0)).toBe(true)
+  })
+
+  it('keeps the first failure time across repeats, and a passing check clears it', () => {
+    let t = 0
+    const h = createSourceHealth(() => t)
+    h.recordFailure('usenet', 'down', { checked: true })
+    t = 60_000
+    h.recordFailure('usenet', 'down', { checked: true })
+    expect(h.snapshot().usenet?.since).toBe(new Date(0).toISOString())
+    h.recordCheckPassed('usenet')
+    const s = h.snapshot().usenet
+    expect(s?.ok).toBe(true)
+    expect(s && isSourceProblem(s, t)).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
 import {
+  CircleAlert,
   Compass,
   Download,
   LayoutDashboard,
@@ -37,6 +38,7 @@ import { useClickOutside } from './hooks/use-click-outside'
 import { useInstallPrompt } from './hooks/use-install-prompt'
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts'
 import { usePreview } from './hooks/use-preview'
+import { useSourceAlerts } from './hooks/use-source-alerts'
 import {
   AUTH_EXPIRED_EVENT,
   clearStoredToken,
@@ -180,6 +182,14 @@ function UserMenu({
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const { canInstall, showIosHint, promptInstall, dismiss } = useInstallPrompt()
+  // A broken download getter (Deezer, Soulseek, ...): red badge on the button.
+  const sourceAlerts = useSourceAlerts(isAdmin)
+  const alertLabel =
+    sourceAlerts.length === 0
+      ? null
+      : sourceAlerts.length === 1
+        ? `${sourceAlerts[0]?.name} isn't working`
+        : `${sourceAlerts.length} download sources aren't working`
 
   useClickOutside(ref, () => setOpen(false), open)
 
@@ -198,13 +208,21 @@ function UserMenu({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-11 w-11 items-center justify-center rounded-md text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 sm:h-9 sm:w-9"
-        aria-label={username}
+        className="relative flex h-11 w-11 items-center justify-center rounded-md text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 sm:h-9 sm:w-9"
+        aria-label={alertLabel ? `${username} -- ${alertLabel}` : username}
         aria-expanded={open}
         aria-haspopup="menu"
-        title={username}
+        title={alertLabel ? `${username} -- ${alertLabel}` : username}
       >
         <User size={18} />
+        {alertLabel && (
+          <span
+            className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-reject px-1 text-micro-sm font-semibold leading-4 text-white ring-2 ring-bg sm:right-0.5 sm:top-0.5"
+            aria-hidden="true"
+          >
+            !
+          </span>
+        )}
       </button>
       {open && (
         <div className="absolute right-0 top-full mt-1 w-48 bg-surface border border-border rounded-lg shadow-lg z-50 py-1">
@@ -218,6 +236,19 @@ function UserMenu({
               )}
             </p>
           </div>
+          {alertLabel && (
+            <NavLink
+              to="/settings?tab=downloader"
+              onClick={() => setOpen(false)}
+              className="w-full flex items-start gap-2 px-3 py-2 text-sm text-reject bg-reject/10 hover:bg-reject/15 border-b border-border transition-colors"
+            >
+              <CircleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>
+                {alertLabel}
+                <span className="block text-xs text-muted">Fix in Settings</span>
+              </span>
+            </NavLink>
+          )}
           <ThemeSection mode={mode} onModeChange={onModeChange} />
           {/* Phones: the bottom bar is full, so Library lives here (md+ has it in the top bar). */}
           <NavLink

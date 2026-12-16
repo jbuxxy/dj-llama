@@ -4,7 +4,7 @@ import { Cron } from 'croner'
 import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { canAutoSetup, envConfig } from './config/env'
 import type { QualityTier } from './core/acquire/quality'
-import { createDownloaderService } from './core/acquire/service'
+import { createDownloaderService, type SourceAlert } from './core/acquire/service'
 import { analyzeInBackground, ensureFeatures } from './core/audio/analyzer'
 import {
   refreshPlexSonic,
@@ -465,6 +465,7 @@ const downloaderService = createDownloaderService({
   resyncPlaylist: (playlistId) =>
     executePlaylistGeneration(playlistId, undefined, { resync: true }),
   playlistsBusy: () => downloadHoldDepth > 0,
+  onSourceAlert: ({ alert, status }) => void notifySourceAlert(alert, status),
 })
 
 const providerRegistry = createDefaultRegistry()
@@ -768,6 +769,26 @@ async function runLibraryWebhookRefresh(): Promise<void> {
       void runLibraryWebhookRefresh()
     }
   }
+}
+
+// A getter (Deezer, Soulseek, ...) went down or came back: tell the admin's
+// channels. downloaderService only calls this on a change, not every check.
+async function notifySourceAlert(alert: SourceAlert, status: 'down' | 'recovered') {
+  const settings = await getSettings(db).catch(() => null)
+  const channels = decryptChannelSecrets(settings?.preferences?.channels ?? [])
+  const message =
+    status === 'recovered'
+      ? `${alert.name} is working again.`
+      : alert.kind === 'login'
+        ? `${alert.name} can't log in (${alert.message}). Downloads skip it until it's fixed in Settings > Downloader.`
+        : `${alert.name} isn't responding (${alert.message}). Downloads use the other sources meanwhile.`
+  void dispatch(channels, 'source_problem', {
+    event: 'source_problem',
+    source: alert.source,
+    status,
+    message,
+    timestamp: new Date().toISOString(),
+  }).then(logDispatchFailures)
 }
 
 // Cron-triggered discovery runs for the admin account, set up exactly like the
