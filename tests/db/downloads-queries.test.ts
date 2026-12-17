@@ -185,6 +185,30 @@ describe('the download queue', () => {
     ).toBe(true)
   })
 
+  it('reuses an original album that handed its song to the single', async () => {
+    const input = {
+      kind: 'album' as const,
+      artistName: 'Eric Dark',
+      title: 'The Compilation, Vol. 1',
+      wantedTrackTitle: 'American Beauty',
+      catalog: { song: { artistName: 'Eric Dark', title: 'American Beauty' } },
+    }
+    const a = await enqueueDownload(db, input)
+    // Not found: the worker queues the single and leaves no retry time here.
+    await updateDownload(db, a.row.id, { status: 'not_found', nextAttemptAt: null })
+    expect(await enqueueDownload(db, input)).toMatchObject({
+      created: false,
+      row: { id: a.row.id },
+    })
+
+    // A plain album given up for good is still asked for afresh.
+    const b = await enqueueDownload(db, { kind: 'album', artistName: 'X', title: 'Plain' })
+    await updateDownload(db, b.row.id, { status: 'not_found', nextAttemptAt: null })
+    expect(
+      (await enqueueDownload(db, { kind: 'album', artistName: 'X', title: 'Plain' })).created,
+    ).toBe(true)
+  })
+
   it('claims queued work first, then retries that are due, never twice', async () => {
     const retry = await enqueueDownload(db, { kind: 'track', artistName: 'A', title: 'retry' })
     await updateDownload(db, retry.row.id, {

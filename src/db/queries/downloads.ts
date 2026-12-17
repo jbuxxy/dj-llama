@@ -89,6 +89,10 @@ export async function enqueueDownload(
               inArray(downloads.status, ['not_found', 'failed']),
               isNotNull(downloads.nextAttemptAt),
             ),
+            // An original album that handed its song to the single: the
+            // single is the pending work now. Without this every playlist
+            // re-sync queued (and searched) the same album again.
+            and(eq(downloads.status, 'not_found'), sql`${downloads.catalog} ? 'song'`),
           ),
         ),
       )
