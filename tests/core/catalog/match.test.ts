@@ -9,6 +9,16 @@ import {
 } from '@/core/catalog/match'
 
 describe('titleMatches', () => {
+  it('matches an apostrophe that became a space', () => {
+    expect(
+      titleMatches(
+        "I Think I'll Just Stay Here And Drink",
+        'I Think I ll Just Stay Here And Drink',
+      ),
+    ).toBe(true)
+    expect(titleMatches('Some Body', 'Nobody')).toBe(false)
+  })
+
   it('ignores feat. credits and same-song qualifiers', () => {
     expect(titleMatches('I LIKE IT', 'I LIKE IT (feat. Loe Shimmy)')).toBe(true)
     expect(titleMatches('Celebration (Single Version)', 'Celebration')).toBe(true)

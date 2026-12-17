@@ -687,6 +687,7 @@ export function createDownloader(deps: DownloaderDeps) {
       let check = verifyDownloaded(probed, {
         range,
         expectedDurationMs: manual ? undefined : expectedDurationMs,
+        sameRecording: !!isrc && file.hint?.isrc?.toUpperCase() === isrc.toUpperCase(),
       })
       if (check.ok) {
         const decoded = await decodesCleanly(file.path)

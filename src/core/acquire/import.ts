@@ -159,7 +159,13 @@ export type VerifyResult = { ok: true; tier: QualityTier } | { ok: false; reason
  */
 export function verifyDownloaded(
   p: ProbeResult,
-  opts: { range: QualityRange; expectedDurationMs?: number; toleranceMs?: number },
+  opts: {
+    range: QualityRange
+    expectedDurationMs?: number
+    toleranceMs?: number
+    /** The file carries the wanted ISRC: the same recording, another master. */
+    sameRecording?: boolean
+  },
 ): VerifyResult {
   const tier = tierOf(p)
   if (!tier)
@@ -177,9 +183,17 @@ export function verifyDownloaded(
   // still differ by far more than that. Short tracks (under a minute: skits,
   // intros, outros) differ by more between editions (Dr. Dre "Outro": 20 s on
   // Apple, 26 s on Deezer), so they get 8 s.
+  // The same recording by ISRC drifts further between stores' masters
+  // (Terry Dexter "You'll Never Miss Me": 264 s on Apple, 271 s on Deezer);
+  // an edit is a different recording with its own ISRC, so it still fails.
   const tol =
     opts.toleranceMs ??
-    Math.max(3_000, Math.round(expected * 0.025), expected && expected < 60_000 ? 8_000 : 0)
+    Math.max(
+      3_000,
+      Math.round(expected * 0.025),
+      expected && expected < 60_000 ? 8_000 : 0,
+      opts.sameRecording ? Math.max(10_000, Math.round(expected * 0.05)) : 0,
+    )
   if (opts.expectedDurationMs && Math.abs(p.durationMs - opts.expectedDurationMs) > tol) {
     return {
       ok: false,

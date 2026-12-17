@@ -107,6 +107,21 @@ describe('verifyDownloaded length margin', () => {
       ).ok,
     ).toBe(true)
   })
+  it('allows more drift when the file is the same recording by ISRC', () => {
+    const file = { codec: 'mp3', bitrateKbps: 128, durationMs: 271_000, tags: {} }
+    // Terry Dexter: 264 s on Apple, 271 s on Deezer under the same ISRC.
+    expect(verifyDownloaded(file, { range, expectedDurationMs: 264_000 }).ok).toBe(false)
+    expect(
+      verifyDownloaded(file, { range, expectedDurationMs: 264_000, sameRecording: true }).ok,
+    ).toBe(true)
+    // Not a radio edit vs album version, though.
+    expect(
+      verifyDownloaded(
+        { ...file, durationMs: 210_000 },
+        { range, expectedDurationMs: 264_000, sameRecording: true },
+      ).ok,
+    ).toBe(false)
+  })
   it('accepts short intros and outros that vary between editions', () => {
     const mp3 = (durationMs: number) => ({ codec: 'mp3', bitrateKbps: 320, durationMs, tags: {} })
     expect(verifyDownloaded(mp3(26_000), { range, expectedDurationMs: 20_000 }).ok).toBe(true)

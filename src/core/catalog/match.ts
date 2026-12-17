@@ -64,6 +64,9 @@ export function titleMatches(candidate: string, wanted: string): boolean {
   const c = songTitle(candidate)
   const w = songTitle(wanted)
   if (c === w) return true // includes identically-censored titles ("Ni**as in Paris")
+  // An apostrophe turned into a space ("I Think I ll Just Stay Here And
+  // Drink") or dropped between words: the same letters, spaced differently.
+  if (c.replace(/\s/g, '') === w.replace(/\s/g, '')) return true
   const censored = censoredTitleMatcher(wanted)
   return censored ? censored(c) || censored(stripFeaturing(candidate)) : false
 }
