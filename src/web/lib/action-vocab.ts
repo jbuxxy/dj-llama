@@ -27,7 +27,7 @@ export const ACTIONS = {
   saveCopy: { label: 'Save Copy to Plex', icon: CopyPlus },
   replaceLive: { label: 'Replace Live Versions', icon: Wand2 },
   edit: { label: 'Edit', icon: Pencil },
-  schedule: { label: 'Schedule', icon: CalendarClock },
+  schedule: { label: 'Sync Settings', icon: CalendarClock },
   download: { label: 'Download', icon: Download },
   delete: { label: 'Delete', icon: Trash2 },
   reject: { label: 'Reject', icon: X },

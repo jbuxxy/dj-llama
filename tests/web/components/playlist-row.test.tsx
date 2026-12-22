@@ -82,6 +82,23 @@ describe('PlaylistRow', () => {
     expect(screen.getByRole('button', { name: 'Generate' })).toBeInTheDocument()
   })
 
+  it('says auto-push is off, not "Not in Plex", for an import that opted out', () => {
+    renderRow({ strategy: 'import', lastGeneratedAt: new Date().toISOString() })
+    expect(screen.getByText('Auto-push off')).toBeInTheDocument()
+    expect(screen.queryByText('Not in Plex')).toBeNull()
+    expect(screen.getByText(/18 in library/)).toBeInTheDocument()
+  })
+
+  it('still flags an auto-pushed import that is not in Plex', () => {
+    renderRow({
+      strategy: 'import',
+      autoPushToPlex: true,
+      lastGeneratedAt: new Date().toISOString(),
+    })
+    expect(screen.getByText('Not in Plex')).toBeInTheDocument()
+    expect(screen.queryByText('Auto-push off')).toBeNull()
+  })
+
   it('labels a disabled playlist as paused', () => {
     renderRow({ enabled: false })
     expect(screen.getByText('Paused')).toBeInTheDocument()

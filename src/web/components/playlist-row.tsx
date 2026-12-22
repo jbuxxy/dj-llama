@@ -100,9 +100,15 @@ export function PlaylistRow({
       ? undefined
       : STATUS_BADGES[playlist.status]
   const pendingReview = playlist.status === 'pending_review' && section === 'custom'
-  // Generated but not in Plex (Plex was down when it ran): Generate pushes it again.
+  // Imports can opt out of Plex (Sync Settings), so being absent there is expected.
+  const autoPushOff = section === 'imported' && !playlist.autoPushToPlex
+  // Should be in Plex but isn't (Plex was down when it ran, or auto-push was
+  // only just turned on): Generate pushes it.
   const notInPlex =
-    policy.autoPush === 'always' && !!playlist.lastGeneratedAt && !playlist.pushedToPlex
+    policy.autoPush === 'always' &&
+    !autoPushOff &&
+    !!playlist.lastGeneratedAt &&
+    !playlist.pushedToPlex
   // Daily Mix is always on and seasonal rows are switched by their preset,
   // so neither gets its own toggle here.
   const showToggle = section !== 'daily-mix' && section !== 'seasonal'
@@ -113,7 +119,7 @@ export function PlaylistRow({
   if (playlist.trackCount != null) {
     meta.push(
       section === 'imported'
-        ? `${playlist.trackCount} in Plex`
+        ? `${playlist.trackCount} in library`
         : `${playlist.trackCount} ${playlist.trackCount === 1 ? 'track' : 'tracks'}`,
     )
   }
@@ -176,8 +182,13 @@ export function PlaylistRow({
             {statusBadge && <Pill className={statusBadge.className}>{statusBadge.label}</Pill>}
             {notInPlex && (
               <Pill className="bg-warning/15 text-warning">
-                <span title="Plex couldn't be reached last time; Generate sends it again">
-                  Not in Plex
+                <span title="The last run didn't reach Plex; Generate sends it">Not in Plex</span>
+              </Pill>
+            )}
+            {autoPushOff && (
+              <Pill className="bg-muted/15 text-muted">
+                <span title="Syncs here without updating Plex; turn on Auto-Push in Sync Settings">
+                  Auto-push off
                 </span>
               </Pill>
             )}

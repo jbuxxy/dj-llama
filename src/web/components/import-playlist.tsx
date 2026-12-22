@@ -225,7 +225,7 @@ function ImportSyncSettings({
 }
 
 // Sync settings for an existing import -- opened from the row's menu
-// ("Schedule"), replacing the old pair of unlabeled clock / upload toggle
+// ("Sync Settings"), replacing the old pair of unlabeled clock / upload toggle
 // icons on every row.
 export function ImportSettingsDialog({
   playlist,
