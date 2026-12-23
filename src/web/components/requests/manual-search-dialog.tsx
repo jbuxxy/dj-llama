@@ -22,6 +22,7 @@ const SOURCE_NAMES: Record<ManualResult['source'], string> = {
   deezer: 'Deezer',
   soulseek: 'Soulseek',
   usenet: 'Usenet',
+  torrent: 'Torrents',
   youtube: 'YouTube Music',
 }
 const TIER_NAMES: Record<ManualResult['tier'], string> = {

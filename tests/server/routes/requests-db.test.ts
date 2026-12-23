@@ -60,13 +60,14 @@ const target = {
 const planMissingSong = vi.fn()
 const approvePlaylistDownloads = vi.fn(async () => true)
 let downloaderOn = true
+let targetsOn = true
 
 function app() {
   const deps = {
     db,
     getUserById: (id: number) => getUserById(db, id),
     getSettings: async () => ({ preferences: {} }),
-    getEnabledTargetsForUser: async () => [target],
+    getEnabledTargetsForUser: async () => (targetsOn ? [target] : []),
     downloaderService: {
       isEnabled: async () => downloaderOn,
       downloader: { planMissingSong },
@@ -104,6 +105,7 @@ afterAll(async () => close())
 beforeEach(async () => {
   vi.clearAllMocks()
   downloaderOn = true
+  targetsOn = true
   for (const t of [
     schema.requests,
     schema.recommendations,
@@ -331,6 +333,21 @@ describe('creating requests', () => {
       status: string
     }
     expect(err.status).toBe('failed')
+  })
+
+  it('says why an album could not start when the downloader has no target', async () => {
+    targetsOn = false
+    const off = (await (
+      await call(admin, 'POST', '/api/v1/requests', {
+        kind: 'album',
+        artistName: 'Michael Jackson',
+        albumId: 'apple:10',
+        albumTitle: 'Thriller',
+      })
+    ).json()) as { status: string; targetActions: Record<string, { error?: string }> }
+    expect(off.status).toBe('failed')
+    expect(off.targetActions['downloader-builtin']?.error).toMatch(/Downloader/)
+    expect(target.addAlbum).not.toHaveBeenCalled()
   })
 })
 

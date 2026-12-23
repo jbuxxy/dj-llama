@@ -1603,7 +1603,7 @@ export const cancelDownloadApi = (id: number) =>
   fetchApi<void>(`/downloads/${id}/cancel`, { method: 'POST' })
 export type ManualResult = {
   id: string
-  source: 'deezer' | 'soulseek' | 'youtube' | 'usenet'
+  source: 'deezer' | 'soulseek' | 'youtube' | 'usenet' | 'torrent'
   tier: 'standard' | 'high' | 'lossless' | 'hires'
   label: string
   detail?: {

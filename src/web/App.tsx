@@ -25,6 +25,7 @@ import { Toaster } from 'sonner'
 import { CHANNEL, GIT_SHA, VERSION } from '@/version'
 import { queryKeys } from '@/web/lib/query-keys'
 import { ActivityCenter } from './components/activity-center'
+import { JobStatusDock } from './components/job-status-dock'
 import { AppSplash } from './components/app-splash'
 import { AuthGate } from './components/auth-gate'
 import { BottomNav } from './components/bottom-nav'
@@ -504,6 +505,7 @@ function AppShell({ children, aiRequired }: { children: React.ReactNode; aiRequi
         {/* Main content - add pb-16 on mobile so bottom nav doesn't overlap */}
         <main className="pb-16 md:pb-0">{children}</main>
         <BottomNav pendingRequestsCount={pendingRequestsCount} />
+        <JobStatusDock />
         <KeyboardShortcuts open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <PreviewPlayer
           playing={preview.state.playing}
@@ -582,7 +584,7 @@ function InnerApp() {
             recheckAuthStatus()
           }}
         />
-        <Toaster theme="system" />
+        <Toaster theme="system" position="top-center" offset="4.75rem" mobileOffset="4.75rem" />
       </>
     )
   }
@@ -645,7 +647,17 @@ function InnerApp() {
             </Suspense>
           </AppShell>
         </ErrorBoundary>
-        <Toaster theme="system" />
+        <Toaster
+          theme="system"
+          position="top-center"
+          offset="4.75rem"
+          mobileOffset={{
+            top: 'calc(env(safe-area-inset-top) + 4.75rem)',
+            left: '0.75rem',
+            right: '4.75rem',
+          }}
+          visibleToasts={3}
+        />
       </BrowserRouter>
     </QueryClientProvider>
   )

@@ -23,18 +23,20 @@ import { Segmented } from '../ui/segmented'
 import { FollowedArtists } from './followed-artists'
 import { QualitySlider, type QualityValue, TIERS } from './quality-slider'
 
-type SourceId = 'deezer' | 'soulseek' | 'usenet' | 'youtube'
-const ALL_SOURCES: SourceId[] = ['deezer', 'soulseek', 'usenet', 'youtube']
+type SourceId = 'deezer' | 'soulseek' | 'usenet' | 'torrent' | 'youtube'
+const ALL_SOURCES: SourceId[] = ['deezer', 'soulseek', 'usenet', 'torrent', 'youtube']
 const SOURCE_LABELS: Record<SourceId, string> = {
   deezer: 'Deezer',
   soulseek: 'Soulseek (slskd)',
   usenet: 'Usenet (Prowlarr + SABnzbd)',
+  torrent: 'Torrents (Prowlarr + qBittorrent)',
   youtube: 'YouTube',
 }
 const SOURCE_HELP: Record<SourceId, string> = {
   deezer: 'Free accounts give Standard; Premium gives High, HiFi gives Lossless.',
   soulseek: 'Whatever peers share: anything from MP3 128 to 24-bit FLAC.',
   usenet: 'Whole albums only, usually FLAC or 320. Your Prowlarr indexers do the searching.',
+  torrent: 'Uses the torrent indexers already enabled in Prowlarr. qBittorrent downloads them.',
   youtube: 'Built in, nothing to set up. Has almost everything, but always Standard quality.',
 }
 
@@ -62,6 +64,10 @@ export type DownloaderSettings = {
   sabnzbdApiKey?: string | null
   sabnzbdCategory?: string
   usenetDownloadsPath?: string | null
+  qbittorrentUrl?: string | null
+  qbittorrentUsername?: string | null
+  qbittorrentPassword?: string | null
+  qbittorrentCategory?: string
   upgradesEnabled?: boolean
   downloaderDisabledSources?: string[]
   downloaderSourceOrder?: string[]
@@ -116,6 +122,10 @@ export function DownloaderTab({
   const [sabUrl, setSabUrl] = useState(settings.sabnzbdUrl ?? '')
   const [sabKey, setSabKey] = useState(settings.sabnzbdApiKey ?? '')
   const [sabCategory, setSabCategory] = useState(settings.sabnzbdCategory ?? 'djllama')
+  const [qbitUrl, setQbitUrl] = useState(settings.qbittorrentUrl ?? '')
+  const [qbitUser, setQbitUser] = useState(settings.qbittorrentUsername ?? '')
+  const [qbitPassword, setQbitPassword] = useState(settings.qbittorrentPassword ?? '')
+  const [qbitCategory, setQbitCategory] = useState(settings.qbittorrentCategory ?? 'djllama')
   const [upgrades, setUpgrades] = useState(settings.upgradesEnabled ?? true)
   const [quality, setQuality] = useState<QualityValue>({
     minimum: (settings.qualityMinimum ?? 'standard') as QualityValue['minimum'],
@@ -156,6 +166,10 @@ export function DownloaderTab({
       prowlarrUrl && prowlarrKey && sabUrl && sabKey
         ? null
         : 'Not set up: add Prowlarr and SABnzbd below.',
+    torrent:
+      prowlarrUrl && prowlarrKey && qbitUrl
+        ? null
+        : 'Not set up: add Prowlarr and the qBittorrent URL below.',
     youtube: null,
   }
   const needsSetup = order.filter((id) => !disabled.has(id) && missingSetup[id])
@@ -184,6 +198,10 @@ export function DownloaderTab({
         sabnzbdUrl: sabUrl || null,
         sabnzbdApiKey: sabKey || null,
         sabnzbdCategory: sabCategory || 'djllama',
+        qbittorrentUrl: qbitUrl || null,
+        qbittorrentUsername: qbitUser || null,
+        qbittorrentPassword: qbitPassword || null,
+        qbittorrentCategory: qbitCategory || 'djllama',
         upgradesEnabled: upgrades,
         downloaderDisabledSources: order.filter((id) => disabled.has(id)),
         downloaderSourceOrder: order,
@@ -433,6 +451,69 @@ export function DownloaderTab({
                         value={sabCategory}
                         onChange={(e) => setSabCategory(e.target.value)}
                         aria-label="SABnzbd category"
+                      />
+                    </Row>
+                  </div>
+                )}
+                {open && id === 'torrent' && (
+                  <div
+                    id={panelId}
+                    className="border-t border-border px-3 py-3 divide-y divide-border"
+                  >
+                    <Row
+                      label="Prowlarr URL"
+                      help="The same Prowlarr the Usenet source uses. Its torrent indexers do the searching."
+                    >
+                      <Input
+                        value={prowlarrUrl}
+                        onChange={(e) => setProwlarrUrl(e.target.value)}
+                        aria-label="Torrent Prowlarr URL"
+                      />
+                    </Row>
+                    <Row label="Prowlarr API Key" help="Prowlarr → Settings → General.">
+                      <Input
+                        type="password"
+                        value={prowlarrKey}
+                        onChange={(e) => setProwlarrKey(e.target.value)}
+                        autoComplete="off"
+                        aria-label="Torrent Prowlarr API key"
+                      />
+                    </Row>
+                    <Row
+                      label="qBittorrent URL"
+                      help="e.g. http://192.168.1.10:8080. Leave the username empty when its subnet whitelist already allows this machine."
+                    >
+                      <Input
+                        value={qbitUrl}
+                        onChange={(e) => setQbitUrl(e.target.value)}
+                        aria-label="qBittorrent URL"
+                      />
+                    </Row>
+                    <Row label="qBittorrent Username" help="Only if the WebUI requires a login.">
+                      <Input
+                        value={qbitUser}
+                        onChange={(e) => setQbitUser(e.target.value)}
+                        autoComplete="off"
+                        aria-label="qBittorrent username"
+                      />
+                    </Row>
+                    <Row label="qBittorrent Password">
+                      <Input
+                        type="password"
+                        value={qbitPassword}
+                        onChange={(e) => setQbitPassword(e.target.value)}
+                        autoComplete="off"
+                        aria-label="qBittorrent password"
+                      />
+                    </Row>
+                    <Row
+                      label="Category"
+                      help="A category of its own, saved under the downloads folder."
+                    >
+                      <Input
+                        value={qbitCategory}
+                        onChange={(e) => setQbitCategory(e.target.value)}
+                        aria-label="qBittorrent category"
                       />
                     </Row>
                   </div>

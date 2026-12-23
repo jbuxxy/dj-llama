@@ -37,6 +37,7 @@ import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './
 import { createSourceHealth, isSourceProblem } from './resilience'
 import { createDeezerSource } from './sources/deezer'
 import { createSlskdSource } from './sources/slskd'
+import { createTorrentSource } from './sources/torrent'
 import { createUsenetSource } from './sources/usenet'
 import { createYoutubeSource } from './sources/youtube'
 import { type AcquireSource, completeSourceOrder, type SourceId } from './types'
@@ -61,6 +62,7 @@ export const SOURCE_NAMES: Record<SourceId, string> = {
   deezer: 'Deezer',
   soulseek: 'Soulseek',
   usenet: 'Usenet',
+  torrent: 'Torrents',
   youtube: 'YouTube',
 }
 
@@ -115,6 +117,10 @@ export function createDownloaderService(deps: {
       s.sabnzbdApiKey,
       s.sabnzbdCategory,
       s.usenetDownloadsPath,
+      s.qbittorrentUrl,
+      s.qbittorrentUsername,
+      s.qbittorrentPassword,
+      s.qbittorrentCategory,
     ])
     if (cache?.key === key) return cache.sources
     // Config changed (e.g. a fresh Deezer ARL): give every source a clean slate.
@@ -141,6 +147,19 @@ export function createDownloaderService(deps: {
           sabnzbdApiKey: s.sabnzbdApiKey,
           category: s.sabnzbdCategory || 'djllama',
           downloadsPath: s.usenetDownloadsPath ?? undefined,
+        }),
+      )
+    }
+    if (s.prowlarrUrl && s.prowlarrApiKey && s.qbittorrentUrl) {
+      map.set(
+        'torrent',
+        createTorrentSource({
+          prowlarrUrl: s.prowlarrUrl,
+          prowlarrApiKey: s.prowlarrApiKey,
+          qbittorrentUrl: s.qbittorrentUrl,
+          qbittorrentUsername: s.qbittorrentUsername ?? undefined,
+          qbittorrentPassword: s.qbittorrentPassword ?? undefined,
+          category: s.qbittorrentCategory || 'djllama',
         }),
       )
     }
@@ -554,6 +573,17 @@ export function createDownloaderService(deps: {
     }
   }
 
+  async function unavailableReason(): Promise<string | null> {
+    const s = await settings()
+    if (!s?.downloaderEnabled) {
+      return 'The downloader is switched off. Turn it on under Settings → Downloader, then retry.'
+    }
+    if (!s.musicRootPath) {
+      return 'No music folder is set. Choose the library folder under Settings → Downloader, then retry.'
+    }
+    return null
+  }
+
   return {
     downloader,
     catalog,
@@ -561,11 +591,17 @@ export function createDownloaderService(deps: {
     /** The request target: album and artist requests go here while the downloader is on. */
     target,
 
-    /** True while the downloader is switched on (Settings > Downloader). */
+    /** True while the downloader is switched on and has a music folder. */
     async isEnabled(): Promise<boolean> {
-      const s = await settings()
-      return Boolean(s?.downloaderEnabled && s.musicRootPath)
+      return (await unavailableReason()) == null
     },
+
+    /**
+     * Why album and song requests cannot be queued, or null when they can.
+     * A switched-on downloader with no music folder used to fail the request
+     * with no error at all (the Requests row only said "Couldn't Start").
+     */
+    unavailableReason,
 
     /** Where Plex sees the music folder (for Settings); `fresh` re-detects now. */
     async plexFolder(fresh = false) {

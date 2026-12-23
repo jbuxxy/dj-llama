@@ -60,6 +60,7 @@ describe('encryption-key rotation coverage', () => {
             slskd_api_key text,
             prowlarr_api_key text,
             sabnzbd_api_key text,
+            qbittorrent_password text,
             preferences jsonb
           );
           CREATE TABLE users (

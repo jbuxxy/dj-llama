@@ -530,7 +530,13 @@ export function createDownloader(deps: DownloaderDeps) {
       const source = sources[i] as AcquireSource
       // Without a tracklist only a folder or release name can confirm the
       // album, which Deezer and YouTube searches don't give.
-      if (wanted.uncatalogued && source.id !== 'soulseek' && source.id !== 'usenet') continue
+      if (
+        wanted.uncatalogued &&
+        source.id !== 'soulseek' &&
+        source.id !== 'usenet' &&
+        source.id !== 'torrent'
+      )
+        continue
       // A broken source (expired login, slskd down) is skipped for a while
       // so the others keep working instead of every search failing.
       if (health.isSidelined(source.id)) continue

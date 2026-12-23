@@ -73,6 +73,7 @@ const SOURCE_NAMES: Record<string, string> = {
   soulseek: 'Soulseek',
   youtube: 'YouTube',
   usenet: 'Usenet',
+  torrent: 'Torrents',
 }
 const TIER_NAMES: Record<string, string> = {
   standard: 'Standard',

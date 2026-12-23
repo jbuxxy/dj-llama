@@ -166,6 +166,25 @@ async function albumNamedBy(
 
 export { findOwnedAlbumsByName }
 
+function blockedDownload(error: string): {
+  status: RequestStatus
+  targetActions: Record<string, unknown>
+} {
+  return {
+    status: 'failed',
+    targetActions: { 'downloader-builtin': { status: 'failed', error } },
+  }
+}
+
+/** Why a request cannot be queued. Empty target lists used to fail with no error. */
+async function downloaderBlockedReason(deps: AppDependencies): Promise<string> {
+  const reason = await deps.downloaderService?.unavailableReason?.()
+  return (
+    reason ??
+    'The downloader is switched off, or it has no music folder. Set both under Settings → Downloader, then retry.'
+  )
+}
+
 /** Dispatch a request to every enabled target that supports its kind, mirroring recommendation approval. */
 async function dispatchRequest(
   deps: AppDependencies,
@@ -196,6 +215,9 @@ async function dispatchRequest(
   addOptions.requestId = request.id
 
   const isAlbum = request.kind === 'album' && !!(request.releaseGroupMbid || request.catalogAlbumId)
+  if (isAlbum && !targets.some((t) => t.capabilities?.includes('addAlbum'))) {
+    return blockedDownload(await downloaderBlockedReason(deps))
+  }
   const result = await dispatchToTargets(
     isAlbum
       ? {
@@ -228,10 +250,7 @@ async function dispatchSongRequest(
 ): Promise<{ status: RequestStatus; targetActions: Record<string, unknown> }> {
   const svc = deps.downloaderService
   if (!svc || !(await svc.isEnabled())) {
-    return {
-      status: 'failed',
-      targetActions: { 'downloader-builtin': { status: 'failed', error: 'The downloader is off' } },
-    }
+    return blockedDownload(await downloaderBlockedReason(deps))
   }
   try {
     const res = await svc.downloader.planMissingSong({

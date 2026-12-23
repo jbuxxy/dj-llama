@@ -50,17 +50,6 @@ function invalidateForFinishedJob(queryClient: QueryClient, job: ActivityJob): v
   }
 }
 
-function progressText(job: ActivityJob): string | undefined {
-  const count =
-    job.current !== undefined && job.total !== undefined && job.total > 0
-      ? `${job.current}/${job.total}`
-      : undefined
-  if (job.status === 'queued') {
-    return job.queuePosition ? `Queued - #${job.queuePosition} in line` : 'Queued'
-  }
-  return [job.message, count].filter(Boolean).join(' · ') || undefined
-}
-
 // Push-based counterpart to periodic refetching: the server publishes here
 // (see core/realtime/broker.ts) and every event invalidates the relevant
 // query keys -- deliberately coarse, since the data is cheap to refetch.
@@ -79,8 +68,9 @@ export function useRealtimeUpdates(): void {
         queryClient.invalidateQueries({ queryKey: ['pipelineStatus'] })
       }
 
-      // Live toast only for work this tab started; background/scheduled
-      // jobs stay in the header Activity Center without interrupting.
+      // Finished work gets a short toast. While a job is still running it
+      // lives in JobStatusDock, which collapses so it doesn't sit on the
+      // Import button. Background jobs stay in the header Activity Center.
       if (!isWatched(job)) return
       const toastId = `job:${job.kind}:${job.ref ?? job.id}`
       if (job.status === 'done') {
@@ -98,11 +88,7 @@ export function useRealtimeUpdates(): void {
           duration: 10000,
         })
       } else {
-        toast.loading(job.label, {
-          id: toastId,
-          description: progressText(job),
-          duration: Number.POSITIVE_INFINITY,
-        })
+        toast.dismiss(toastId)
       }
     },
     [queryClient],

@@ -91,6 +91,7 @@ const SECRET_FIELDS = [
   'slskdApiKey',
   'prowlarrApiKey',
   'sabnzbdApiKey',
+  'qbittorrentPassword',
 ] as const
 
 type SettingsResponse = Record<string, unknown>
@@ -584,6 +585,10 @@ export function settingsRoutes(deps: AppDependencies) {
     'sabnzbdApiKey',
     'sabnzbdCategory',
     'usenetDownloadsPath',
+    'qbittorrentUrl',
+    'qbittorrentUsername',
+    'qbittorrentPassword',
+    'qbittorrentCategory',
     'upgradesEnabled',
     'slskdDownloadsPath',
     'downloaderDisabledSources',
