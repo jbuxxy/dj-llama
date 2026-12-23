@@ -38,12 +38,13 @@ export async function createPlexPin(): Promise<PlexPin> {
   return { id: data.id, code: data.code }
 }
 
-export function buildPlexAuthAppUrl(pinCode: string, forwardUrl: string): string {
+/** forwardUrl: where Plex sends the browser afterwards. Left out for a phone that scanned the QR code. */
+export function buildPlexAuthAppUrl(pinCode: string, forwardUrl?: string): string {
   const params = new URLSearchParams({
     clientID: CLIENT_IDENTIFIER,
     code: pinCode,
     'context[device][product]': PRODUCT,
-    forwardUrl,
+    ...(forwardUrl ? { forwardUrl } : {}),
   })
   return `https://app.plex.tv/auth#?${params.toString()}`
 }

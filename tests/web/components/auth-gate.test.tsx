@@ -313,6 +313,45 @@ describe('AuthGate', () => {
     expect(screen.queryByText('secret area')).not.toBeInTheDocument()
   })
 
+  describe('QR code', () => {
+    const start = {
+      authAppUrl: 'https://app.plex.tv/auth#?code=abc&forwardUrl=x',
+      qrUrl: 'https://app.plex.tv/auth#?code=abc',
+    }
+
+    it('offers one sign-in for the button and the phone, and lets the phone finish it', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      apiMocks.startPlexLogin.mockResolvedValue(start)
+      apiMocks.pollPlexLogin.mockResolvedValue({ status: 'pending' })
+      renderGate()
+
+      expect(await screen.findByAltText(/QR code that opens Plex sign-in/)).toBeInTheDocument()
+      await act(async () => screen.getByRole('button', { name: 'Sign in with Plex' }).click())
+      expect(open).toHaveBeenCalledWith(start.authAppUrl, '_blank', 'noopener,noreferrer')
+      expect(apiMocks.startPlexLogin).toHaveBeenCalledTimes(1)
+
+      apiMocks.pollPlexLogin.mockResolvedValue({ status: 'complete' })
+      apiMocks.getAuthStatus.mockResolvedValue(authenticatedStatus)
+      act(() => void window.dispatchEvent(new Event('focus')))
+      expect(await screen.findByText('secret area')).toBeInTheDocument()
+    })
+
+    it('says why a phone sign-in was refused, and can show a new code', async () => {
+      apiMocks.startPlexLogin.mockResolvedValue(start)
+      apiMocks.pollPlexLogin.mockRejectedValue(
+        Object.assign(new Error('No access to this Plex server'), { status: 403 }),
+      )
+      renderGate()
+      await screen.findByAltText(/QR code that opens Plex sign-in/)
+      act(() => void window.dispatchEvent(new Event('focus')))
+
+      expect(await screen.findByText('No access to this Plex server')).toBeInTheDocument()
+      await act(async () => screen.getByRole('button', { name: 'Get a New Code' }).click())
+      expect(await screen.findByAltText(/QR code that opens Plex sign-in/)).toBeInTheDocument()
+      expect(apiMocks.startPlexLogin).toHaveBeenCalledTimes(2)
+    })
+  })
+
   describe('same-tab Plex sign-in', () => {
     it('resumes polling after Plex returns the tab, then lets the user in', async () => {
       window.history.replaceState({}, '', '/?plexAuthReturn=1')

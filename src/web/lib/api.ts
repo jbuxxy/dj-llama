@@ -132,7 +132,7 @@ export type AuthStatus = {
 }
 export const getAuthStatus = () => fetchApi<AuthStatus>('/auth/status')
 
-export type PlexLoginStart = { authAppUrl: string }
+export type PlexLoginStart = { authAppUrl: string; qrUrl: string }
 export const startPlexLogin = (sameTab = false) =>
   fetchApi<PlexLoginStart>(`/auth/plex/start${sameTab ? '?sameTab=1' : ''}`, { method: 'POST' })
 

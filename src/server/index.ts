@@ -271,7 +271,7 @@ export function createApp(deps: AppDependencies) {
   )
   app.use(
     '/api/v1/auth/plex/poll',
-    rateLimiter({ windowMs: 10_000, max: 10, keyPrefix: 'plex-poll' }),
+    rateLimiter({ windowMs: 10_000, max: 40, keyPrefix: 'plex-poll' }),
   )
   app.use(
     '/api/v1/auth/plex/select-library',

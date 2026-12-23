@@ -112,7 +112,11 @@ export function plexAuthRoutes(deps: { db: Database }) {
     // polling from the PIN cookie instead of self-closing.
     const sameTab = c.req.query('sameTab') === '1'
     const forwardUrl = sameTab ? `${origin}/?plexAuthReturn=1` : `${origin}/?plexAuthWindow=1`
-    return c.json({ authAppUrl: buildPlexAuthAppUrl(pin.code, forwardUrl) })
+    // qrUrl: the same sign-in for a phone to scan while this page keeps polling.
+    return c.json({
+      authAppUrl: buildPlexAuthAppUrl(pin.code, forwardUrl),
+      qrUrl: buildPlexAuthAppUrl(pin.code),
+    })
   })
 
   router.get('/api/v1/auth/plex/poll', async (c) => {
