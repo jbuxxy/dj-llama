@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  checkPlexPins,
   getPlexServerSharedUsers,
   isPlexServer,
   resolvePlexServerConnection,
@@ -13,6 +14,25 @@ afterEach(() => {
 function sharedServersXml(inner: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?><MediaContainer size="1">${inner}</MediaContainer>`
 }
+
+describe('checkPlexPins', () => {
+  const check = (answers: Record<number, string | null | Error>) => async (id: number) => {
+    const a = answers[id]
+    if (a instanceof Error) throw a
+    return a ?? null
+  }
+
+  it('takes whichever code was used, even when the other has run out', async () => {
+    expect(await checkPlexPins([1, 2], check({ 1: null, 2: 'token' }))).toBe('token')
+    expect(await checkPlexPins([1, 2], check({ 1: new Error('404'), 2: 'token' }))).toBe('token')
+    expect(await checkPlexPins([1, 2], check({ 1: new Error('404'), 2: null }))).toBeNull()
+  })
+
+  it('fails when neither could be checked', async () => {
+    const down = new Error('down')
+    await expect(checkPlexPins([1, 2], check({ 1: down, 2: down }))).rejects.toThrow()
+  })
+})
 
 describe('getPlexServerSharedUsers', () => {
   it('parses accountId, username, and email from a SharedServer entry', async () => {

@@ -317,6 +317,7 @@ describe('AuthGate', () => {
     const start = {
       authAppUrl: 'https://app.plex.tv/auth#?code=abc&forwardUrl=x',
       qrUrl: 'https://app.plex.tv/auth#?code=abc',
+      linkCode: 'WXYZ',
     }
 
     it('offers one sign-in for the button and the phone, and lets the phone finish it', async () => {
@@ -326,6 +327,7 @@ describe('AuthGate', () => {
       renderGate()
 
       expect(await screen.findByAltText(/QR code that opens Plex sign-in/)).toBeInTheDocument()
+      expect(screen.getByTestId('plex-link-code')).toHaveTextContent('WXYZ')
       await act(async () => screen.getByRole('button', { name: 'Sign in with Plex' }).click())
       expect(open).toHaveBeenCalledWith(start.authAppUrl, '_blank', 'noopener,noreferrer')
       expect(apiMocks.startPlexLogin).toHaveBeenCalledTimes(1)

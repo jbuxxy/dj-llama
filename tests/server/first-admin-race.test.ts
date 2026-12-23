@@ -26,6 +26,7 @@ vi.mock('@/core/auth/plex', () => ({
   createPlexPin: vi.fn(),
   buildPlexAuthAppUrl: vi.fn(() => 'https://app.plex.tv/auth#?mock'),
   checkPlexPin: vi.fn(async () => 'identity-token'),
+  checkPlexPins: vi.fn(async () => 'identity-token'),
   getPlexAccount: vi.fn(async () => ({
     id: 555,
     username: 'racer',

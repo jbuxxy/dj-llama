@@ -27,8 +27,9 @@ export interface PlexPin {
   code: string
 }
 
-export async function createPlexPin(): Promise<PlexPin> {
-  const res = await fetch(`${PLEX_API_BASE}/api/v2/pins?strong=true`, {
+/** strong: a long code for Plex's sign-in page; otherwise the 4-character one people type at plex.tv/link. */
+export async function createPlexPin(strong = true): Promise<PlexPin> {
+  const res = await fetch(`${PLEX_API_BASE}/api/v2/pins${strong ? '?strong=true' : ''}`, {
     method: 'POST',
     headers: plexHeaders(),
     signal: AbortSignal.timeout(8000),
@@ -58,6 +59,17 @@ export async function checkPlexPin(pinId: number): Promise<string | null> {
   if (!res.ok) throw new Error(`Plex pin check failed: ${res.status}`)
   const data = (await res.json()) as { authToken: string | null }
   return data.authToken || null
+}
+
+/** The first of these pins someone has signed in with. One that has run out doesn't spoil the others. */
+export async function checkPlexPins(
+  pinIds: number[],
+  check: (pinId: number) => Promise<string | null> = checkPlexPin,
+): Promise<string | null> {
+  const all = await Promise.allSettled(pinIds.map((id) => check(id)))
+  for (const r of all) if (r.status === 'fulfilled' && r.value) return r.value
+  if (!all.some((r) => r.status === 'fulfilled')) throw new Error('No Plex pin could be checked')
+  return null
 }
 
 export interface PlexAccount {

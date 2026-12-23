@@ -7,6 +7,7 @@ import { unusablePasswordHash } from '@/core/auth'
 import {
   buildPlexAuthAppUrl,
   checkPlexPin,
+  checkPlexPins,
   createPlexPin,
   getPlexAccount,
   getPlexLibrarySections,
@@ -94,8 +95,12 @@ export function plexAuthRoutes(deps: { db: Database }) {
   const router = new Hono<HonoEnv>()
 
   router.post('/api/v1/auth/plex/start', async (c) => {
-    const pin = await createPlexPin()
-    setCookie(c, PIN_COOKIE, String(pin.id), {
+    // The second, short code is for typing at plex.tv/link; the button and QR code work without it.
+    const [pin, link] = await Promise.all([
+      createPlexPin(),
+      createPlexPin(false).catch(() => undefined),
+    ])
+    setCookie(c, PIN_COOKIE, link ? `${pin.id}.${link.id}` : String(pin.id), {
       httpOnly: true,
       secure: browserCookieSecure(c),
       sameSite: 'Lax',
@@ -116,16 +121,20 @@ export function plexAuthRoutes(deps: { db: Database }) {
     return c.json({
       authAppUrl: buildPlexAuthAppUrl(pin.code, forwardUrl),
       qrUrl: buildPlexAuthAppUrl(pin.code),
+      linkCode: link?.code,
     })
   })
 
   router.get('/api/v1/auth/plex/poll', async (c) => {
-    const pinId = getCookie(c, PIN_COOKIE)
-    if (!pinId) return problem(c, 'plex-no-pin', 'No Plex sign-in in progress', 400)
+    const pinIds = (getCookie(c, PIN_COOKIE) ?? '')
+      .split('.')
+      .map(Number)
+      .filter((n) => Number.isSafeInteger(n) && n > 0)
+    if (!pinIds.length) return problem(c, 'plex-no-pin', 'No Plex sign-in in progress', 400)
 
     let identityToken: string | null
     try {
-      identityToken = await checkPlexPin(Number(pinId))
+      identityToken = await checkPlexPins(pinIds, checkPlexPin)
     } catch {
       return problem(c, 'plex-unreachable', 'Could not reach Plex', 502)
     }

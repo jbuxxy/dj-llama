@@ -17,7 +17,7 @@ import {
 } from '../lib/api'
 import { consumeQueryFlag, goTopLevel, usesSameTabPlexSignIn } from '../lib/plex-same-tab'
 import { AppSplash } from './app-splash'
-import { PlexQrCode } from './plex-qr-code'
+import { PlexLinkCode, PlexQrCode } from './plex-qr-code'
 import { Button } from './ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card'
 
@@ -284,7 +284,7 @@ function PlexSignIn({
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const pollDeadline = useRef(0)
   const pollInFlight = useRef(false)
-  // The sign-in on offer: one PIN, behind both the button and the QR code
+  // The sign-in on offer: one PIN behind both the button and the QR code, and a short one to type
   const [offer, setOffer] = useState<(PlexLoginStart & { at: number }) | null>(null)
   const returning = useRef(false)
   const failures = useRef<string[]>([])
@@ -593,6 +593,7 @@ function PlexSignIn({
         <div className="flex flex-col items-center gap-3 p-6 text-center">
           <h2 className="text-lg font-semibold text-text">Scan with Your Phone</h2>
           <PlexQrCode url={offer?.qrUrl} onRenew={error ? handleNewCode : undefined} />
+          {offer?.linkCode && <PlexLinkCode code={offer.linkCode} />}
         </div>
       </Card>
     </div>

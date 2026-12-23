@@ -34,3 +34,34 @@ export function PlexQrCode({ url, onRenew }: { url?: string; onRenew?: () => voi
     </div>
   )
 }
+
+/** For a phone that can't scan: the code to type at plex.tv/link. */
+export function PlexLinkCode({ code }: { code: string }) {
+  return (
+    <>
+      <p className="text-sm text-muted">
+        Or go to{' '}
+        <a
+          href="https://plex.tv/link"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-accent hover:underline"
+        >
+          plex.tv/link
+        </a>{' '}
+        and enter
+      </p>
+      <p className="flex gap-2" data-testid="plex-link-code">
+        {[...code].map((ch, i) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: a code can repeat a character
+            key={i}
+            className="grid h-12 w-10 place-items-center rounded border border-border bg-bg font-mono text-2xl font-bold text-text"
+          >
+            {ch}
+          </span>
+        ))}
+      </p>
+    </>
+  )
+}
