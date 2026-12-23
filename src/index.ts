@@ -1562,22 +1562,45 @@ async function sweepLiveTracksInPlaylist(playlistId: number): Promise<SweepLiveT
   return result
 }
 
-// Every playlist generation -- Generate button, cron schedule, seasonal tick,
-// library-webhook re-sync -- goes through one server-wide queue, one at a
-// time. Running them concurrently (e.g. tapping Generate on every imported
-// playlist) overloaded Plex: its track search timed out en masse, so tracks
-// that are actually in the library were recorded as missing with
-// reason 'search_error'. A playlist already waiting in the queue isn't queued
-// a second time; the caller just gets the pending run.
-let playlistGenerationTail: Promise<unknown> = Promise.resolve()
+// Playlist generations share a small pool. Unlimited parallelism (tapping
+// Generate on every imported playlist at once) overloaded Plex: its track
+// search timed out, so tracks that are actually in the library were recorded
+// as missing with reason 'search_error'. A handful at once is what importing
+// a second playlist from a phone needs, without that flood. A playlist
+// already waiting isn't queued a second time; the caller gets the pending run.
+const PLAYLIST_CONCURRENCY = 3
 const queuedPlaylistGenerations = new Map<number, Promise<void>>()
+// Per playlist, so a second Generate on one that's already running waits for
+// it to finish instead of searching Plex for the same playlist twice.
+const playlistTails = new Map<number, Promise<void>>()
 // Runs waiting or in progress, so a newly queued one knows its place in line.
 let playlistQueueDepth = 0
+let playlistActive = 0
+const playlistSlotWaiters: Array<() => void> = []
 // Runs that hold new downloads (scheduled and manual ones). Post-import
 // re-syncs don't: they're already paced, and holding during them starved the
 // downloader (each import queued re-syncs, which paused the next import).
 let downloadHoldDepth = 0
 const WEBHOOK_RESYNC_GAP_MS = 30 * 60_000
+
+function takePlaylistSlot(): Promise<void> {
+  if (playlistActive < PLAYLIST_CONCURRENCY) {
+    playlistActive++
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    playlistSlotWaiters.push(() => {
+      playlistActive++
+      resolve()
+    })
+  })
+}
+
+function releasePlaylistSlot(): void {
+  playlistActive = Math.max(0, playlistActive - 1)
+  const next = playlistSlotWaiters.shift()
+  if (next) next()
+}
 
 function executePlaylistGeneration(
   playlistId: number,
@@ -1587,7 +1610,11 @@ function executePlaylistGeneration(
   const pending = queuedPlaylistGenerations.get(playlistId)
   if (pending) return pending
   if (owner && !activityTracker.findActive(owner.userId, 'playlist', String(playlistId))) {
-    const ahead = playlistQueueDepth
+    // How many must finish before this one gets a slot. A follow-up of the
+    // same playlist waits on that playlist, not on a pool slot, so it isn't
+    // counted here. Zero means this one starts now.
+    const ahead =
+      playlistActive < PLAYLIST_CONCURRENCY ? 0 : playlistSlotWaiters.length + 1
     activityTracker.start(owner.userId, {
       kind: 'playlist',
       ref: String(playlistId),
@@ -1604,7 +1631,11 @@ function executePlaylistGeneration(
   playlistQueueDepth++
   const holds = !opts.resync
   if (holds) downloadHoldDepth++
-  const run = playlistGenerationTail
+  const prev = playlistTails.get(playlistId) ?? Promise.resolve()
+  let settled: Promise<void> = Promise.resolve()
+  const run = prev
+    .catch(() => undefined)
+    .then(() => takePlaylistSlot())
     .then(() => {
       // Leaves the queue map when it starts, so a Generate tapped mid-run
       // queues a fresh run after this one instead of being swallowed by it.
@@ -1614,9 +1645,12 @@ function executePlaylistGeneration(
     .finally(() => {
       playlistQueueDepth--
       if (holds) downloadHoldDepth--
+      releasePlaylistSlot()
+      if (playlistTails.get(playlistId) === settled) playlistTails.delete(playlistId)
     })
   queuedPlaylistGenerations.set(playlistId, run)
-  playlistGenerationTail = run.catch(() => undefined)
+  settled = run.catch(() => undefined)
+  playlistTails.set(playlistId, settled)
   return run
 }
 

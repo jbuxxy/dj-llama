@@ -133,16 +133,20 @@ export const updateSettingsSchema = z.object({
   sabnzbdApiKey: z.string().max(500).nullable().optional(),
   sabnzbdCategory: z.string().min(1).max(100).optional(),
   usenetDownloadsPath: z.string().max(500).nullable().optional(),
+  qbittorrentUrl: z.string().max(500).nullable().optional(),
+  qbittorrentUsername: z.string().max(200).nullable().optional(),
+  qbittorrentPassword: z.string().max(500).nullable().optional(),
+  qbittorrentCategory: z.string().min(1).max(100).optional(),
   upgradesEnabled: z.boolean().optional(),
   slskdDownloadsPath: z.string().max(500).nullable().optional(),
   downloaderDisabledSources: z
-    .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet']))
-    .max(4)
+    .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet', 'torrent']))
+    .max(5)
     .optional(),
   downloaderSourceOrder: z
-    .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet']))
+    .array(z.enum(['deezer', 'soulseek', 'youtube', 'usenet', 'torrent']))
     .min(1)
-    .max(4)
+    .max(5)
     .optional(),
   qualityMinimum: z.enum(QUALITY_TIERS).optional(),
   qualityPreferred: z.enum(QUALITY_TIERS).optional(),

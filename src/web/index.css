@@ -139,3 +139,21 @@ body {
     animation: none;
   }
 }
+
+/* Sonner stretches toasts to the full viewport under 600px. Keep the top
+   progress toast clear of the right edge so a bottom sheet's close control
+   stays tappable, and keep it at the top so the Import button does too. */
+@media (max-width: 639px) {
+  [data-sonner-toaster][data-y-position='top'][data-x-position='center'] {
+    left: 0.75rem;
+    right: 4.75rem;
+    width: auto;
+    transform: none;
+  }
+
+  [data-sonner-toaster][data-y-position='top'] [data-sonner-toast][data-styled='true'] {
+    left: 0;
+    right: auto;
+    width: 100%;
+  }
+}

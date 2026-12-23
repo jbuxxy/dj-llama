@@ -73,7 +73,7 @@ export const settings = pgTable('settings', {
   downloaderSourceOrder: text('downloader_source_order')
     .array()
     .notNull()
-    .default(sql`ARRAY['deezer','soulseek','usenet','youtube']::text[]`),
+    .default(sql`ARRAY['deezer','soulseek','usenet','torrent','youtube']::text[]`),
   // Quality slider (core/acquire/quality.ts): minimum <= preferred <= maximum.
   qualityMinimum: text('quality_minimum').notNull().default('standard'),
   qualityPreferred: text('quality_preferred').notNull().default('high'),
@@ -91,6 +91,13 @@ export const settings = pgTable('settings', {
   sabnzbdApiKey: text('sabnzbd_api_key'),
   sabnzbdCategory: text('sabnzbd_category').notNull().default('djllama'),
   usenetDownloadsPath: text('usenet_downloads_path'),
+  // Torrents: Prowlarr's torrent indexers search, qBittorrent downloads.
+  // Username and password are optional when qBittorrent's subnet whitelist
+  // already allows this machine.
+  qbittorrentUrl: text('qbittorrent_url'),
+  qbittorrentUsername: text('qbittorrent_username'),
+  qbittorrentPassword: text('qbittorrent_password'),
+  qbittorrentCategory: text('qbittorrent_category').notNull().default('djllama'),
   // Replace files kept below the preferred quality when a closer copy appears.
   upgradesEnabled: boolean('upgrades_enabled').notNull().default(true),
   digestLastSentAt: timestamp('digest_last_sent_at', { withTimezone: true }),
@@ -1334,7 +1341,7 @@ export const libraryTracks = pgTable(
     bitrateKbps: integer('bitrate_kbps'),
     bitDepth: integer('bit_depth'),
     qualityTier: text('quality_tier'),
-    source: text('source'), // 'deezer' | 'soulseek' | 'youtube' | 'usenet' | 'scan'
+    source: text('source'), // 'deezer' | 'soulseek' | 'youtube' | 'usenet' | 'torrent' | 'scan'
     downloadId: integer('download_id').references(() => downloads.id, { onDelete: 'set null' }),
     fileMtime: timestamp('file_mtime', { withTimezone: true }),
     // From the file's MusicBrainz tags (Picard and DJ Llama write them).

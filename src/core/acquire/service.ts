@@ -37,6 +37,7 @@ import { QUALITY_TIERS, type QualityRange, type QualityTier, tierRank } from './
 import { createSourceHealth, isSourceProblem } from './resilience'
 import { createDeezerSource } from './sources/deezer'
 import { createSlskdSource } from './sources/slskd'
+import { createTorrentSource } from './sources/torrent'
 import { createUsenetSource } from './sources/usenet'
 import { createYoutubeSource } from './sources/youtube'
 import { type AcquireSource, completeSourceOrder, type SourceId } from './types'
@@ -61,6 +62,7 @@ export const SOURCE_NAMES: Record<SourceId, string> = {
   deezer: 'Deezer',
   soulseek: 'Soulseek',
   usenet: 'Usenet',
+  torrent: 'Torrents',
   youtube: 'YouTube',
 }
 
@@ -115,6 +117,10 @@ export function createDownloaderService(deps: {
       s.sabnzbdApiKey,
       s.sabnzbdCategory,
       s.usenetDownloadsPath,
+      s.qbittorrentUrl,
+      s.qbittorrentUsername,
+      s.qbittorrentPassword,
+      s.qbittorrentCategory,
     ])
     if (cache?.key === key) return cache.sources
     // Config changed (e.g. a fresh Deezer ARL): give every source a clean slate.
@@ -141,6 +147,19 @@ export function createDownloaderService(deps: {
           sabnzbdApiKey: s.sabnzbdApiKey,
           category: s.sabnzbdCategory || 'djllama',
           downloadsPath: s.usenetDownloadsPath ?? undefined,
+        }),
+      )
+    }
+    if (s.prowlarrUrl && s.prowlarrApiKey && s.qbittorrentUrl) {
+      map.set(
+        'torrent',
+        createTorrentSource({
+          prowlarrUrl: s.prowlarrUrl,
+          prowlarrApiKey: s.prowlarrApiKey,
+          qbittorrentUrl: s.qbittorrentUrl,
+          qbittorrentUsername: s.qbittorrentUsername ?? undefined,
+          qbittorrentPassword: s.qbittorrentPassword ?? undefined,
+          category: s.qbittorrentCategory || 'djllama',
         }),
       )
     }

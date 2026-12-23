@@ -167,6 +167,7 @@ export const SENSITIVE_SETTINGS = [
   'slskdApiKey',
   'prowlarrApiKey',
   'sabnzbdApiKey',
+  'qbittorrentPassword',
 ] as const
 export const SENSITIVE_OAUTH = ['accessToken', 'refreshToken', 'clientSecret'] as const
 export const SENSITIVE_PREFERENCES = ['fanartApiKey'] as const

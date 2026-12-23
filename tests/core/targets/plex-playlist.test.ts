@@ -346,18 +346,28 @@ describe('createPlexPlaylistTarget', () => {
         expect.objectContaining({ trackName: 'Life Is A Highway', reason: 'not_found' }),
       ],
     })
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) => String(url).includes('/playlists?') && init?.method === 'POST',
+      ),
+    ).toHaveLength(0)
   })
 
   it('makes one playlist-create request and retains a redacted HTTP body', async () => {
-    const fetchMock = vi.fn().mockImplementation((url: string | URL | Request) => {
-      if (String(url).includes('/playlists?')) {
+    const fetchMock = vi.fn().mockImplementation((url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes('/playlists?') && init?.method === 'POST') {
         return Promise.resolve(new Response(`token=${CONFIG.token}`, { status: 500 }))
+      }
+      if (String(url).includes('/playlists?')) {
+        return Promise.resolve(ok({ MediaContainer: { Metadata: [] } }))
       }
       return Promise.resolve(ok({ MediaContainer: { machineIdentifier: 'machine-1' } }))
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [])
+    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [
+      { artistName: 'A', artistMbid: '', trackName: 'Track', ratingKey: '1' },
+    ])
 
     expect(result).toMatchObject({
       success: false,
@@ -395,7 +405,9 @@ describe('createPlexPlaylistTarget', () => {
       })
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [])
+    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [
+      { artistName: 'A', artistMbid: '', trackName: 'Track', ratingKey: '1' },
+    ])
 
     expect(result).toMatchObject({ success: true, playlistId: 'playlist-new' })
     expect(deleteCalls).toEqual(['http://plex:32400/playlists/playlist-old'])
@@ -433,7 +445,9 @@ describe('createPlexPlaylistTarget', () => {
       })
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [])
+    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [
+      { artistName: 'A', artistMbid: '', trackName: 'Track', ratingKey: '1' },
+    ])
 
     expect(result).toMatchObject({ success: true, playlistId: 'playlist-new' })
     expect(deleteCalls.sort()).toEqual(
@@ -451,7 +465,9 @@ describe('createPlexPlaylistTarget', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [])
+    const result = await createPlexPlaylistTarget(4, CONFIG).createPlaylist?.('Picks', [
+      { artistName: 'A', artistMbid: '', trackName: 'Track', ratingKey: '1' },
+    ])
 
     expect(result).toMatchObject({
       success: false,

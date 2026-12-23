@@ -26,7 +26,13 @@ const h = vi.hoisted(() => ({
     refreshSectionPath: vi.fn(),
   },
   detect: vi.fn(),
-  sourceTests: { deezer: vi.fn(), soulseek: vi.fn(), usenet: vi.fn(), youtube: vi.fn() },
+  sourceTests: {
+    deezer: vi.fn(),
+    soulseek: vi.fn(),
+    usenet: vi.fn(),
+    torrent: vi.fn(),
+    youtube: vi.fn(),
+  },
   made: [] as string[],
 }))
 
@@ -70,6 +76,7 @@ for (const [mod, id, fn] of [
   ['@/core/acquire/sources/deezer', 'deezer', 'createDeezerSource'],
   ['@/core/acquire/sources/slskd', 'soulseek', 'createSlskdSource'],
   ['@/core/acquire/sources/usenet', 'usenet', 'createUsenetSource'],
+  ['@/core/acquire/sources/torrent', 'torrent', 'createTorrentSource'],
   ['@/core/acquire/sources/youtube', 'youtube', 'createYoutubeSource'],
 ] as const) {
   vi.doMock(mod, () => ({
@@ -176,6 +183,10 @@ describe('downloader settings', () => {
     } as never)
     const next = (await h.workerDeps!.sources!()) as Array<{ id: string }>
     expect(next.map((s) => s.id)).toEqual(['youtube', 'deezer', 'usenet'])
+
+    await updateSettings(db, { qbittorrentUrl: 'http://q' } as never)
+    const withTorrents = (await h.workerDeps!.sources!()) as Array<{ id: string }>
+    expect(withTorrents.map((s) => s.id)).toEqual(['torrent', 'youtube', 'deezer', 'usenet'])
   })
 
   it('tests every source and sums them up', async () => {

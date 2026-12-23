@@ -1,6 +1,6 @@
 import type { QualityTier } from './quality'
 
-export type SourceId = 'deezer' | 'soulseek' | 'youtube' | 'usenet'
+export type SourceId = 'deezer' | 'soulseek' | 'youtube' | 'usenet' | 'torrent'
 
 /** What a download is trying to get: one song, or a whole album (which must contain `wantedTrackTitle`). */
 export type Wanted = {
@@ -93,7 +93,7 @@ export interface AcquireSource {
   fromLink?(url: string, kind: 'track' | 'album'): Promise<SourceCandidate | null>
 }
 
-export const ALL_SOURCES: SourceId[] = ['deezer', 'soulseek', 'usenet', 'youtube']
+export const ALL_SOURCES: SourceId[] = ['deezer', 'soulseek', 'usenet', 'torrent', 'youtube']
 
 /**
  * The admin's source order with any source it doesn't mention yet (one

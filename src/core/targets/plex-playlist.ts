@@ -455,6 +455,22 @@ export function createPlexPlaylistTarget(
           }
         }
 
+        // Plex rejects a playlist-create call that has no item URI (HTTP 400,
+        // HTML "Bad Request"). An import whose songs are not in the library
+        // yet has to finish anyway, so the missing songs get recorded and
+        // can be downloaded. There is nothing to put in Plex until a later
+        // sync matches something.
+        if (ratingKeys.length === 0) {
+          return {
+            success: true,
+            targetType: 'plex-playlist',
+            targetId,
+            itemsAdded: 0,
+            unmatchedItems,
+            itemRatingKeys,
+          }
+        }
+
         const machineId = await getMusicMachineId()
 
         // Plex's playlist-create endpoint always makes a brand new playlist

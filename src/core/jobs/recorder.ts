@@ -8,7 +8,7 @@ const STUCK_THRESHOLDS_MS: Record<string, number> = {
   pipeline: 90 * 60 * 1000,
   quick_discover: 5 * 60 * 1000,
   target: 2 * 60 * 1000,
-  // Generations run one at a time (see index.ts's executePlaylistGeneration)
+  // A few generations run at once (see index.ts's executePlaylistGeneration)
   // and an import with many missing tracks queues each one for download,
   // so a large playlist legitimately takes far longer than a few minutes.
   playlist: 60 * 60 * 1000,
