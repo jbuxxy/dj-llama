@@ -89,13 +89,17 @@ describe('createPlexPlaylistTarget', () => {
     ])
 
     expect(result).toMatchObject({ success: true, playlistId: 'playlist-1', itemsAdded: 1 })
-    const createUrl = String(
-      fetchMock.mock.calls.find(
-        ([url, init]) => String(url).includes('/playlists?') && init?.method === 'POST',
-      )?.[0],
+    const createCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/playlists?') && init?.method === 'POST',
     )
+    const createUrl = String(createCall?.[0])
+    const createInit = createCall?.[1] as RequestInit
     expect(decodeURIComponent(createUrl)).toContain('/metadata/exact')
     expect(decodeURIComponent(createUrl)).not.toContain('/metadata/partial')
+    // Parameters live in the query string. A JSON content type with an empty
+    // body is what makes Plex return a raw "<h1>400 Bad Request</h1>" page.
+    expect(createInit.body).toBeUndefined()
+    expect(new Headers(createInit.headers).get('Content-Type')).toBeNull()
   })
 
   it('joins multiple matched tracks into a single comma-separated uri param', async () => {
