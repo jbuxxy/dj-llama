@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Disc3, Loader2, Plus, User as UserIcon } from 'lucide-react'
+import { Disc3, Loader2, Plus, User as UserIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -7,9 +7,11 @@ import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { BackLink } from '../components/back-link'
 import { DiscographyDialog, type DiscographyScope } from '../components/discography-dialog'
+import { RequestedBadge } from '../components/requests/requested-badge'
 import { SimilarArtists } from '../components/similar-artists'
 import { Button } from '../components/ui/button'
 import { useMe } from '../hooks/use-me'
+import { markRequested, useRequested } from '../hooks/use-requested'
 import {
   type ArtistRelease,
   type ArtistRequestDetail,
@@ -40,9 +42,7 @@ export function ArtistDiscographyPage() {
   const queryClient = useQueryClient()
   const [confirmDiscography, setConfirmDiscography] = useState(false)
   const [openSections, setOpenSections] = useState<Set<string>>(new Set())
-  // Albums requested this visit, so the row shows "Requested" instead of
-  // offering the same request again.
-  const [requestedIds, setRequestedIds] = useState<Set<string>>(new Set())
+  const requestedState = useRequested()
   const { admin, trusted } = useMe()
 
   const artistQuery = useQuery({
@@ -56,8 +56,7 @@ export function ArtistDiscographyPage() {
   const submit = useMutation({
     mutationFn: createRequest,
     onSuccess: (result, variables) => {
-      const key = variables.albumId
-      if (variables.kind === 'album' && key) setRequestedIds((prev) => new Set(prev).add(key))
+      markRequested(queryClient, variables, result.status)
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
       toast.success(requestOutcomeMessage(result))
     },
@@ -132,53 +131,54 @@ export function ArtistDiscographyPage() {
               <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">
                 {section.title} ({all.length})
               </h2>
-              {rows.map((album) => (
-                <div
-                  key={album.albumId}
-                  className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
-                >
-                  <AlbumCover url={album.coverUrl} />
-                  <Link
-                    to={`/requests/album/${album.albumId}`}
-                    className="flex-1 min-w-0 hover:underline"
+              {rows.map((album) => {
+                const state = requestedState({ kind: 'album', albumId: album.albumId })
+                const submitting = submit.isPending && submit.variables?.albumId === album.albumId
+                return (
+                  <div
+                    key={album.albumId}
+                    className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
                   >
-                    <p className="text-sm font-medium text-text truncate">{album.title}</p>
-                    <p className="text-xs text-muted truncate">
-                      {album.releaseDate?.slice(0, 4) ?? ''}
-                      {album.trackCount
-                        ? ` · ${album.trackCount} song${album.trackCount === 1 ? '' : 's'}`
-                        : ''}
-                    </p>
-                  </Link>
-                  {album.owned ? (
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
-                      In Library
-                    </span>
-                  ) : requestedIds.has(album.albumId) ? (
-                    <span className="inline-flex items-center gap-1 text-xs text-approve whitespace-nowrap px-2">
-                      <Check size={14} aria-hidden="true" />
-                      Requested
-                    </span>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="shrink-0"
-                      onClick={() => requestAlbum(album)}
-                      disabled={submit.isPending}
-                      aria-label={`Request ${album.title}`}
-                      title={trusted ? 'Download this album' : 'Ask an admin for this album'}
+                    <AlbumCover url={album.coverUrl} />
+                    <Link
+                      to={`/requests/album/${album.albumId}`}
+                      className="flex-1 min-w-0 hover:underline"
                     >
-                      {submit.isPending && submit.variables?.albumId === album.albumId ? (
-                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Plus size={14} aria-hidden="true" />
-                      )}
-                      Request
-                    </Button>
-                  )}
-                </div>
-              ))}
+                      <p className="text-sm font-medium text-text truncate">{album.title}</p>
+                      <p className="text-xs text-muted truncate">
+                        {album.releaseDate?.slice(0, 4) ?? ''}
+                        {album.trackCount
+                          ? ` · ${album.trackCount} song${album.trackCount === 1 ? '' : 's'}`
+                          : ''}
+                      </p>
+                    </Link>
+                    {album.owned ? (
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
+                        In Library
+                      </span>
+                    ) : state && !submitting ? (
+                      <RequestedBadge state={state} />
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => requestAlbum(album)}
+                        disabled={submit.isPending}
+                        aria-label={`Request ${album.title}`}
+                        title={trusted ? 'Download this album' : 'Ask an admin for this album'}
+                      >
+                        {submitting ? (
+                          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Plus size={14} aria-hidden="true" />
+                        )}
+                        Request
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
               {rows.length < all.length && (
                 <Button
                   variant="ghost"

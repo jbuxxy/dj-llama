@@ -13,6 +13,7 @@ import {
   hasPlaylistRequest,
   listFailedOpenRequests,
   listPendingRequests,
+  listRequestedItems,
   listRequestsForUser,
   listStrandedRequests,
   resolvePendingRequest,
@@ -61,6 +62,36 @@ const album = (userId: number, over: Partial<Parameters<typeof createRequest>[1]
     catalogAlbumId: 'apple:1',
     ...over,
   })
+
+describe('listRequestedItems', () => {
+  it('lists open and just-arrived requests, not closed ones or other users', async () => {
+    const ask = async (id: string, status?: 'dispatched' | 'failed' | 'rejected') => {
+      const r = await album(member, { catalogAlbumId: id })
+      if (status) await resolveRequest(db, r.id, { status })
+      return r
+    }
+    const confirm = (id: number, at: Date) =>
+      db.update(schema.requests).set({ libraryConfirmedAt: at }).where(eq(schema.requests.id, id))
+    await ask('apple:waiting')
+    await ask('apple:sent', 'dispatched')
+    await ask('apple:failed', 'failed')
+    await ask('apple:rejected', 'rejected')
+    const dismissed = await ask('apple:dismissed', 'dispatched')
+    await dismissRequest(db, dismissed.id, member)
+    const arrived = await ask('apple:arrived', 'dispatched')
+    await confirm(arrived.id, new Date())
+    const old = await ask('apple:old', 'dispatched')
+    await confirm(old.id, new Date(Date.now() - 3 * 86_400_000))
+    await album(admin, { catalogAlbumId: 'apple:theirs' })
+
+    const items = await listRequestedItems(db, member)
+    expect(Object.fromEntries(items.map((i) => [i.albumId, i.state]))).toEqual({
+      'apple:waiting': 'pending',
+      'apple:sent': 'dispatched',
+      'apple:arrived': 'in_library',
+    })
+  })
+})
 
 describe('findOpenRequest', () => {
   it('matches the same album by catalog id, release group, or a song by name', async () => {

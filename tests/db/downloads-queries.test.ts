@@ -385,6 +385,40 @@ describe('activity', () => {
   })
 })
 
+describe('the queue', () => {
+  it('lists what is running first, then what is next in the order it is claimed', async () => {
+    const row = (title: string, status: string, minute: number) => ({
+      kind: 'track',
+      title,
+      status,
+      artistName: 'Queue',
+      requestedByUserId: member,
+      createdAt: new Date(2026, 0, 1, 0, minute),
+      updatedAt: new Date(2026, 0, 2, 0, 60 - minute),
+    })
+    await db
+      .insert(schema.downloads)
+      .values([
+        row('second', 'queued', 2),
+        row('first', 'queued', 1),
+        row('running', 'downloading', 3),
+        row('filing', 'importing', 4),
+      ])
+    const items = await listActivity(db, {
+      bucket: 'progress',
+      userId: member,
+      limit: 10,
+      offset: 0,
+    })
+    expect(items.filter((i) => i.artistName === 'Queue').map((i) => i.title)).toEqual([
+      'filing',
+      'running',
+      'first',
+      'second',
+    ])
+  })
+})
+
 describe('artist requests and follows', () => {
   it('knows when another open request covers the same artist', async () => {
     const [r] = await db

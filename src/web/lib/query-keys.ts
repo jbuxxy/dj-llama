@@ -39,6 +39,8 @@ export const queryKeys = {
     /** The Dashboard's recently-approved requests strip. */
     mineRecent: ['requests', 'mine', 'recent'] as const,
     pending: ['requests', 'pending'] as const,
+    /** What the caller already asked for: the state of every Request button. */
+    requested: ['requests', 'mine', 'requested'] as const,
     stranded: ['requests', 'stranded'] as const,
   },
 }

@@ -279,6 +279,13 @@ export type ActivityRow = DownloadRow & {
   triedCount: number
 }
 
+// The queue reads top to bottom: what's running, then what's next in the order
+// claimNextDownload takes it. Sorting by update time would reshuffle the rows
+// on every progress tick. The other buckets are newest first.
+const QUEUE_ORDER_SQL = sql`
+  CASE d.status WHEN 'importing' THEN 0 WHEN 'downloading' THEN 1 WHEN 'searching' THEN 2 ELSE 3 END,
+  d.created_at, d.id`
+
 export async function listActivity(
   db: Database,
   opts: { bucket: ActivityBucket; userId: number | null; limit: number; offset: number },
@@ -291,7 +298,7 @@ export async function listActivity(
     LEFT JOIN playlists p ON p.id = d.playlist_id
     LEFT JOIN requests r ON r.id = d.request_id
     WHERE ${BUCKET_SQL[opts.bucket]} AND ${visibleTo(opts.userId)} AND d.replaces_path IS NULL
-    ORDER BY d.updated_at DESC
+    ORDER BY ${opts.bucket === 'progress' ? QUEUE_ORDER_SQL : sql`d.updated_at DESC`}
     LIMIT ${opts.limit} OFFSET ${opts.offset}
   `)
   return (res.rows as Array<Record<string, unknown>>).map(toActivityRow)

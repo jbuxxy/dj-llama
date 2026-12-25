@@ -835,6 +835,17 @@ export const listMyRequests = (params?: Record<string, string>) => {
   return fetchApi<ListRequestsResult>(`/requests${qs}`)
 }
 
+export type RequestedState = 'pending' | 'dispatched' | 'in_library'
+export type RequestedItem = {
+  kind: 'album' | 'track'
+  albumId: CatalogId | null
+  artistName: string
+  trackTitle: string | null
+  state: RequestedState
+}
+/** Albums and songs the caller has open requests for, or that just arrived. */
+export const listRequested = () => fetchApi<{ items: RequestedItem[] }>('/requests/requested')
+
 export const listPendingRequests = () => fetchApi<PendingRequestRecord[]>('/requests/pending')
 
 export const approveRequest = (

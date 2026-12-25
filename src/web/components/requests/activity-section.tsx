@@ -83,6 +83,15 @@ const TIER_NAMES: Record<string, string> = {
 
 const PAGE = 20
 
+/** The running queue; shared by the Queue tab, its badge and the phone bar. */
+export function useDownloadQueue(limit = PAGE) {
+  return useQuery({
+    queryKey: ['request-activity', 'progress', limit],
+    queryFn: () => getRequestActivity('progress', limit),
+    refetchInterval: (q) => (q.state.data?.counts.progress ? 3_000 : 10_000),
+  })
+}
+
 export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
   const [bucket, setBucket] = useState<ActivityBucket>('progress')
   const [userPicked, setUserPicked] = useState(false)
@@ -111,8 +120,9 @@ export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
             : 'waiting'
     if (best !== bucket) setBucket(best)
   }, [counts, userPicked, bucket])
-  const total = counts ? counts.progress + counts.attention + counts.waiting + counts.done : 0
-  if (!isLoading && total === 0) return null
+  const items = data?.items ?? []
+  const running = bucket === 'progress' ? items.filter((i) => i.status !== 'queued') : items
+  const upNext = bucket === 'progress' ? items.filter((i) => i.status === 'queued') : []
 
   async function act(fn: () => Promise<void>, ok: string) {
     try {
@@ -123,6 +133,21 @@ export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
       toast.error('That did not work')
     }
   }
+
+  const list = (rows: ActivityItem[]) => (
+    <ul className="divide-y divide-border">
+      {rows.map((item) => (
+        <ActivityRow
+          key={item.id}
+          item={item}
+          isAdmin={isAdmin}
+          onChanged={() => qc.invalidateQueries({ queryKey: ['request-activity'] })}
+          onRetry={() => act(() => retryDownloadApi(item.id), 'Trying again now')}
+          onCancel={() => act(() => cancelDownloadApi(item.id), 'Stopped')}
+        />
+      ))}
+    </ul>
+  )
 
   return (
     <section className="space-y-3" aria-labelledby="activity-heading">
@@ -188,21 +213,22 @@ export function ActivitySection({ isAdmin }: { isAdmin: boolean }) {
       <div role="tabpanel" className="rounded-lg border border-border bg-surface">
         {isLoading ? (
           <p className="p-4 text-sm text-muted">Loading...</p>
-        ) : !data?.items.length ? (
+        ) : items.length === 0 ? (
           <p className="p-4 text-sm text-muted">{EMPTY[bucket]}</p>
         ) : (
-          <ul className="divide-y divide-border">
-            {data.items.map((item) => (
-              <ActivityRow
-                key={item.id}
-                item={item}
-                isAdmin={isAdmin}
-                onChanged={() => qc.invalidateQueries({ queryKey: ['request-activity'] })}
-                onRetry={() => act(() => retryDownloadApi(item.id), 'Trying again now')}
-                onCancel={() => act(() => cancelDownloadApi(item.id), 'Stopped')}
-              />
-            ))}
-          </ul>
+          <>
+            {running.length > 0 && list(running)}
+            {upNext.length > 0 && (
+              <>
+                <h3
+                  className={`px-3 pt-3 text-xs font-semibold uppercase tracking-wide text-muted ${running.length > 0 ? 'border-t border-border' : ''}`}
+                >
+                  Up Next ({(counts?.progress ?? items.length) - running.length})
+                </h3>
+                {list(upNext)}
+              </>
+            )}
+          </>
         )}
       </div>
       {(counts?.[bucket] ?? 0) > limit && (
@@ -388,7 +414,7 @@ function ActivityRow({
             {headline}
           </p>
           {item.status === 'downloading' && item.progress != null && (
-            <div className="mt-1.5 h-1 rounded-full bg-border overflow-hidden" aria-hidden="true">
+            <div className="mt-1.5 h-1.5 rounded-full bg-border overflow-hidden" aria-hidden="true">
               <div
                 className="h-full bg-accent transition-all"
                 style={{ width: `${item.progress}%` }}

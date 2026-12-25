@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import type { RequestHistoryEntry } from '@/core/pipeline/track-taste'
 import type { Database } from '@/db'
 import { requests, users } from '@/db/schema'
@@ -82,6 +82,53 @@ export async function findOpenRequest(
     .orderBy(desc(requests.createdAt))
     .limit(1)
   return rows[0] ?? null
+}
+
+export type RequestedItem = {
+  kind: 'album' | 'track'
+  albumId: string | null
+  artistName: string
+  trackTitle: string | null
+  state: 'pending' | 'dispatched' | 'in_library'
+}
+
+/**
+ * Albums and songs this user already asked for, so Request buttons can show
+ * it: the same open requests findOpenRequest would reuse, plus ones that
+ * arrived in the last day (a page loaded before then doesn't know it's owned
+ * yet). Oldest first, so the newest request for something has the last word.
+ */
+export async function listRequestedItems(db: Database, userId: number): Promise<RequestedItem[]> {
+  const rows = await db
+    .select({
+      kind: requests.kind,
+      albumId: requests.catalogAlbumId,
+      artistName: requests.artistName,
+      trackTitle: requests.trackTitle,
+      status: requests.status,
+      libraryConfirmedAt: requests.libraryConfirmedAt,
+    })
+    .from(requests)
+    .where(
+      and(
+        eq(requests.requestedByUserId, userId),
+        inArray(requests.kind, ['album', 'track']),
+        or(
+          gt(requests.libraryConfirmedAt, sql`now() - interval '1 day'`),
+          and(
+            inArray(requests.status, ['pending', 'dispatched']),
+            isNull(requests.dismissedAt),
+            isNull(requests.libraryConfirmedAt),
+          ),
+        ),
+      ),
+    )
+    .orderBy(asc(requests.createdAt))
+  return rows.map(({ status, libraryConfirmedAt, ...row }) => ({
+    ...row,
+    kind: row.kind as RequestedItem['kind'],
+    state: libraryConfirmedAt ? 'in_library' : (status as 'pending' | 'dispatched'),
+  }))
 }
 
 /** Whether a playlist has ever had a fetch-missing-songs request (any outcome) -- members are asked once per playlist. */

@@ -30,6 +30,7 @@ import {
   getRequestById,
   listFailedOpenRequests,
   listPendingRequests,
+  listRequestedItems,
   listRequestsForUser,
   listStrandedRequests,
   type RequestStatus,
@@ -684,6 +685,13 @@ export function requestRoutes(deps: AppDependencies) {
       libraryStatus,
     })
     return c.json({ ...result, retryingFailed: retryingUsers.has(auth.userId) })
+  })
+
+  // What the caller already asked for: drives the state of Request buttons.
+  router.get('/api/v1/requests/requested', async (c) => {
+    const auth = requireUser(c)
+    if (!auth.ok) return auth.response
+    return c.json({ items: await listRequestedItems(deps.db, auth.userId) })
   })
 
   // Pure personal-visibility action: hides the row from this user's My

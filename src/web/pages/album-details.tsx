@@ -5,8 +5,10 @@ import { toast } from 'sonner'
 import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { BackLink } from '../components/back-link'
+import { RequestedBadge } from '../components/requests/requested-badge'
 import { Button } from '../components/ui/button'
 import { useMe } from '../hooks/use-me'
+import { markRequested, useRequested } from '../hooks/use-requested'
 import { createRequest, getRequestAlbumDetail } from '../lib/api'
 import { requestOutcomeMessage } from '../lib/request-outcome'
 
@@ -31,7 +33,8 @@ export function AlbumDetailsPage() {
   const { trusted } = useMe()
   const submit = useMutation({
     mutationFn: createRequest,
-    onSuccess: (result) => {
+    onSuccess: (result, variables) => {
+      markRequested(queryClient, variables, result.status)
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
       toast.success(requestOutcomeMessage(result))
     },
@@ -52,6 +55,8 @@ export function AlbumDetailsPage() {
   }
 
   const album = albumQuery.data
+  const requestedState = useRequested()
+  const state = album && requestedState({ kind: 'album', albumId: album.albumId })
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
@@ -97,6 +102,10 @@ export function AlbumDetailsPage() {
               <span className="mt-3 inline-block text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve">
                 In Library
               </span>
+            ) : state && !submit.isPending ? (
+              <div className="mt-3">
+                <RequestedBadge state={state} />
+              </div>
             ) : (
               <Button
                 size="sm"

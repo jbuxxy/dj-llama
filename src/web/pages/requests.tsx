@@ -2,6 +2,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   Check,
   Disc3,
+  Download,
+  Inbox,
   ListMusic,
   Loader2,
   Music,
@@ -11,7 +13,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { errMsg } from '@/core/validation'
@@ -19,13 +21,21 @@ import { queryKeys } from '@/web/lib/query-keys'
 import { ConfirmDialog } from '../components/confirm-dialog'
 import { DiscographyDialog } from '../components/discography-dialog'
 import { PagerBar } from '../components/pager-bar'
-import { ActivitySection } from '../components/requests/activity-section'
+import { ActivitySection, useDownloadQueue } from '../components/requests/activity-section'
+import { NowDownloadingBar } from '../components/requests/now-downloading-bar'
+import { RequestedBadge } from '../components/requests/requested-badge'
+import {
+  RequestsNav,
+  type RequestsNavItem,
+  type RequestsTab,
+} from '../components/requests/requests-nav'
 import { StrandedHandover } from '../components/requests/stranded-handover'
 import { Button } from '../components/ui/button'
 import { Card, CardContent } from '../components/ui/card'
 import { Segmented } from '../components/ui/segmented'
 import { useDebouncedValue } from '../hooks/use-debounced-value'
 import { useMe } from '../hooks/use-me'
+import { markRequested, useRequested } from '../hooks/use-requested'
 import {
   approveRequest,
   createRequest,
@@ -47,6 +57,13 @@ import {
 import { requestOutcomeMessage } from '../lib/request-outcome'
 
 type SearchMode = 'artists' | 'tracks'
+
+const TAB_HINT: Record<RequestsTab, string> = {
+  search: 'Find an artist, album or song and request it.',
+  queue: "What's downloading, what's next, and anything that needs a hand.",
+  approvals: 'Requests from other people, waiting for your OK.',
+  mine: "Everything you've asked for and where it stands.",
+}
 
 const SEARCH_MODE_KEY = 'djllama:requests-mode'
 const SEARCH_QUERY_KEY = 'djllama:requests-query'
@@ -399,29 +416,15 @@ export function RequestsPage() {
     enabled: !!currentUser?.isAdmin,
   })
 
-  // Requesting a search result doesn't remove it from the list (the same
-  // album/track can be re-requested), so instead of an optimistic removal
-  // this just flashes a checkmark on the button that was clicked -- keyed by
-  // releaseGroupMbid since that's the one field every requestable result has.
-  const [justRequested, setJustRequested] = useState<string | null>(null)
-  const justRequestedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => {
-    return () => {
-      if (justRequestedTimeoutRef.current) clearTimeout(justRequestedTimeoutRef.current)
-    }
-  }, [])
+  // Where each search result stands: requested, waiting, or just arrived.
+  const requestedState = useRequested()
 
   const submit = useMutation({
     mutationFn: createRequest,
     onSuccess: (result, variables) => {
+      markRequested(queryClient, variables, result.status)
       queryClient.invalidateQueries({ queryKey: queryKeys.requests.mine() })
       toast.success(requestOutcomeMessage(result))
-      const key = keyOf(variables)
-      if (key) {
-        if (justRequestedTimeoutRef.current) clearTimeout(justRequestedTimeoutRef.current)
-        setJustRequested(key)
-        justRequestedTimeoutRef.current = setTimeout(() => setJustRequested(null), 2000)
-      }
     },
     onError: (err) => toast.error(errMsg(err)),
   })
@@ -672,494 +675,581 @@ export function RequestsPage() {
   const albums = searchQuery.data?.albums ?? []
   const artists = searchQuery.data?.artists ?? []
 
+  // The open section lives in the URL, so Back and links land on it.
+  const isAdmin = !!currentUser?.isAdmin
+  const queue = useDownloadQueue().data
+  const navItems: RequestsNavItem[] = [
+    { id: 'search', label: 'Search', short: 'Search', icon: SearchIcon },
+    {
+      id: 'queue',
+      label: 'Queue',
+      short: 'Queue',
+      icon: Download,
+      count: queue?.counts.progress,
+    },
+    ...(isAdmin
+      ? [
+          {
+            id: 'approvals' as const,
+            label: 'Approvals',
+            short: 'Approve',
+            icon: Check,
+            count: pendingQuery.data?.length,
+          },
+        ]
+      : []),
+    { id: 'mine', label: 'My Requests', short: 'Mine', icon: Inbox },
+  ]
+  const tab = navItems.find((i) => i.id === searchParams.get('tab'))?.id ?? 'search'
+  function selectTab(next: RequestsTab) {
+    setSearchParams(next === 'search' ? {} : { tab: next }, { replace: true })
+    window.scrollTo({ top: 0 })
+  }
+
   const showTrackResults = mode === 'tracks' && submittedTrackQuery.trim().length >= 2
   const isTrackPending = trackSearchQuery.isFetching
   const tracks = trackSearchQuery.data?.tracks ?? []
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+    <div className="max-w-6xl mx-auto px-4 md:px-6 py-6 space-y-4 md:space-y-6">
       <div>
-        <h1 className="text-2xl font-display tracking-wide text-text mb-1">{'Search & Request'}</h1>
-        <p className="text-sm text-muted">
-          Find an artist, album or song and request it. Follow what's downloading below.
-        </p>
+        <h1 className="text-2xl font-display tracking-wide text-text mb-1">Requests</h1>
+        <p className="text-sm text-muted">{TAB_HINT[tab]}</p>
       </div>
+      <div className="space-y-6 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-8 md:space-y-0">
+        <RequestsNav items={navItems} active={tab} onChange={selectTab} />
+        <div
+          className={`min-w-0 max-w-3xl space-y-6 ${tab !== 'queue' && queue?.items.length ? 'pb-16 md:pb-0' : ''}`}
+        >
+          {tab === 'approvals' && (pendingQuery.data?.length ?? 0) === 0 && (
+            <p className="text-sm text-muted">
+              {pendingQuery.isLoading ? 'Loading...' : 'Nothing is waiting for approval.'}
+            </p>
+          )}
 
-      {currentUser?.isAdmin && <StrandedHandover />}
-
-      {currentUser?.isAdmin && (pendingQuery.data?.length ?? 0) > 0 && (
-        <Card>
-          <CardContent className="p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h2 className="text-sm font-semibold text-text">
-                Pending Approval ({pendingQuery.data?.length})
-              </h2>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="text-approve border-approve/40 hover:bg-approve/10"
-                  onClick={() => setShowApproveAllConfirm(true)}
-                  disabled={
-                    bulkApprovable.length === 0 ||
-                    bulkActing ||
-                    approve.isPending ||
-                    reject.isPending
-                  }
-                  title={
-                    bulkApprovable.length === 0
-                      ? 'Discographies and follows are approved one at a time'
-                      : undefined
-                  }
-                >
-                  {bulkAction === 'approve' && bulkProgress ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      {bulkProgress.done}/{bulkProgress.total}
-                    </>
-                  ) : (
-                    'Approve All'
-                  )}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="text-reject border-reject/40 hover:bg-reject/10"
-                  onClick={() => setShowRejectAllConfirm(true)}
-                  disabled={bulkActing || approve.isPending || reject.isPending}
-                >
-                  {bulkAction === 'reject' && bulkProgress ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      {bulkProgress.done}/{bulkProgress.total}
-                    </>
-                  ) : (
-                    'Reject All'
-                  )}
-                </Button>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {pendingQuery.data?.map((req: PendingRequestRecord) => (
-                <div key={req.id} className="rounded-lg border border-border p-3 space-y-2">
-                  <div className="flex items-center gap-3">
-                    <RequestThumb req={req} />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-text truncate">{requestTitle(req)}</p>
-                      <p className="text-xs text-muted truncate">{requestSubtitle(req)}</p>
-                      <p className="text-xs text-muted truncate">
-                        Requested by {req.requestedByUsername}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-end gap-2">
+          {tab === 'approvals' && (pendingQuery.data?.length ?? 0) > 0 && (
+            <Card>
+              <CardContent className="p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h2 className="text-sm font-semibold text-text">
+                    Pending Approval ({pendingQuery.data?.length})
+                  </h2>
+                  <div className="flex items-center gap-2">
                     <Button
                       size="sm"
                       variant="outline"
-                      className="text-reject border-reject/40 hover:bg-reject/10 hover:text-reject"
-                      onClick={() =>
-                        setRejectingId((current) => (current === req.id ? null : req.id))
+                      className="text-approve border-approve/40 hover:bg-approve/10"
+                      onClick={() => setShowApproveAllConfirm(true)}
+                      disabled={
+                        bulkApprovable.length === 0 ||
+                        bulkActing ||
+                        approve.isPending ||
+                        reject.isPending
                       }
-                      disabled={bulkActing || approve.isPending || reject.isPending}
-                      aria-label={`Reject request for ${requestTitle(req)}`}
+                      title={
+                        bulkApprovable.length === 0
+                          ? 'Discographies and follows are approved one at a time'
+                          : undefined
+                      }
                     >
-                      {reject.isPending && reject.variables?.id === req.id ? (
-                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      {bulkAction === 'approve' && bulkProgress ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" />
+                          {bulkProgress.done}/{bulkProgress.total}
+                        </>
                       ) : (
-                        <X size={14} aria-hidden="true" />
+                        'Approve All'
                       )}
-                      Reject
                     </Button>
                     <Button
                       size="sm"
-                      onClick={() =>
-                        req.kind === 'artist'
-                          ? setApprovingDiscography(req)
-                          : approve.mutate({ id: req.id })
-                      }
+                      variant="outline"
+                      className="text-reject border-reject/40 hover:bg-reject/10"
+                      onClick={() => setShowRejectAllConfirm(true)}
                       disabled={bulkActing || approve.isPending || reject.isPending}
-                      aria-label={`Approve request for ${requestTitle(req)}`}
-                      title={
-                        req.kind === 'playlist'
-                          ? 'Download its missing songs now and whenever it syncs'
-                          : 'Approve and start downloading'
-                      }
                     >
-                      {approve.isPending && approve.variables?.id === req.id ? (
-                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      {bulkAction === 'reject' && bulkProgress ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" />
+                          {bulkProgress.done}/{bulkProgress.total}
+                        </>
                       ) : (
-                        <Check size={14} aria-hidden="true" />
+                        'Reject All'
                       )}
-                      Approve
                     </Button>
                   </div>
-                  {rejectingId === req.id && (
-                    <div className="flex items-center gap-2 pl-[3.75rem]">
-                      <input
-                        type="text"
-                        value={rejectReason}
-                        onChange={(e) => setRejectReason(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') confirmReject(req.id)
-                          if (e.key === 'Escape') setRejectingId(null)
-                        }}
-                        placeholder="Reason (optional)"
-                        className="flex-1 min-w-0 px-2 py-1 text-xs bg-bg border border-border rounded text-text placeholder:text-muted focus:outline-none focus:border-accent"
-                      />
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => confirmReject(req.id)}
-                        disabled={reject.isPending}
-                      >
-                        Confirm Reject
-                      </Button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {pendingQuery.data?.map((req: PendingRequestRecord) => (
+                    <div key={req.id} className="rounded-lg border border-border p-3 space-y-2">
+                      <div className="flex items-center gap-3">
+                        <RequestThumb req={req} />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-text truncate">
+                            {requestTitle(req)}
+                          </p>
+                          <p className="text-xs text-muted truncate">{requestSubtitle(req)}</p>
+                          <p className="text-xs text-muted truncate">
+                            Requested by {req.requestedByUsername}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-reject border-reject/40 hover:bg-reject/10 hover:text-reject"
+                          onClick={() =>
+                            setRejectingId((current) => (current === req.id ? null : req.id))
+                          }
+                          disabled={bulkActing || approve.isPending || reject.isPending}
+                          aria-label={`Reject request for ${requestTitle(req)}`}
+                        >
+                          {reject.isPending && reject.variables?.id === req.id ? (
+                            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                          ) : (
+                            <X size={14} aria-hidden="true" />
+                          )}
+                          Reject
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            req.kind === 'artist'
+                              ? setApprovingDiscography(req)
+                              : approve.mutate({ id: req.id })
+                          }
+                          disabled={bulkActing || approve.isPending || reject.isPending}
+                          aria-label={`Approve request for ${requestTitle(req)}`}
+                          title={
+                            req.kind === 'playlist'
+                              ? 'Download its missing songs now and whenever it syncs'
+                              : 'Approve and start downloading'
+                          }
+                        >
+                          {approve.isPending && approve.variables?.id === req.id ? (
+                            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Check size={14} aria-hidden="true" />
+                          )}
+                          Approve
+                        </Button>
+                      </div>
+                      {rejectingId === req.id && (
+                        <div className="flex items-center gap-2 pl-[3.75rem]">
+                          <input
+                            type="text"
+                            value={rejectReason}
+                            onChange={(e) => setRejectReason(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') confirmReject(req.id)
+                              if (e.key === 'Escape') setRejectingId(null)
+                            }}
+                            placeholder="Reason (optional)"
+                            className="flex-1 min-w-0 px-2 py-1 text-xs bg-bg border border-border rounded text-text placeholder:text-muted focus:outline-none focus:border-accent"
+                          />
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => confirmReject(req.id)}
+                            disabled={reject.isPending}
+                          >
+                            Confirm Reject
+                          </Button>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
+              </CardContent>
+            </Card>
+          )}
 
-      <Segmented
-        label="Search for"
-        options={[
-          { value: 'artists' as const, label: 'Artists & Albums' },
-          { value: 'tracks' as const, label: 'Songs' },
-        ]}
-        value={mode}
-        onChange={setMode}
-      />
-
-      {mode === 'artists' ? (
-        <div className="relative">
-          <SearchIcon
-            size={16}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-          />
-          <input
-            type="search"
-            placeholder="Search artists and albums..."
-            aria-label="Search artists and albums"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-2.5 bg-surface border border-border rounded-lg text-text placeholder:text-muted text-sm focus:outline-none focus:border-accent transition-colors"
-          />
-        </div>
-      ) : (
-        <div className="relative flex gap-2">
-          <div className="relative flex-1">
-            <SearchIcon
-              size={16}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-            />
-            <input
-              type="search"
-              placeholder="Search for a song title..."
-              aria-label="Search songs"
-              value={trackQuery}
-              onChange={(e) => setTrackQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') submitTrackSearch()
-              }}
-              className="w-full pl-9 pr-4 py-2.5 bg-surface border border-border rounded-lg text-text placeholder:text-muted text-sm focus:outline-none focus:border-accent transition-colors"
-            />
-          </div>
-        </div>
-      )}
-
-      {mode === 'artists' && !showResults && (
-        <p className="text-sm text-muted text-center pt-4">Type at least 2 characters to search</p>
-      )}
-
-      {mode === 'tracks' && !showTrackResults && (
-        <p className="text-sm text-muted text-center pt-4">Type at least 2 characters to search</p>
-      )}
-
-      {showResults && isPending && (
-        <div className="grid gap-2">
-          {['req-skeleton-1', 'req-skeleton-2'].map((key) => (
-            <div
-              key={key}
-              className="bg-surface border border-border rounded-lg p-3 h-16 animate-pulse"
-            />
-          ))}
-        </div>
-      )}
-
-      {showResults && !isPending && searchQuery.isError && (
-        <p className="text-sm text-reject text-center pt-4">Search failed - try again</p>
-      )}
-
-      {showResults && !isPending && albums.length === 0 && artists.length === 0 && (
-        <p className="text-sm text-muted text-center pt-4">No matches found</p>
-      )}
-
-      {showResults && !isPending && albums.length > 0 && (
-        <div className="space-y-2">
-          <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">Albums</h2>
-          {albums.map((album) => (
-            <div
-              key={album.albumId}
-              className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
-            >
-              <Link
-                to={`/requests/album/${album.albumId}`}
-                className="flex items-center gap-3 flex-1 min-w-0"
-              >
-                <CoverThumb
-                  coverUrl={album.coverUrl}
-                  releaseGroupMbid={null}
-                  shape="square"
-                  placeholderIcon={Disc3}
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-text truncate hover:underline">
-                    {album.albumTitle}
-                  </p>
-                  <p className="text-xs text-muted truncate">
-                    {album.artistName}
-                    {album.releaseKind !== 'album'
-                      ? ` · ${RELEASE_KIND_LABEL[album.releaseKind]}`
-                      : ''}
-                    {album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}
-                  </p>
-                </div>
-              </Link>
-              {album.alreadyOwned ? (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
-                  In Library
-                </span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => requestAlbum(album)}
-                  disabled={submit.isPending && keyOf(submit.variables) === album.albumId}
-                  aria-label="Request"
-                  title={trusted ? 'Download this album' : 'Ask an admin for this album'}
-                  className="shrink-0"
-                >
-                  {justRequested === album.albumId ? (
-                    <>
-                      <Check size={14} className="text-approve" aria-hidden="true" />
-                      Requested
-                    </>
-                  ) : submit.isPending && keyOf(submit.variables) === album.albumId ? (
-                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <>
-                      <Plus size={14} aria-hidden="true" />
-                      Request
-                    </>
-                  )}
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {showResults && !isPending && artists.length > 0 && (
-        <div className="space-y-2">
-          <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">Artists</h2>
-          {artists.map((artist) => (
-            <Link
-              key={artist.artistId}
-              to={`/requests/artist/${artist.artistId}`}
-              className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface hover:border-accent/40 transition-colors"
-            >
-              <CoverThumb
-                coverUrl={artist.coverUrl}
-                releaseGroupMbid={null}
-                shape="circle"
-                placeholderIcon={UserIcon}
+          {tab === 'search' && (
+            <>
+              <Segmented
+                label="Search for"
+                options={[
+                  { value: 'artists' as const, label: 'Artists & Albums' },
+                  { value: 'tracks' as const, label: 'Songs' },
+                ]}
+                value={mode}
+                onChange={setMode}
               />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-text truncate">{artist.artistName}</p>
-                {artist.genres.length > 0 && (
-                  <p className="text-xs text-muted truncate">
-                    {artist.genres.slice(0, 3).join(', ')}
-                  </p>
-                )}
-              </div>
-            </Link>
-          ))}
-        </div>
-      )}
 
-      {showTrackResults && isTrackPending && (
-        <div className="grid gap-2">
-          {['track-skeleton-1', 'track-skeleton-2'].map((key) => (
-            <div
-              key={key}
-              className="bg-surface border border-border rounded-lg p-3 h-16 animate-pulse"
-            />
-          ))}
-        </div>
-      )}
-
-      {showTrackResults && !isTrackPending && trackSearchQuery.isError && (
-        <p className="text-sm text-reject text-center pt-4">Search failed - try again</p>
-      )}
-
-      {showTrackResults && !isTrackPending && !trackSearchQuery.isError && tracks.length === 0 && (
-        <p className="text-sm text-muted text-center pt-4">No matches found</p>
-      )}
-
-      {showTrackResults && !isTrackPending && tracks.length > 0 && (
-        <div className="space-y-2">
-          {tracks.map((track) => {
-            const key = `${track.artistName}::${track.trackName}`
-            return (
-              <div
-                key={track.trackId}
-                className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
-              >
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <CoverThumb
-                    coverUrl={track.coverUrl}
-                    releaseGroupMbid={null}
-                    shape="square"
-                    placeholderIcon={Music}
+              {mode === 'artists' ? (
+                <div className="relative">
+                  <SearchIcon
+                    size={16}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
                   />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-text truncate">{track.trackName}</p>
-                    <p className="text-xs text-muted truncate">
-                      {track.artistName}
-                      {track.releaseDate ? ` · ${track.releaseDate.slice(0, 4)}` : ''}
-                    </p>
+                  <input
+                    type="search"
+                    placeholder="Search artists and albums..."
+                    aria-label="Search artists and albums"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="w-full pl-9 pr-4 py-2.5 bg-surface border border-border rounded-lg text-text placeholder:text-muted text-sm focus:outline-none focus:border-accent transition-colors"
+                  />
+                </div>
+              ) : (
+                <div className="relative flex gap-2">
+                  <div className="relative flex-1">
+                    <SearchIcon
+                      size={16}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+                    />
+                    <input
+                      type="search"
+                      placeholder="Search for a song title..."
+                      aria-label="Search songs"
+                      value={trackQuery}
+                      onChange={(e) => setTrackQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') submitTrackSearch()
+                      }}
+                      className="w-full pl-9 pr-4 py-2.5 bg-surface border border-border rounded-lg text-text placeholder:text-muted text-sm focus:outline-none focus:border-accent transition-colors"
+                    />
                   </div>
                 </div>
-                {track.inLibrary ? (
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
-                    In Library
-                  </span>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => requestSong(track)}
-                    disabled={submit.isPending && keyOf(submit.variables) === key}
-                    aria-label="Request"
-                    title={
-                      trusted
-                        ? 'Download the album this song first appeared on (or the single)'
-                        : 'Ask an admin for this song'
-                    }
-                    className="shrink-0"
-                  >
-                    {justRequested === key ? (
-                      <>
-                        <Check size={14} className="text-approve" aria-hidden="true" />
-                        Requested
-                      </>
-                    ) : submit.isPending && keyOf(submit.variables) === key ? (
-                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <>
-                        <Plus size={14} aria-hidden="true" />
-                        Request
-                      </>
+              )}
+
+              {mode === 'artists' && !showResults && (
+                <p className="text-sm text-muted text-center pt-4">
+                  Type at least 2 characters to search
+                </p>
+              )}
+
+              {mode === 'tracks' && !showTrackResults && (
+                <p className="text-sm text-muted text-center pt-4">
+                  Type at least 2 characters to search
+                </p>
+              )}
+
+              {showResults && isPending && (
+                <div className="grid gap-2">
+                  {['req-skeleton-1', 'req-skeleton-2'].map((key) => (
+                    <div
+                      key={key}
+                      className="bg-surface border border-border rounded-lg p-3 h-16 animate-pulse"
+                    />
+                  ))}
+                </div>
+              )}
+
+              {showResults && !isPending && searchQuery.isError && (
+                <p className="text-sm text-reject text-center pt-4">Search failed - try again</p>
+              )}
+
+              {showResults && !isPending && albums.length === 0 && artists.length === 0 && (
+                <p className="text-sm text-muted text-center pt-4">No matches found</p>
+              )}
+
+              {showResults && !isPending && albums.length > 0 && (
+                <div className="space-y-2">
+                  <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">
+                    Albums
+                  </h2>
+                  {albums.map((album) => {
+                    const state = requestedState({ kind: 'album', albumId: album.albumId })
+                    const submitting = submit.isPending && keyOf(submit.variables) === album.albumId
+                    return (
+                      <div
+                        key={album.albumId}
+                        className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
+                      >
+                        <Link
+                          to={`/requests/album/${album.albumId}`}
+                          className="flex items-center gap-3 flex-1 min-w-0"
+                        >
+                          <CoverThumb
+                            coverUrl={album.coverUrl}
+                            releaseGroupMbid={null}
+                            shape="square"
+                            placeholderIcon={Disc3}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-text truncate hover:underline">
+                              {album.albumTitle}
+                            </p>
+                            <p className="text-xs text-muted truncate">
+                              {album.artistName}
+                              {album.releaseKind !== 'album'
+                                ? ` · ${RELEASE_KIND_LABEL[album.releaseKind]}`
+                                : ''}
+                              {album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ''}
+                            </p>
+                          </div>
+                        </Link>
+                        {album.alreadyOwned ? (
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
+                            In Library
+                          </span>
+                        ) : state && !submitting ? (
+                          <RequestedBadge state={state} />
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => requestAlbum(album)}
+                            disabled={submitting}
+                            aria-label="Request"
+                            title={trusted ? 'Download this album' : 'Ask an admin for this album'}
+                            className="shrink-0"
+                          >
+                            {submitting ? (
+                              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <>
+                                <Plus size={14} aria-hidden="true" />
+                                Request
+                              </>
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {showResults && !isPending && artists.length > 0 && (
+                <div className="space-y-2">
+                  <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">
+                    Artists
+                  </h2>
+                  {artists.map((artist) => (
+                    <Link
+                      key={artist.artistId}
+                      to={`/requests/artist/${artist.artistId}`}
+                      className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface hover:border-accent/40 transition-colors"
+                    >
+                      <CoverThumb
+                        coverUrl={artist.coverUrl}
+                        releaseGroupMbid={null}
+                        shape="circle"
+                        placeholderIcon={UserIcon}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-text truncate">
+                          {artist.artistName}
+                        </p>
+                        {artist.genres.length > 0 && (
+                          <p className="text-xs text-muted truncate">
+                            {artist.genres.slice(0, 3).join(', ')}
+                          </p>
+                        )}
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+
+              {showTrackResults && isTrackPending && (
+                <div className="grid gap-2">
+                  {['track-skeleton-1', 'track-skeleton-2'].map((key) => (
+                    <div
+                      key={key}
+                      className="bg-surface border border-border rounded-lg p-3 h-16 animate-pulse"
+                    />
+                  ))}
+                </div>
+              )}
+
+              {showTrackResults && !isTrackPending && trackSearchQuery.isError && (
+                <p className="text-sm text-reject text-center pt-4">Search failed - try again</p>
+              )}
+
+              {showTrackResults &&
+                !isTrackPending &&
+                !trackSearchQuery.isError &&
+                tracks.length === 0 && (
+                  <p className="text-sm text-muted text-center pt-4">No matches found</p>
+                )}
+
+              {showTrackResults && !isTrackPending && tracks.length > 0 && (
+                <div className="space-y-2">
+                  {tracks.map((track) => {
+                    const key = `${track.artistName}::${track.trackName}`
+                    const state = requestedState({
+                      kind: 'track',
+                      artistName: track.artistName,
+                      trackTitle: track.trackName,
+                    })
+                    const submitting = submit.isPending && keyOf(submit.variables) === key
+                    return (
+                      <div
+                        key={track.trackId}
+                        className="flex items-center gap-3 p-3 rounded-lg border border-border bg-surface"
+                      >
+                        <div className="flex items-center gap-3 flex-1 min-w-0">
+                          <CoverThumb
+                            coverUrl={track.coverUrl}
+                            releaseGroupMbid={null}
+                            shape="square"
+                            placeholderIcon={Music}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-text truncate">
+                              {track.trackName}
+                            </p>
+                            <p className="text-xs text-muted truncate">
+                              {track.artistName}
+                              {track.releaseDate ? ` · ${track.releaseDate.slice(0, 4)}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        {track.inLibrary ? (
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-approve/15 text-approve whitespace-nowrap">
+                            In Library
+                          </span>
+                        ) : state && !submitting ? (
+                          <RequestedBadge state={state} />
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => requestSong(track)}
+                            disabled={submitting}
+                            aria-label="Request"
+                            title={
+                              trusted
+                                ? 'Download the album this song first appeared on (or the single)'
+                                : 'Ask an admin for this song'
+                            }
+                            className="shrink-0"
+                          >
+                            {submitting ? (
+                              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <>
+                                <Plus size={14} aria-hidden="true" />
+                                Request
+                              </>
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'queue' && (
+            <>
+              {isAdmin && <StrandedHandover />}
+              <ActivitySection isAdmin={isAdmin} />
+            </>
+          )}
+
+          {tab === 'mine' && (
+            <>
+              <div className="space-y-2">
+                <h2 className="text-sm font-semibold text-text">Your Requests</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <Segmented
+                    label="Your requests"
+                    options={[
+                      { value: 'open' as const, label: 'Open Requests' },
+                      { value: 'in_library' as const, label: 'Added to Library' },
+                    ]}
+                    value={myRequestsTab}
+                    onChange={selectMyRequestsTab}
+                  />
+                  {myRequestsTab === 'open' &&
+                    ((myRequestsQuery.data?.failedCount ?? 0) > 0 || retryingFailed) && (
+                      // Icon + failed count on phones so it stays on the tabs' row
+                      // instead of wrapping onto a line of its own; full label from sm up.
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => retryFailed.mutate()}
+                        disabled={retryFailed.isPending || retryingFailed}
+                        aria-label={
+                          retryingFailed
+                            ? 'Retrying failed requests'
+                            : `Retry ${myRequestsQuery.data?.failedCount ?? 0} failed`
+                        }
+                        title={
+                          retryingFailed ? 'Retrying failed requests...' : 'Retry failed requests'
+                        }
+                      >
+                        {retryFailed.isPending || retryingFailed ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                            <span className="hidden sm:inline">Retrying...</span>
+                          </>
+                        ) : (
+                          <>
+                            <RotateCcw size={14} aria-hidden="true" />
+                            <span className="hidden sm:inline">Retry Failed</span>
+                            <span className="sm:hidden tabular-nums">
+                              Retry {myRequestsQuery.data?.failedCount}
+                            </span>
+                          </>
+                        )}
+                      </Button>
                     )}
-                  </Button>
+                  {myRequestsTab === 'in_library' && (myRequestsQuery.data?.total ?? 0) > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0 text-reject border-reject/40 hover:bg-reject/10"
+                      onClick={() => setShowClearAllConfirm(true)}
+                      disabled={clearAll.isPending}
+                    >
+                      {clearAll.isPending ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        'Clear All'
+                      )}
+                    </Button>
+                  )}
+                </div>
+                {myRequests.length === 0 && (
+                  <p className="text-sm text-muted">
+                    {myRequestsTab === 'open'
+                      ? "You don't have any open requests."
+                      : "Nothing you've requested has arrived in your library yet."}
+                  </p>
                 )}
+                {myRequests.map((req) => (
+                  <RequestRow
+                    key={req.id}
+                    req={req}
+                    admin={!!currentUser?.isAdmin}
+                    onRetry={() => retry.mutate(req.id)}
+                    retrying={retry.isPending && retry.variables === req.id}
+                    onDismiss={
+                      myRequestsTab === 'open'
+                        ? () => setConfirmDismissId(req.id)
+                        : () => dismiss.mutate(req.id)
+                    }
+                    dismissing={dismiss.isPending && dismiss.variables === req.id}
+                  />
+                ))}
               </div>
-            )
-          })}
-        </div>
-      )}
 
-      <ActivitySection isAdmin={!!currentUser?.isAdmin} />
-
-      <div className="space-y-2">
-        <h2 className="text-sm font-semibold text-text">Your Requests</h2>
-        <div className="flex items-center justify-between gap-2">
-          <Segmented
-            label="Your requests"
-            options={[
-              { value: 'open' as const, label: 'Open Requests' },
-              { value: 'in_library' as const, label: 'Added to Library' },
-            ]}
-            value={myRequestsTab}
-            onChange={selectMyRequestsTab}
-          />
-          {myRequestsTab === 'open' &&
-            ((myRequestsQuery.data?.failedCount ?? 0) > 0 || retryingFailed) && (
-              // Icon + failed count on phones so it stays on the tabs' row
-              // instead of wrapping onto a line of its own; full label from sm up.
-              <Button
-                size="sm"
-                variant="outline"
-                className="shrink-0"
-                onClick={() => retryFailed.mutate()}
-                disabled={retryFailed.isPending || retryingFailed}
-                aria-label={
-                  retryingFailed
-                    ? 'Retrying failed requests'
-                    : `Retry ${myRequestsQuery.data?.failedCount ?? 0} failed`
-                }
-                title={retryingFailed ? 'Retrying failed requests...' : 'Retry failed requests'}
-              >
-                {retryFailed.isPending || retryingFailed ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                    <span className="hidden sm:inline">Retrying...</span>
-                  </>
-                ) : (
-                  <>
-                    <RotateCcw size={14} aria-hidden="true" />
-                    <span className="hidden sm:inline">Retry Failed</span>
-                    <span className="sm:hidden tabular-nums">
-                      Retry {myRequestsQuery.data?.failedCount}
-                    </span>
-                  </>
-                )}
-              </Button>
-            )}
-          {myRequestsTab === 'in_library' && (myRequestsQuery.data?.total ?? 0) > 0 && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="shrink-0 text-reject border-reject/40 hover:bg-reject/10"
-              onClick={() => setShowClearAllConfirm(true)}
-              disabled={clearAll.isPending}
-            >
-              {clearAll.isPending ? <Loader2 size={14} className="animate-spin" /> : 'Clear All'}
-            </Button>
+              <PagerBar
+                page={myRequestsPage}
+                totalPages={myRequestsTotalPages}
+                onPageChange={setMyRequestsPage}
+              />
+            </>
           )}
         </div>
-        {myRequests.length === 0 && (
-          <p className="text-sm text-muted">
-            {myRequestsTab === 'open'
-              ? "You don't have any open requests."
-              : "Nothing you've requested has arrived in your library yet."}
-          </p>
-        )}
-        {myRequests.map((req) => (
-          <RequestRow
-            key={req.id}
-            req={req}
-            admin={!!currentUser?.isAdmin}
-            onRetry={() => retry.mutate(req.id)}
-            retrying={retry.isPending && retry.variables === req.id}
-            onDismiss={
-              myRequestsTab === 'open'
-                ? () => setConfirmDismissId(req.id)
-                : () => dismiss.mutate(req.id)
-            }
-            dismissing={dismiss.isPending && dismiss.variables === req.id}
-          />
-        ))}
       </div>
 
-      <PagerBar
-        page={myRequestsPage}
-        totalPages={myRequestsTotalPages}
-        onPageChange={setMyRequestsPage}
-      />
+      {tab !== 'queue' && (
+        <NowDownloadingBar
+          items={queue?.items ?? []}
+          total={queue?.counts.progress ?? 0}
+          onOpen={() => selectTab('queue')}
+        />
+      )}
 
       {showApproveAllConfirm && (
         <ConfirmDialog
