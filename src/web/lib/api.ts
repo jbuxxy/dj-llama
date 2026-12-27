@@ -1843,6 +1843,8 @@ const send = (method: string, body?: unknown): RequestInit => ({
   method,
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 })
+/** The cover inside one copy's file, for an <img>. */
+export const duplicateCoverUrl = (id: number) => `/api/v1${DUPES}/cover/${id}`
 export const getDuplicates = (opts: {
   kind: DuplicateKind
   q?: string

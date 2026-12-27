@@ -69,6 +69,15 @@ export function libraryDuplicatesRoutes(deps: AppDependencies) {
       return c.json(o.service.job(), 202)
     },
   )
+  router.get(`${base}/cover/:id`, zParam(idParam), async (c) => {
+    const o = await open(c)
+    if (o.refused) return o.refused
+    const cover = await o.service.cover(c.req.valid('param').id)
+    // Ids aren't reused, but a file can be retagged.
+    c.header('Cache-Control', `private, max-age=${cover ? 7 * 86_400 : 3_600}`)
+    if (!cover) return apiError(c, 404, 'No cover in this file')
+    return c.body(new Uint8Array(cover), 200, { 'Content-Type': 'image/jpeg' })
+  })
   router.get(`${base}/job`, async (c) => {
     const o = await open(c)
     return o.refused ?? c.json(o.service.job())

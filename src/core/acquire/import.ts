@@ -263,7 +263,7 @@ function runFfmpeg(args: string[]): Promise<void> {
  * A downloaded file as ffmpeg input, read as a local file only: a "song" that
  * is really a playlist (HLS, concat) can't make ffmpeg open other files or URLs.
  */
-const localInput = (path: string) => ['-protocol_whitelist', 'file', '-i', path]
+export const localInput = (path: string) => ['-protocol_whitelist', 'file', '-i', path]
 
 /** Tag `src` (stream copy, no re-encode) into `dest`, embedding cover art when available. */
 export async function writeTagged(

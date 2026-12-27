@@ -10,6 +10,7 @@ import {
   type DuplicateDecision,
   type DuplicateKind,
   type DuplicateSetView,
+  duplicateCoverUrl,
   emptyDuplicateTrash,
   getDuplicateJob,
   getDuplicates,
@@ -24,6 +25,7 @@ import {
 import { formatRelativeTime } from '../../lib/format-time'
 import { ConfirmDialog } from '../confirm-dialog'
 import { PagerBar } from '../pager-bar'
+import { AlbumCover } from '../requests/album-cover'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -405,28 +407,37 @@ function SetCard({
                   </label>
                 )}
               </div>
-              <div className={removing ? 'opacity-60' : ''}>
-                <p className="text-sm text-text break-words">{c.albumTitle ?? 'Unknown album'}</p>
-                <p className="text-xs text-muted">
-                  {c.onAlbum ? `Album, ${plural(c.folderCount, 'song')}` : 'Single'}
-                  {c.year ? ` · ${c.year}` : ''}
-                </p>
-                <p className="text-xs text-muted">
-                  {[quality(c), length(c.durationMs)].filter(Boolean).join(' · ')}
-                </p>
-                <p
-                  className="text-xs text-muted flex items-start gap-1 mt-1"
-                  title={c.playlists.map((p) => `${p.title} (${p.user})`).join('\n')}
-                >
-                  <ListMusic size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-                  {!playlistsReady
-                    ? 'Checking playlists...'
-                    : c.playlists.length === 0
-                      ? 'Not in a playlist'
-                      : c.playlists.length <= 2
-                        ? c.playlists.map((p) => p.title).join(', ')
-                        : `${c.playlists[0]?.title} and ${c.playlists.length - 1} more`}
-                </p>
+              <div className={`flex gap-3 ${removing ? 'opacity-60' : ''}`}>
+                <AlbumCover url={duplicateCoverUrl(c.id)} large />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-text break-words">
+                    {c.albumTitle ?? 'Unknown album'}
+                  </p>
+                  <p className="text-sm text-text break-words">
+                    {c.onAlbum && c.trackNumber ? `${c.trackNumber}. ` : ''}
+                    {c.title}
+                  </p>
+                  <p className="text-xs text-muted">
+                    {c.onAlbum ? `Album, ${plural(c.folderCount, 'song')}` : 'Single'}
+                    {c.year ? ` · ${c.year}` : ''}
+                  </p>
+                  <p className="text-xs text-muted">
+                    {[quality(c), length(c.durationMs)].filter(Boolean).join(' · ')}
+                  </p>
+                  <p
+                    className="text-xs text-muted flex items-start gap-1 mt-1"
+                    title={c.playlists.map((p) => `${p.title} (${p.user})`).join('\n')}
+                  >
+                    <ListMusic size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    {!playlistsReady
+                      ? 'Checking playlists...'
+                      : c.playlists.length === 0
+                        ? 'Not in a playlist'
+                        : c.playlists.length <= 2
+                          ? c.playlists.map((p) => p.title).join(', ')
+                          : `${c.playlists[0]?.title} and ${c.playlists.length - 1} more`}
+                  </p>
+                </div>
               </div>
               {c.onAlbum && !albumMode && (
                 <button

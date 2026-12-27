@@ -127,6 +127,13 @@ it('removes nothing until the review is confirmed', async () => {
   )
 })
 
+it("shows each copy's cover and song title", async () => {
+  const { container } = show()
+  expect(await screen.findAllByText('2. Song 2')).toHaveLength(2)
+  const covers = [...container.querySelectorAll('img')].map((i) => i.getAttribute('src'))
+  expect(covers).toEqual([1, 2, 3].map((id) => `/api/v1/library/duplicates/cover/${id}`))
+})
+
 it('makes an album the master for its songs', async () => {
   show()
   const buttons = await screen.findAllByRole('button', { name: 'Use this album as master' })

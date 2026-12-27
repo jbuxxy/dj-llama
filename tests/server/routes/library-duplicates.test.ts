@@ -11,6 +11,7 @@ const service = {
   preview: vi.fn(async () => ({ items: [] })),
   resolve: vi.fn(async () => {}),
   job: () => job,
+  cover: vi.fn(async (id: number) => (id === 1 ? Buffer.from('jpeg') : null)),
   ignored: vi.fn(async () => []),
   ignore: vi.fn(async () => {}),
   unignore: vi.fn(async () => true),
@@ -52,6 +53,7 @@ describe('library duplicates routes', () => {
       ['POST', '/preview', good],
       ['POST', '/resolve', good],
       ['GET', '/job'],
+      ['GET', '/cover/1'],
       ['GET', '/ignored'],
       ['POST', '/ignored', { setId }],
       ['DELETE', '/ignored/1'],
@@ -66,6 +68,15 @@ describe('library duplicates routes', () => {
     }
     expect(service.emptyTrash).toHaveBeenCalledTimes(1)
     expect(service.resolve).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves covers for the browser to keep, but not for shared caches', async () => {
+    const res = await call(1, 'GET', '/cover/1')
+    expect(res.headers.get('content-type')).toBe('image/jpeg')
+    expect(res.headers.get('cache-control')).toContain('private')
+    expect(await res.text()).toBe('jpeg')
+    expect((await call(1, 'GET', '/cover/2')).status).toBe(404)
+    expect((await call(1, 'GET', '/cover/x')).status).toBe(400)
   })
 
   it('refuses bad input and explains a refusal', async () => {

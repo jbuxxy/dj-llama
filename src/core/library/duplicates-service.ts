@@ -11,6 +11,7 @@ import {
   cancelUpgradesOf,
   countByFolder,
   deleteTrash,
+  getLibraryTrackPath,
   getTrash,
   hasActiveUpgrade,
   listDuplicateCandidates,
@@ -36,6 +37,7 @@ import {
   warningsFor,
 } from './duplicate-rules'
 import { findDuplicateSets, type LibraryTrackRow } from './duplicates'
+import { embeddedCover } from './embedded-cover'
 
 // Library > Duplicates: review copies of the same song, keep one, and move
 // the rest to a trash folder. For each set, in this order: check the master
@@ -490,6 +492,11 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     preview,
     resolve,
     job: () => job,
+    /** The cover inside one copy's file. */
+    async cover(id: number): Promise<Buffer | null> {
+      const path = await getLibraryTrackPath(deps.db, id)
+      return path?.startsWith(`${await root()}/`) ? embeddedCover(path) : null
+    },
     async ignore(setId: string) {
       const set = (await allSets()).sets.find((s) => s.id === setId)
       if (!set) throw new DuplicatesError('This set changed since the page loaded.')

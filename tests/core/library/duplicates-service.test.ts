@@ -22,6 +22,10 @@ vi.mock('@/core/acquire/import', async (orig) => ({
     (await readFile(path, 'utf8')) === 'audio' ? { ok: true } : { ok: false, reason: 'broken' },
 }))
 
+vi.mock('@/core/library/embedded-cover', () => ({
+  embeddedCover: async (path: string) => Buffer.from(path),
+}))
+
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 
 let db: Database
@@ -202,6 +206,15 @@ describe('duplicates service', () => {
     await expect(s.resolve([{ ...d, setId: '0'.repeat(20) }], false)).rejects.toThrow('changed')
     await expect(s.resolve([{ ...d, removeIds: [d.masterId] }], false)).rejects.toThrow('master')
     expect(s.job().running).toBe(false)
+  })
+
+  it("reads covers only from the library's own files", async () => {
+    const s = service()
+    const { items } = await s.list({ kind: 'leftovers', limit: 50, offset: 0 })
+    expect(String(await s.cover(items[0]!.masterId))).toBe(albumFile())
+    expect(await s.cover(999_999)).toBeNull()
+    const elsewhere = service({ musicRoot: async () => '/somewhere/else' })
+    expect(await elsewhere.cover(items[0]!.masterId)).toBeNull()
   })
 
   it('ignores a set until another copy turns up, or it is undone', async () => {

@@ -26,6 +26,14 @@ export async function listDuplicateCandidates(db: Database, root: string) {
     )
 }
 
+export async function getLibraryTrackPath(db: Database, id: number): Promise<string | null> {
+  const [row] = await db
+    .select({ path: libraryTracks.path })
+    .from(libraryTracks)
+    .where(eq(libraryTracks.id, id))
+  return row?.path ?? null
+}
+
 /** Songs per folder, over the whole library. */
 export async function countByFolder(db: Database): Promise<Map<string, number>> {
   const folder = sql<string>`regexp_replace(${libraryTracks.path}, '/[^/]+$', '')`
