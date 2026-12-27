@@ -8,6 +8,7 @@ import {
   getPlaylistsByUser,
   getPlaylistsDueForGeneration,
   getPlaylistWithTracks,
+  isPlaylistEnabled,
   replacePlaylistTracks,
   updatePlaylist,
 } from '@/db/queries/playlists'
@@ -297,5 +298,15 @@ describe('getPlaylistsDueForGeneration', () => {
 
     const result = await getPlaylistsDueForGeneration(db)
     expect(result).toHaveLength(0)
+  })
+})
+
+describe('isPlaylistEnabled', () => {
+  it('is false when the playlist is turned off or gone', async () => {
+    const dbWith = (rows: unknown[]) =>
+      ({ select: () => ({ from: () => ({ where: async () => rows }) }) }) as unknown as Database
+    expect(await isPlaylistEnabled(dbWith([{ enabled: true }]), 1)).toBe(true)
+    expect(await isPlaylistEnabled(dbWith([{ enabled: false }]), 1)).toBe(false)
+    expect(await isPlaylistEnabled(dbWith([]), 1)).toBe(false)
   })
 })

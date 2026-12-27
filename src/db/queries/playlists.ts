@@ -95,6 +95,15 @@ export async function getEnabledPlaylists(db: Database): Promise<PlaylistRow[]> 
   return db.select().from(playlists).where(eq(playlists.enabled, true))
 }
 
+/** False for a deleted playlist too. */
+export async function isPlaylistEnabled(db: Database, id: number): Promise<boolean> {
+  const [row] = await db
+    .select({ enabled: playlists.enabled })
+    .from(playlists)
+    .where(eq(playlists.id, id))
+  return row?.enabled === true
+}
+
 export type ImportedPlaylistWithOwner = PlaylistRow & { ownerUsername: string }
 
 // Admin oversight view (Playlists page, admin-only section): every OTHER

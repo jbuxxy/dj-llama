@@ -69,6 +69,7 @@ import { PipelineOrchestrator } from './core/pipeline/orchestrator'
 import type { StoreDb } from './core/pipeline/store'
 import { buildTrackTasteProfile } from './core/pipeline/track-taste'
 import { type ExternalTrack, importExternalPlaylistToPlex } from './core/playlists/external-import'
+import { createGenerationQueue, type GenerationRunOptions } from './core/playlists/generation-queue'
 import { generatePlaylist } from './core/playlists/generator'
 import { filterLibraryAlbums } from './core/playlists/library-filter'
 import { strategyPolicy } from './core/playlists/policy'
@@ -158,6 +159,7 @@ import {
   getPlaylistRatingKeys,
   getPlaylistsByUser,
   getPlaylistWithTracks,
+  isPlaylistEnabled,
   type PlaylistRow,
   type PlaylistTrackRow,
   replacePlaylistTracks,
@@ -465,7 +467,7 @@ const downloaderService = createDownloaderService({
   // generated in parallel overload Plex.
   resyncPlaylist: (playlistId) =>
     executePlaylistGeneration(playlistId, undefined, { resync: true }),
-  playlistsBusy: () => downloadHoldDepth > 0,
+  playlistsBusy: () => playlistQueue.holdsDownloads(),
   onSourceAlert: ({ alert, status }) => void notifySourceAlert(alert, status),
 })
 
@@ -489,15 +491,8 @@ const duplicates = createDuplicatesService({
     const conns = await Promise.all((await listUsers(db)).map((u) => getUserConnections(db, u.id)))
     return conns.filter((c) => !c?.plexToken).length
   },
-  exclusive: (fn) => {
-    // The playlist queue: nothing regenerates a playlist while it's edited.
-    const run = playlistGenerationTail.then(fn)
-    playlistGenerationTail = run.then(
-      () => undefined,
-      () => undefined,
-    )
-    return run
-  },
+  // Nothing regenerates a playlist while it's edited.
+  exclusive: (fn) => playlistQueue.exclusive(fn),
   scan: (paths) => downloaderService.scanFiles(paths),
 })
 
@@ -1615,32 +1610,23 @@ async function sweepLiveTracksInPlaylist(playlistId: number): Promise<SweepLiveT
   return result
 }
 
-// Every playlist generation -- Generate button, cron schedule, seasonal tick,
-// library-webhook re-sync -- goes through one server-wide queue, one at a
-// time. Running them concurrently (e.g. tapping Generate on every imported
-// playlist) overloaded Plex: its track search timed out en masse, so tracks
-// that are actually in the library were recorded as missing with
-// reason 'search_error'. A playlist already waiting in the queue isn't queued
-// a second time; the caller just gets the pending run.
-let playlistGenerationTail: Promise<unknown> = Promise.resolve()
-const queuedPlaylistGenerations = new Map<number, Promise<void>>()
-// Runs waiting or in progress, so a newly queued one knows its place in line.
-let playlistQueueDepth = 0
-// Runs that hold new downloads (scheduled and manual ones). Post-import
-// re-syncs don't: they're already paced, and holding during them starved the
-// downloader (each import queued re-syncs, which paused the next import).
-let downloadHoldDepth = 0
+const playlistQueue = createGenerationQueue({
+  generate: (playlistId) => generatePlaylistNow(playlistId),
+  isEnabled: (playlistId) => isPlaylistEnabled(db, playlistId),
+})
 const WEBHOOK_RESYNC_GAP_MS = 30 * 60_000
 
 function executePlaylistGeneration(
   playlistId: number,
   owner?: { userId: number; name: string },
-  opts: { resync?: boolean } = {},
+  opts: GenerationRunOptions = {},
 ): Promise<void> {
-  const pending = queuedPlaylistGenerations.get(playlistId)
-  if (pending) return pending
-  if (owner && !activityTracker.findActive(owner.userId, 'playlist', String(playlistId))) {
-    const ahead = playlistQueueDepth
+  if (
+    owner &&
+    !playlistQueue.isWaiting(playlistId) &&
+    !activityTracker.findActive(owner.userId, 'playlist', String(playlistId))
+  ) {
+    const ahead = playlistQueue.depth()
     activityTracker.start(owner.userId, {
       kind: 'playlist',
       ref: String(playlistId),
@@ -1654,23 +1640,7 @@ function executePlaylistGeneration(
         : { message: 'Starting...' }),
     })
   }
-  playlistQueueDepth++
-  const holds = !opts.resync
-  if (holds) downloadHoldDepth++
-  const run = playlistGenerationTail
-    .then(() => {
-      // Leaves the queue map when it starts, so a Generate tapped mid-run
-      // queues a fresh run after this one instead of being swallowed by it.
-      queuedPlaylistGenerations.delete(playlistId)
-      return generatePlaylistNow(playlistId)
-    })
-    .finally(() => {
-      playlistQueueDepth--
-      if (holds) downloadHoldDepth--
-    })
-  queuedPlaylistGenerations.set(playlistId, run)
-  playlistGenerationTail = run.catch(() => undefined)
-  return run
+  return playlistQueue.run(playlistId, opts)
 }
 
 async function generatePlaylistNow(playlistId: number): Promise<void> {
@@ -2429,7 +2399,8 @@ const appDeps: AppDependencies = {
   playlistDeps: {
     db,
     playlistScheduler,
-    runPlaylistGeneration: (playlistId, owner) => executePlaylistGeneration(playlistId, owner),
+    runPlaylistGeneration: (playlistId, owner) =>
+      executePlaylistGeneration(playlistId, owner, { manual: true }),
     pushPendingReviewPlaylist: (playlistId) => pushPendingReviewPlaylist(playlistId),
     restartPlaylistScheduler,
     generateAiPlaylistPreview: (userId, prompt, size, options) =>
