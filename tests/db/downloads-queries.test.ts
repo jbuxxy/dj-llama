@@ -267,6 +267,20 @@ describe('library tracks', () => {
       await findOwnedTrack(db, { matchKey: 'blur::girls & boys', durationMs: 100_000 }),
     ).toBeNull()
     expect(await findOwnedTrack(db, { matchKey: 'blur::girls & boys' })).not.toBeNull()
+    // Only on that album, whatever its edition is called.
+    const only = (matchKey: string, albumTitle: string) =>
+      findOwnedTrack(db, { matchKey, onAlbum: albumTitle })
+    await upsertLibraryTrack(db, {
+      path: '/m/single.mp3',
+      artistName: 'Blur',
+      albumTitle: 'Country House',
+      title: 'Country House',
+      matchKey: 'blur::country house',
+      qualityTier: 'standard',
+      source: 'scan',
+    })
+    expect(await only('blur::country house', 'The Great Escape')).toBeNull()
+    expect(await only('blur::country house', 'Country House (Deluxe Edition)')).not.toBeNull()
   })
 
   it('upserts by path, counts and deletes', async () => {

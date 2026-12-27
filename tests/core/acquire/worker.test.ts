@@ -754,6 +754,50 @@ describe('downloader import checks', () => {
 const lastPatch = () =>
   (db.updateDownload.mock.calls.at(-1) as unknown[] | undefined)?.[2] as Record<string, unknown>
 
+describe('an album with a song already owned as a single', () => {
+  // The library has "One" as a single, not on the album.
+  const ownedAsSingle = (async (_db: unknown, w: { matchKey: string; onAlbum?: string }) =>
+    w.matchKey.endsWith('::one') && !w.onAlbum ? { id: 9 } : null) as never
+  const run = async (over: Record<string, unknown> = {}, catalog = {}, names = ['One', 'Two']) => {
+    db.findOwnedTrack.mockImplementation(ownedAsSingle)
+    db.enqueueDownload.mockResolvedValue({ row: { id: 2 }, created: true })
+    const dz = source('deezer', [cand('deezer', 'standard', 'dz')])
+    dz.download.mockResolvedValue(names.map((n) => ({ path: `/w/${n}.mp3`, hint: { title: n } })))
+    await downloader([dz]).processOne(
+      row({
+        kind: 'album',
+        title: 'Album',
+        catalog: {
+          albumTracks: names.map((title, i) => ({
+            title,
+            trackNumber: i + 1,
+            durationMs: 180_000,
+          })),
+          ...catalog,
+        },
+        ...over,
+      }),
+    )
+    db.findOwnedTrack.mockReset().mockResolvedValue(null)
+    return (db.upsertLibraryTrack.mock.calls as unknown as [unknown, { title: string }][]).map(
+      (c) => c[1].title,
+    )
+  }
+
+  it('comes complete when the album was requested, and keeps the single', async () => {
+    expect(await run()).toEqual(['One', 'Two'])
+    expect(db.deleteLibraryTrack).not.toHaveBeenCalled()
+  })
+
+  it('still skips it when a playlist only needed one of its songs', async () => {
+    expect(await run({ wantedTrackTitle: 'Two' })).toEqual(['Two'])
+  })
+
+  it('does not fetch a requested single again', async () => {
+    expect(await run({}, { album: { title: 'Album', isSingle: true } }, ['One'])).toEqual([])
+  })
+})
+
 describe('the wrong album under a similar name', () => {
   it('rejects a release whose songs are mostly not on the tracklist', async () => {
     const nzb = source('usenet', [cand('usenet', 'lossless', 'Finding Nemo OST')])

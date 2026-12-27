@@ -132,6 +132,33 @@ type CatalogSnapshot = {
   musicbrainz?: { releaseGroupId: string; artistId?: string }
 }
 
+/**
+ * The album a requested album's songs must already be on to be skipped: a
+ * copy owned as a single (or on another album) doesn't count, so the album
+ * comes complete. Undefined = a copy anywhere will do: songs, singles, and
+ * albums fetched only because a playlist is missing one of their songs.
+ */
+function wholeAlbumTitle(a: {
+  title: string
+  wantedTrackTitle?: string | null
+  album?: CatalogAlbum | null
+  trackCount: number
+}): string | undefined {
+  return a.wantedTrackTitle || a.album?.isSingle || a.trackCount < 2 ? undefined : a.title
+}
+
+const wholeAlbumFor = (row: DownloadRow): string | undefined => {
+  const snap = (row.catalog ?? {}) as CatalogSnapshot
+  return row.kind === 'album' && !snap.song
+    ? wholeAlbumTitle({
+        title: row.title,
+        wantedTrackTitle: row.wantedTrackTitle,
+        album: snap.album,
+        trackCount: snap.albumTracks?.length ?? 0,
+      })
+    : undefined
+}
+
 /** Spotify's playlist art is 300px; the same image id also exists at 640px. */
 export function largerCover(url: string | undefined): string | undefined {
   return url?.replace('/ab67616d00001e02', '/ab67616d0000b273')
@@ -413,12 +440,14 @@ export function createDownloader(deps: DownloaderDeps) {
     albumTitle?: string
   }> {
     const { album, tracks, musicbrainz } = planned
+    const onAlbum = wholeAlbumTitle({ title: album.title, album, trackCount: tracks.length })
     let owned = 0
     for (const t of tracks) {
       const hit = await findOwnedTrack(deps.db, {
         isrc: t.isrc,
         matchKey: matchKeyFor(t.artistName ?? planned.artistName, t.title),
         durationMs: t.durationMs,
+        onAlbum,
       })
       if (hit) owned++
     }
@@ -740,7 +769,12 @@ export function createDownloader(deps: DownloaderDeps) {
       const matchKey = matchKeyFor(meta.artistName, meta.title)
       if (
         !row.replacesPath &&
-        (await findOwnedTrack(deps.db, { isrc, matchKey, durationMs: probed.durationMs }))
+        (await findOwnedTrack(deps.db, {
+          isrc,
+          matchKey,
+          durationMs: probed.durationMs,
+          onAlbum: wholeAlbumFor(row),
+        }))
       ) {
         log(`already own "${meta.artistName} - ${meta.title}", not importing a duplicate`)
         continue
@@ -861,6 +895,7 @@ export function createDownloader(deps: DownloaderDeps) {
         isrc: t.isrc,
         matchKey: matchKeyFor(t.artistName ?? row.artistName, t.title),
         durationMs: t.durationMs,
+        onAlbum: wholeAlbumFor(row),
       })
       if (!hit) return false
     }

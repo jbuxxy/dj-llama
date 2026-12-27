@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
+import { albumTitleKey } from '@/core/catalog/album-title'
 import type { Database } from '@/db'
 import { downloads, followedArtists, libraryTracks, type NewReleaseMode } from '@/db/schema'
 
@@ -204,9 +205,15 @@ const DUPLICATE_DURATION_TOLERANCE_MS = 3_000
  */
 export async function findOwnedTrack(
   db: Database,
-  wanted: { isrc?: string | null; matchKey: string; durationMs?: number | null },
+  wanted: {
+    isrc?: string | null
+    matchKey: string
+    durationMs?: number | null
+    /** Only a copy on this album counts (not a single or another album). */
+    onAlbum?: string
+  },
 ): Promise<LibraryTrackRow | null> {
-  const rows = await db
+  const found = await db
     .select()
     .from(libraryTracks)
     .where(
@@ -215,7 +222,11 @@ export async function findOwnedTrack(
         eq(libraryTracks.matchKey, wanted.matchKey),
       ),
     )
-    .limit(20)
+    .limit(wanted.onAlbum ? 200 : 20)
+  const album = wanted.onAlbum ? albumTitleKey(wanted.onAlbum) : null
+  const rows = album
+    ? found.filter((r) => r.albumTitle && albumTitleKey(r.albumTitle) === album)
+    : found
   if (wanted.isrc) {
     const byIsrc = rows.find((r) => r.isrc === wanted.isrc)
     if (byIsrc) return byIsrc
