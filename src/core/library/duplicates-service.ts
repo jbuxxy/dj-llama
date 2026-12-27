@@ -1,6 +1,6 @@
 import { realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
-import { decodesCleanly, exists, moveFile } from '@/core/acquire/import'
+import { exists, moveFile, playsThrough } from '@/core/acquire/import'
 import { toPlexPath } from '@/core/acquire/plex-folder'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
@@ -350,7 +350,7 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
         throw new DuplicatesError('Two of these copies are the same file on disk.')
       }
     }
-    const decoded = await decodesCleanly(master.path)
+    const decoded = await playsThrough(master.path, master.durationMs)
     if (!decoded.ok) throw new DuplicatesError(`The master doesn't play cleanly: ${decoded.reason}`)
     const paths = removed.map((c) => c.path)
     if (await hasActiveUpgrade(deps.db, [master.path, ...paths])) {

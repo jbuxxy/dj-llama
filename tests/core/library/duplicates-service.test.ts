@@ -18,7 +18,7 @@ import { makeTestDb } from '../../helpers/test-db'
 // The test machine may have no ffmpeg; a file here plays when it says so.
 vi.mock('@/core/acquire/import', async (orig) => ({
   ...(await orig<typeof import('@/core/acquire/import')>()),
-  decodesCleanly: async (path: string) =>
+  playsThrough: async (path: string) =>
     (await readFile(path, 'utf8')) === 'audio' ? { ok: true } : { ok: false, reason: 'broken' },
 }))
 

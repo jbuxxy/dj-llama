@@ -352,6 +352,62 @@ export function decodesCleanly(
   })
 }
 
+const END_SLACK_S = 1.5
+
+/**
+ * Whether a file already in the library plays from start to end. Unlike
+ * decodesCleanly it ignores the last moments, where many older MP3s carry a
+ * few stray bytes that a strict decode calls corrupt, and it fails a file
+ * that stops short of `durationMs`, which can decode without any error.
+ */
+export async function playsThrough(
+  path: string,
+  durationMs: number | null,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const until = (durationMs ?? 0) / 1000 - END_SLACK_S
+  if (until <= 0) return decodesCleanly(path)
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'ffmpeg',
+      [
+        ...['-v', 'error', '-nostdin', '-xerror', ...localInput(path)],
+        ...['-map', '0:a:0', '-t', String(until), '-progress', 'pipe:1', '-f', 'null', '-'],
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+    let progress = ''
+    let stderr = ''
+    proc.stdout.on('data', (d) => {
+      progress = (progress + String(d)).slice(-2_000)
+    })
+    proc.stderr.on('data', (d) => {
+      stderr += String(d)
+    })
+    const timer = setTimeout(() => proc.kill('SIGKILL'), 120_000)
+    proc.on('error', (err) => {
+      clearTimeout(timer)
+      resolve({ ok: false, reason: `could not run ffmpeg: ${errMsg(err)}` })
+    })
+    proc.on('close', (code) => {
+      clearTimeout(timer)
+      if (code !== 0 || stderr.trim()) {
+        // Without the decoder's memory address.
+        const first = stderr
+          .trim()
+          .split('\n')[0]
+          ?.replace(/^\[[^\]]*\]\s*/, '')
+        return resolve({ ok: false, reason: `the audio is damaged (${first || code})` })
+      }
+      const played = Number([...progress.matchAll(/out_time_us=(\d+)/g)].at(-1)?.[1] ?? 0) / 1e6
+      resolve(
+        played >= until - 0.5
+          ? { ok: true }
+          : { ok: false, reason: `it stops after ${Math.round(played)} seconds` },
+      )
+    })
+  })
+}
+
 /** Mean loudness (dB) of a narrow band around `hz`, over a 20 s slice. */
 function bandLevel(path: string, hz: number): Promise<number | null> {
   const bp = `bandpass=f=${hz}:width_type=h:w=800`
