@@ -47,6 +47,7 @@ import {
 } from './quality'
 import { pickRequestedAlbum } from './request-album'
 import {
+  BotCheckError,
   candidateKey,
   cleanWorkRoot,
   createSourceHealth,
@@ -1060,7 +1061,7 @@ export function createDownloader(deps: DownloaderDeps) {
             blocklist.size > 0
               ? `No new candidates (${blocklist.size} already tried); checking again later`
               : 'Not available from any source within the quality range; checking again later',
-          nextAttemptAt: retryAt(row.attempts),
+          nextAttemptAt: retryAfterBotCheck(retryAt(row.attempts)),
         })
         return
       }
@@ -1091,7 +1092,10 @@ export function createDownloader(deps: DownloaderDeps) {
   ): Promise<void> {
     const blocklist = new Set(row.blocklist ?? [])
     let lastError = ''
+    let botCheck = ''
     for (const candidate of candidates) {
+      // Refused a moment ago: its other copies would be too.
+      if (botCheck && health.isSidelined(candidate.source)) continue
       await rm(workDir, { recursive: true, force: true })
       await mkdir(workDir, { recursive: true })
       try {
@@ -1112,6 +1116,7 @@ export function createDownloader(deps: DownloaderDeps) {
             void set(row, { progress: pct })
           }
         })
+        health.recordDownloaded(candidate.source)
         await set(row, { status: 'importing', progress: 100 })
         const placed = await importFiles(row, candidate, files, workDir, range, musicRoot, manual)
         // Remember the art actually embedded, for the Requests/Library pages
@@ -1139,10 +1144,24 @@ export function createDownloader(deps: DownloaderDeps) {
       } catch (err) {
         lastError = errMsg(err)
         log(`candidate failed (${candidate.label}): ${lastError}`)
+        if (err instanceof BotCheckError) {
+          // The copy is fine: pause the source and keep the copy for later.
+          botCheck = lastError
+          health.recordBotCheck(candidate.source, lastError)
+          continue
+        }
         // Never retry this exact peer/file/stream for this download again.
         blocklist.add(candidateKey(candidate))
         await set(row, { blocklist: [...blocklist] })
       }
+    }
+    if (botCheck && !manual) {
+      await set(row, {
+        status: 'failed',
+        error: `${botCheck}; trying again in a few hours`,
+        nextAttemptAt: retryAfterBotCheck(retryAt(row.attempts), true),
+      })
+      return
     }
     await set(row, {
       status: 'failed',
@@ -1157,6 +1176,20 @@ export function createDownloader(deps: DownloaderDeps) {
   function withoutPick(row: DownloadRow): Record<string, unknown> {
     const { manualPick: _pick, ...rest } = (row.catalog ?? {}) as CatalogSnapshot
     return rest
+  }
+
+  /**
+   * When to look again for a song a paused source may have: once the pause is
+   * over, not in a week. `waits`: only that source had it, so sooner is no use.
+   */
+  function retryAfterBotCheck(planned: Date, waits = false): Date {
+    const ends = Object.values(health.snapshot())
+      .filter((s) => s.botCheck && s.sidelinedUntil)
+      .map((s) => Date.parse(s.sidelinedUntil as string))
+      .filter((t) => t > Date.now())
+    if (ends.length === 0) return planned
+    const end = Math.max(...ends)
+    return waits || planned.getTime() > end ? new Date(end) : planned
   }
 
   function retryAt(attempts: number): Date {

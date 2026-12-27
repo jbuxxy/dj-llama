@@ -68,8 +68,8 @@ export const SOURCE_NAMES: Record<SourceId, string> = {
 export type SourceAlert = {
   source: SourceId
   name: string
-  /** 'login': a person has to fix credentials. 'unreachable': down or not answering. */
-  kind: 'login' | 'unreachable'
+  /** 'login': a person has to fix credentials. 'unreachable': down or not answering. 'bot_check': refusing downloads for now. */
+  kind: 'login' | 'unreachable' | 'bot_check'
   message: string
   since?: string
   retryAt?: string
@@ -501,7 +501,7 @@ export function createDownloaderService(deps: {
       out.push({
         source: id,
         name: SOURCE_NAMES[id],
-        kind: h.needsAttention ? 'login' : 'unreachable',
+        kind: h.botCheck ? 'bot_check' : h.needsAttention ? 'login' : 'unreachable',
         message: h.lastError ?? 'Not responding',
         since: h.since,
         retryAt: h.sidelinedUntil,
@@ -523,6 +523,9 @@ export function createDownloaderService(deps: {
     }
     for (const [id, a] of alerting) {
       if (ids.has(id)) continue
+      // The pause is over, but nothing has downloaded yet: not a recovery, and
+      // being refused again isn't news.
+      if (sourceHealth.snapshot()[id]?.botCheck) continue
       alerting.delete(id)
       // Gone because it was switched off or unconfigured isn't a recovery.
       const active = (await enabledSources()).some((src) => src.id === id)

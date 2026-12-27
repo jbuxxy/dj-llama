@@ -48,7 +48,22 @@ export function candidateKey(c: SourceCandidate): string {
 const SIDELINE_AFTER_FAILURES = 3
 const SIDELINE_MS = 30 * MIN
 const AUTH_SIDELINE_MS = 6 * HOUR
+const BOT_CHECK_SIDELINE_MS = 6 * HOUR
+/** A connection test can fail because this machine is busy, so one alone isn't an outage. */
+const CONCLUSIVE_FAILED_CHECKS = 2
 const AUTH_ERROR = /ARL is invalid|expired|unauthori[sz]ed|HTTP 401|HTTP 403|login/i
+
+/**
+ * The source refused a download until someone proves they're human. Nothing is
+ * wrong with the song, and asking again right away only makes it worse: the
+ * source is left alone for a few hours and the same copy is tried again.
+ */
+export class BotCheckError extends Error {
+  constructor(sourceName: string) {
+    super(`${sourceName} is asking for a bot check`)
+    this.name = 'BotCheckError'
+  }
+}
 
 export type SourceHealthState = {
   ok: boolean
@@ -61,6 +76,10 @@ export type SourceHealthState = {
   since?: string
   /** Last periodic connection check, pass or fail. */
   lastCheckedAt?: string
+  /** Connection checks failed in a row. */
+  failedChecks?: number
+  /** Refusing downloads with a bot check; only a finished download clears it. */
+  botCheck?: boolean
 }
 
 /**
@@ -81,20 +100,48 @@ export function createSourceHealth(now: () => number = Date.now) {
       return !!s.sidelinedUntil && Date.parse(s.sidelinedUntil) > now()
     },
     recordSuccess(id: SourceId) {
-      state.set(id, { ok: true, consecutiveFailures: 0, lastCheckedAt: get(id).lastCheckedAt })
+      const { lastCheckedAt, failedChecks, ...prev } = get(id)
+      // Searching works fine during a bot check; downloading is what's refused.
+      if (prev.botCheck) return
+      state.set(id, { ok: true, consecutiveFailures: 0, lastCheckedAt, failedChecks })
+    },
+    /** A download came through, so a bot check is over. */
+    recordDownloaded(id: SourceId) {
+      if (get(id).botCheck) state.delete(id)
+    },
+    /** Leaves the source alone for a few hours. */
+    recordBotCheck(id: SourceId, error: string) {
+      const prev = get(id)
+      const at = new Date(now()).toISOString()
+      state.set(id, {
+        ok: false,
+        botCheck: true,
+        consecutiveFailures: prev.consecutiveFailures + 1,
+        lastError: error,
+        since: prev.botCheck ? (prev.since ?? at) : at,
+        lastCheckedAt: prev.lastCheckedAt,
+        sidelinedUntil: new Date(now() + BOT_CHECK_SIDELINE_MS).toISOString(),
+      })
     },
     /**
-     * `checked`: the failure came from a direct connection test, which is
-     * conclusive on its own -- sideline straight away rather than after three.
+     * `checked`: the failure came from a direct connection test. The second in
+     * a row is conclusive -- sideline then, rather than after three searches.
      */
     recordFailure(id: SourceId, error: string, opts: { checked?: boolean } = {}) {
       const prev = get(id)
+      // Already paused. Once the pause is over, a different failure counts as usual.
+      if (prev.botCheck && Date.parse(prev.sidelinedUntil ?? '') > now()) return
       const failures = prev.consecutiveFailures + 1
+      const failedChecks = (prev.failedChecks ?? 0) + (opts.checked ? 1 : 0)
       const auth = AUTH_ERROR.test(error)
-      const sideline = auth || opts.checked || failures >= SIDELINE_AFTER_FAILURES
+      const sideline =
+        auth ||
+        (opts.checked && failedChecks >= CONCLUSIVE_FAILED_CHECKS) ||
+        failures >= SIDELINE_AFTER_FAILURES
       state.set(id, {
         ok: false,
         consecutiveFailures: failures,
+        failedChecks,
         lastError: error,
         needsAttention: auth || prev.needsAttention,
         since:
@@ -109,11 +156,11 @@ export function createSourceHealth(now: () => number = Date.now) {
     },
     /** A periodic connection test passed: clear any failure state. */
     recordCheckPassed(id: SourceId) {
-      state.set(id, {
-        ok: true,
-        consecutiveFailures: 0,
-        lastCheckedAt: new Date(now()).toISOString(),
-      })
+      const lastCheckedAt = new Date(now()).toISOString()
+      const prev = get(id)
+      // The test only searches, which a bot check doesn't stop.
+      if (prev.botCheck) state.set(id, { ...prev, lastCheckedAt })
+      else state.set(id, { ok: true, consecutiveFailures: 0, lastCheckedAt })
     },
     /** Clear a sideline early, e.g. after an admin pastes a new ARL. */
     reset(id?: SourceId) {

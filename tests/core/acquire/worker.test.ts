@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { BotCheckError } from '@/core/acquire/resilience'
 
 const db = vi.hoisted(() => ({
   enqueueDownload: vi.fn(),
@@ -297,6 +298,35 @@ describe('automatic failure handling', () => {
     const yt = source('youtube', [c1, c2])
     await downloader([yt]).processOne(row({ blocklist: ['youtube:A'] }))
     expect(yt.download.mock.calls[0]?.[0].label).toBe('new')
+  })
+
+  it('a bot check pauses the source and keeps the copy for when the pause ends', async () => {
+    const yt = source('youtube', [
+      cand('youtube', 'standard', 'one'),
+      cand('youtube', 'standard', 'two'),
+    ])
+    yt.download.mockRejectedValue(new BotCheckError('YouTube'))
+    const d = downloader([yt])
+    db.updateDownload.mockClear()
+    await d.processOne(row({ attempts: 9 }))
+    expect(yt.download).toHaveBeenCalledTimes(1)
+    const patches = db.updateDownload.mock.calls.map((c) => (c as unknown[])[2]) as Array<
+      Record<string, unknown>
+    >
+    expect(patches.some((p) => 'blocklist' in p)).toBe(false)
+    expect(patches.at(-1)).toMatchObject({
+      status: 'failed',
+      error: 'YouTube is asking for a bot check; trying again in a few hours',
+    })
+    const inHours = (p?: Record<string, unknown>) =>
+      Math.round((Number(p?.nextAttemptAt) - Date.now()) / 3_600_000)
+    expect(inHours(patches.at(-1))).toBe(6)
+    // Another song during the pause is looked for again when it ends, not in a week.
+    await d.processOne(row({ attempts: 9 }))
+    expect(yt.download).toHaveBeenCalledTimes(1)
+    const last = (db.updateDownload.mock.calls.at(-1) as unknown[])[2] as Record<string, unknown>
+    expect(last.status).toBe('not_found')
+    expect(inHours(last)).toBe(6)
   })
 
   it('queues the rest of an incomplete album as singles', async () => {

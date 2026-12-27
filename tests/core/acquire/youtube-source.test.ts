@@ -45,6 +45,14 @@ vi.mock('node:child_process', () => ({
 }))
 
 const { createYoutubeSource } = await import('@/core/acquire/sources/youtube')
+const { BotCheckError } = await import('@/core/acquire/resilience')
+
+const video = (videoId: string) => ({
+  source: 'youtube' as const,
+  tier: 'standard' as const,
+  label: '',
+  ref: { videos: [{ videoId, title: 'x', artists: ['A'] }] },
+})
 
 let dir: string
 beforeEach(async () => {
@@ -75,7 +83,7 @@ describe('YouTube source search', () => {
         song({ videoId: 'other', title: 'Beetlebum' }),
       ],
     })
-    const src = createYoutubeSource()
+    const src = createYoutubeSource({ gapMs: 0 })
     const [hit] = await src.search({
       kind: 'track',
       artistName: 'Blur',
@@ -91,7 +99,7 @@ describe('YouTube source search', () => {
   it('finds nothing when no song matches', async () => {
     h.bridge.mockReturnValue({ songs: [song({ artists: ['Oasis'] })] })
     expect(
-      await createYoutubeSource().search({
+      await createYoutubeSource({ gapMs: 0 }).search({
         kind: 'track',
         artistName: 'Blur',
         title: 'Song 2',
@@ -110,7 +118,7 @@ describe('YouTube source search', () => {
     h.bridge.mockImplementation((args) =>
       args[1] === 'Various Pirates' ? { songs: [paulFrees] } : { songs: [] },
     )
-    const [hit] = await createYoutubeSource().search({
+    const [hit] = await createYoutubeSource({ gapMs: 0 }).search({
       kind: 'track',
       artistName: 'George Bruns',
       title: 'Various Pirates',
@@ -131,7 +139,7 @@ describe('YouTube source search', () => {
         : { songs: [] },
     )
     expect(
-      await createYoutubeSource().search({
+      await createYoutubeSource({ gapMs: 0 }).search({
         kind: 'track',
         artistName: 'George Bruns',
         title: 'Various Pirates',
@@ -156,7 +164,7 @@ describe('YouTube source search', () => {
             ],
           },
     )
-    const [hit] = await createYoutubeSource().search({
+    const [hit] = await createYoutubeSource({ gapMs: 0 }).search({
       kind: 'album',
       artistName: 'Blur',
       title: 'Blur',
@@ -166,7 +174,7 @@ describe('YouTube source search', () => {
 
     // A wanted song the album doesn't have: no match.
     expect(
-      await createYoutubeSource().search({
+      await createYoutubeSource({ gapMs: 0 }).search({
         kind: 'album',
         artistName: 'Blur',
         title: 'Blur',
@@ -177,7 +185,7 @@ describe('YouTube source search', () => {
 
   it('finds no album when the search or its tracks come up empty', async () => {
     h.bridge.mockReturnValueOnce({ albums: [{ browseId: 'x', title: 'Other', artists: ['Blur'] }] })
-    const src = createYoutubeSource()
+    const src = createYoutubeSource({ gapMs: 0 })
     expect(await src.search({ kind: 'album', artistName: 'Blur', title: 'Blur' } as never)).toEqual(
       [],
     )
@@ -193,7 +201,7 @@ describe('YouTube source search', () => {
 
   it('reports bridge errors from its JSON stderr, and bad JSON', async () => {
     h.bridgeError = { stderr: '{"error":"quota exceeded"}' }
-    const src = createYoutubeSource()
+    const src = createYoutubeSource({ gapMs: 0 })
     await expect(
       src.search({ kind: 'track', artistName: 'A', title: 'quota' } as never),
     ).rejects.toThrow('YouTube Music: quota exceeded')
@@ -215,7 +223,7 @@ describe('YouTube source download', () => {
       tracks: [song({ trackNumber: 2 })],
     })
     const progress: number[] = []
-    const files = await createYoutubeSource().download(
+    const files = await createYoutubeSource({ gapMs: 0 }).download(
       {
         source: 'youtube',
         tier: 'standard',
@@ -250,22 +258,50 @@ describe('YouTube source download', () => {
       ref: { videos: [{ videoId: 'v1', title: 'x', artists: ['A'] }] },
     }
     h.ytdlp.mockReturnValue({ code: 1, stderr: 'line\nERROR: Video unavailable', write: false })
-    await expect(createYoutubeSource().download(candidate, dir)).rejects.toThrow(
+    await expect(createYoutubeSource({ gapMs: 0 }).download(candidate, dir)).rejects.toThrow(
       'yt-dlp failed (1): ERROR: Video unavailable',
     )
     h.ytdlp.mockReturnValue({ code: 0, write: false })
-    await expect(createYoutubeSource().download(candidate, dir)).rejects.toThrow(/no file/)
+    await expect(createYoutubeSource({ gapMs: 0 }).download(candidate, dir)).rejects.toThrow(
+      /no file/,
+    )
+  })
+
+  it('tells a bot check apart from a bad video', async () => {
+    h.ytdlp.mockReturnValue({
+      code: 1,
+      stderr: 'ERROR: [youtube] v1: Sign in to confirm you’re not a bot. Use --cookies\n',
+      write: false,
+    })
+    const err = await createYoutubeSource({ gapMs: 0 })
+      .download(video('v1'), dir)
+      .catch((e) => e)
+    expect(err).toBeInstanceOf(BotCheckError)
+    expect(err.message).toBe('YouTube is asking for a bot check')
+  })
+
+  it('downloads one at a time with a pause between, even for two requests', async () => {
+    const at: number[] = []
+    h.ytdlp.mockImplementation(() => {
+      at.push(Date.now())
+      return { code: 0 }
+    })
+    const yt = createYoutubeSource({ gapMs: 60 })
+    await Promise.all([yt.download(video('v1'), dir), yt.download(video('v2'), dir)])
+    expect((at[1] as number) - (at[0] as number)).toBeGreaterThanOrEqual(55)
   })
 })
 
 describe('YouTube source connection test', () => {
   it('checks yt-dlp and a search', async () => {
     h.bridge.mockReturnValue({ songs: [] })
-    expect(await createYoutubeSource().testConnection()).toEqual({
+    expect(await createYoutubeSource({ gapMs: 0 }).testConnection()).toEqual({
       success: true,
       message: 'yt-dlp yt-dlp 2026.11.01; YouTube Music search OK',
     })
     h.bridgeError = { stderr: 'boom' }
-    expect(await createYoutubeSource().testConnection()).toMatchObject({ success: false })
+    expect(await createYoutubeSource({ gapMs: 0 }).testConnection()).toMatchObject({
+      success: false,
+    })
   })
 })

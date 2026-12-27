@@ -7,6 +7,7 @@ import { cachedCatalog } from '@/core/catalog/cache'
 import { artistCreditMatches, foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
 import { stripFeaturing } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
+import { BotCheckError } from '../resilience'
 import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
 
 // YouTube source, replacing the lidatube container: YouTube Music search via
@@ -21,7 +22,15 @@ const BRIDGE = process.env.YOUTUBE_MUSIC_BRIDGE_SCRIPT ?? '/app/youtube_music_br
 const YTDLP = process.env.YTDLP_PATH ?? 'yt-dlp'
 const DURATION_TOLERANCE_S = 3
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000
+// Long enough for a busy machine: starting yt-dlp takes over 10 s under load.
+const VERSION_TIMEOUT_MS = 60_000
 const queue = new PQueue({ concurrency: 2 })
+// One download at a time with a pause after each, whichever songs or albums
+// they are for, so a long album doesn't hammer YouTube.
+const downloads = new PQueue({ concurrency: 1 })
+const DOWNLOAD_GAP_MS = 10_000
+let nextDownloadAt = 0
+const BOT_CHECK = /not a bot/i
 
 export type BridgeSong = {
   videoId: string
@@ -113,7 +122,8 @@ export function songOnAlbum(
 const officialFirst = (a: BridgeSong, b: BridgeSong) =>
   Number(b.videoType === 'MUSIC_VIDEO_TYPE_ATV') - Number(a.videoType === 'MUSIC_VIDEO_TYPE_ATV')
 
-export function createYoutubeSource(): AcquireSource {
+export function createYoutubeSource(opts: { gapMs?: number } = {}): AcquireSource {
+  const gapMs = opts.gapMs ?? DOWNLOAD_GAP_MS
   function query(...parts: string[]) {
     // Punctuation is stripped: YouTube treats "-word" as an exclusion
     // operator, so "Cypher A -RAPSTAR 2026-" hid the very song searched for.
@@ -125,7 +135,19 @@ export function createYoutubeSource(): AcquireSource {
       .trim()
   }
 
-  async function downloadVideo(videoId: string, dest: string): Promise<string> {
+  function downloadVideo(videoId: string, dest: string): Promise<string> {
+    return downloads.add(async () => {
+      const wait = nextDownloadAt - Date.now()
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+      try {
+        return await downloadVideoNow(videoId, dest)
+      } finally {
+        nextDownloadAt = Date.now() + gapMs
+      }
+    }) as Promise<string>
+  }
+
+  async function downloadVideoNow(videoId: string, dest: string): Promise<string> {
     const outTemplate = `${dest}.%(ext)s`
     await new Promise<void>((resolve, reject) => {
       const proc = spawn(
@@ -158,6 +180,7 @@ export function createYoutubeSource(): AcquireSource {
       proc.on('close', (code) => {
         clearTimeout(timer)
         if (code === 0) resolve()
+        else if (BOT_CHECK.test(stderr)) reject(new BotCheckError('YouTube'))
         else reject(new Error(`yt-dlp failed (${code}): ${stderr.trim().split('\n').pop() ?? ''}`))
       })
     })
@@ -447,7 +470,7 @@ export function createYoutubeSource(): AcquireSource {
     async testConnection() {
       try {
         const version = await new Promise<string>((resolve, reject) =>
-          execFile(YTDLP, ['--version'], { timeout: 15_000 }, (err, out) =>
+          execFile(YTDLP, ['--version'], { timeout: VERSION_TIMEOUT_MS }, (err, out) =>
             err ? reject(err) : resolve(out.trim()),
           ),
         )

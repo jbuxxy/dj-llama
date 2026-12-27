@@ -16,6 +16,9 @@ function headline(a: SourceAlert): string {
       ? `${a.name} can’t log in — its ARL token has probably expired.`
       : `${a.name} is refusing access — check its login or API key.`
   }
+  if (a.kind === 'bot_check') {
+    return `${a.name} is asking for a bot check, so its downloads are paused${a.retryAt ? ` — trying again ${formatRelativeTime(a.retryAt)}` : ''}.`
+  }
   return `${a.name} isn’t responding.`
 }
 
@@ -66,7 +69,7 @@ export function SourceAlertBanner({ isAdmin }: { isAdmin: boolean }) {
                 {a.since && (
                   <span className="text-muted">Since {formatRelativeTime(a.since)}.</span>
                 )}
-                {readableProblem(a.message) && (
+                {a.kind !== 'bot_check' && readableProblem(a.message) && (
                   <span className="block text-xs text-muted break-words">
                     {readableProblem(a.message)}
                   </span>

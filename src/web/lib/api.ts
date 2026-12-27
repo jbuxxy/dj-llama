@@ -1682,7 +1682,7 @@ export const testDownloaderSources = () =>
 export type SourceAlert = {
   source: string
   name: string
-  kind: 'login' | 'unreachable'
+  kind: 'login' | 'unreachable' | 'bot_check'
   message: string
   since?: string
   retryAt?: string
@@ -1727,6 +1727,7 @@ export type SourceHealthInfo = {
   lastError?: string
   sidelinedUntil?: string
   needsAttention?: boolean
+  botCheck?: boolean
 }
 export type ActivityResponse = {
   items: ActivityItem[]

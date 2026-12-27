@@ -2,6 +2,7 @@
 /* biome-ignore-all lint/style/noNonNullAssertion: captured in a mock factory */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RESYNC_SETTLE_MS, SCAN_BATCH_MS } from '@/core/acquire/plex-pacing'
+import type { SourceHealth } from '@/core/acquire/resilience'
 import type { Database } from '@/db'
 import { followArtist, listFollowedArtists, upsertLibraryTrack } from '@/db/queries/downloads'
 import { updateSettings } from '@/db/queries/settings'
@@ -190,6 +191,33 @@ describe('downloader settings', () => {
 })
 
 describe('Plex folder', () => {
+  it('says once that YouTube wants a bot check, and that it works only after a download', async () => {
+    await updateSettings(db, { youtubeEnabled: true } as never)
+    for (const t of Object.values(h.sourceTests))
+      t.mockResolvedValue({ success: true, message: '' })
+    const alerts = vi.fn()
+    const s = createDownloaderService({
+      db,
+      resyncPlaylist: resync,
+      playlistsBusy: () => false,
+      onSourceAlert: alerts,
+    })
+    const health = h.workerDeps!.sourceHealth as unknown as SourceHealth
+    health.recordBotCheck('youtube', 'YouTube is asking for a bot check')
+    await s.checkSources()
+    await s.checkSources()
+    expect(alerts).toHaveBeenCalledTimes(1)
+    expect(alerts).toHaveBeenCalledWith({
+      alert: expect.objectContaining({ source: 'youtube', kind: 'bot_check' }),
+      status: 'down',
+    })
+    health.recordDownloaded('youtube')
+    await s.checkSources()
+    expect(alerts).toHaveBeenCalledTimes(2)
+    expect(alerts).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'recovered' }))
+    await s.stop()
+  })
+
   it('says what is missing before Plex is connected', async () => {
     expect(await svc.plexFolder()).toMatchObject({
       plexPath: null,

@@ -68,13 +68,35 @@ describe('source alerts', () => {
     expect(isSourceProblem(h.snapshot().soulseek as never, 0)).toBe(false)
   })
 
-  it('a failed connection test alerts straight away and records since', () => {
+  it('a second failed connection test in a row alerts, and records since', () => {
     const h = createSourceHealth(() => 1_000)
+    h.recordFailure('soulseek', 'ECONNREFUSED', { checked: true })
+    expect(isSourceProblem(h.snapshot().soulseek as never, 1_000)).toBe(false)
+    h.recordCheckPassed('soulseek')
+    h.recordFailure('soulseek', 'ECONNREFUSED', { checked: true })
+    expect(isSourceProblem(h.snapshot().soulseek as never, 1_000)).toBe(false)
+    h.recordSuccess('soulseek')
     h.recordFailure('soulseek', 'ECONNREFUSED', { checked: true })
     const s = h.snapshot().soulseek
     expect(s && isSourceProblem(s, 1_000)).toBe(true)
     expect(s?.since).toBe(new Date(1_000).toISOString())
     expect(s?.lastCheckedAt).toBe(new Date(1_000).toISOString())
+  })
+
+  it('a bot check pauses the source until a download works, whatever else passes', () => {
+    let t = 0
+    const h = createSourceHealth(() => t)
+    h.recordBotCheck('youtube', 'YouTube is asking for a bot check')
+    h.recordCheckPassed('youtube')
+    h.recordSuccess('youtube')
+    expect(h.isSidelined('youtube')).toBe(true)
+    expect(isSourceProblem(h.snapshot().youtube as never, t)).toBe(true)
+    t = 6 * 3_600_000 + 1
+    expect(h.isSidelined('youtube')).toBe(false)
+    h.recordSuccess('youtube')
+    expect(h.snapshot().youtube?.botCheck).toBe(true)
+    h.recordDownloaded('youtube')
+    expect(h.snapshot().youtube).toBeUndefined()
   })
 
   it('a bad login needs attention', () => {

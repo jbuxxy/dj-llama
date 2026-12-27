@@ -829,7 +829,9 @@ async function notifySourceAlert(alert: SourceAlert, status: 'down' | 'recovered
       ? `${alert.name} is working again.`
       : alert.kind === 'login'
         ? `${alert.name} can't log in (${alert.message}). Downloads skip it until it's fixed in Settings > Downloader.`
-        : `${alert.name} isn't responding (${alert.message}). Downloads use the other sources meanwhile.`
+        : alert.kind === 'bot_check'
+          ? `${alert.name} is asking for a bot check, so its downloads are paused for a few hours. The other sources are used meanwhile.`
+          : `${alert.name} isn't responding (${alert.message}). Downloads use the other sources meanwhile.`
   void dispatch(channels, 'source_problem', {
     event: 'source_problem',
     source: alert.source,
