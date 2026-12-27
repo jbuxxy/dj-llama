@@ -1,3 +1,4 @@
+import { normalize } from '@/core/targets/playlist-match'
 import type { CatalogAlbum, CatalogTrack } from './types'
 
 // Which album did this recording *originally* come out on? Fed every
@@ -5,7 +6,9 @@ import type { CatalogAlbum, CatalogTrack } from './types'
 // searchTrack), it picks the one a person would call "the album":
 //
 // 1. Never a DJ mix, karaoke, or live album.
-// 2. A real artist album/EP beats a single, and both beat a compilation --
+// 2. A real artist album/EP beats a soundtrack, which beats a single, and
+//    all beat a compilation. A soundtrack the song itself names ("The Raven I
+//    (From The Hunger Games)") counts as its real album --
 //    but a compilation still wins when it's all there is, because
 //    soundtracks are flagged as compilations and are often the genuine
 //    original source (confirmed live 2026-12: GTA VI: The Album, Top Gun).
@@ -28,10 +31,33 @@ export type AlbumTier = 0 | 1 | 2 // 0 = album/EP, 1 = single, 2 = compilation
 const ARTIST_COMPILATION =
   /\b(greatest hits|best of|the very best|essential|anthology|the collection|hits collection|gold|definitive|retrospective|singles collection)\b/i
 
+const SOUNDTRACK =
+  /\b(soundtrack|motion picture|original score|cast recording|music from|songs from|from the (film|movie|series|musical))\b/i
+const isSingle = (a: CatalogAlbum) => !!a.isSingle || SINGLE_SUFFIX.test(a.title)
+const isSoundtrack = (a: CatalogAlbum) =>
+  !isSingle(a) &&
+  (!!a.isSoundtrack || (SOUNDTRACK.test(a.title) && !ARTIST_COMPILATION.test(a.title)))
+
 export function albumTier(album: CatalogAlbum): AlbumTier {
+  if (isSoundtrack(album)) return 0
   if (album.isCompilation || ARTIST_COMPILATION.test(album.title)) return 2
   if (album.isSingle || SINGLE_SUFFIX.test(album.title)) return 1
   return 0
+}
+
+/** Order of preference: tiers, with a various-artists soundtrack just behind real albums. */
+const rank = (a: CatalogAlbum) =>
+  a.isCompilation && !a.isSoundtrack && isSoundtrack(a) ? 0.5 : albumTier(a)
+
+/** Films and shows a song says it is from: "Song (From The Hunger Games)". */
+function namedSources(versions: CatalogTrack[]): string[] {
+  const names = new Set<string>()
+  for (const t of versions.flatMap((v) => [v.title, v.album?.title ?? ''])) {
+    const from = t.match(/[([]from\s+([^)\]]+)[)\]]/i)?.[1]
+    const name = from && normalize(from.replace(/["“”']/g, '').replace(/\s+soundtrack$/i, ''))
+    if (name && name.length >= 4) names.add(name)
+  }
+  return [...names]
 }
 
 function dateKey(album: CatalogAlbum): string {
@@ -42,7 +68,7 @@ function dateKey(album: CatalogAlbum): string {
 }
 
 function compare(a: CatalogAlbum, b: CatalogAlbum): number {
-  const tier = albumTier(a) - albumTier(b)
+  const tier = rank(a) - rank(b)
   if (tier !== 0) return tier
   const date = dateKey(a).localeCompare(dateKey(b))
   if (date !== 0) return date
@@ -59,9 +85,15 @@ function compare(a: CatalogAlbum, b: CatalogAlbum): number {
  */
 export function pickOriginalAlbum(versions: CatalogTrack[]): CatalogAlbum | null {
   const albums = new Map<string, CatalogAlbum>()
+  const sources = namedSources(versions)
   for (const v of versions) {
     if (!v.album || EXCLUDED.test(v.album.title) || EXCLUDED.test(v.title)) continue
-    albums.set(`${v.album.provider}:${v.album.id}`, v.album)
+    const title = ` ${normalize(v.album.title)} `
+    const own = !isSingle(v.album) && sources.some((s) => title.includes(` ${s} `))
+    albums.set(
+      `${v.album.provider}:${v.album.id}`,
+      own ? { ...v.album, isSoundtrack: true } : v.album,
+    )
   }
   return [...albums.values()].sort(compare)[0] ?? null
 }

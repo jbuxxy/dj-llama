@@ -115,9 +115,11 @@ type CatalogSnapshot = {
   }
   /** Artwork the source playlist gave (Spotify, etc.), used when nothing better is known. */
   playlistCoverUrl?: string
+  /** A song missing from this album: a copy elsewhere doesn't fill the gap. */
+  fillsAlbum?: string
   /** An upgrade: the tier of the copy it replaces (anything not better is rejected). */
   upgradeFromTier?: QualityTier
-  /** An upgrade: how the replaced file was tagged, so the new copy keeps its identity. */
+  /** How to file the song whatever its source says: an upgrade keeps the old tags, an album's missing song its place. */
   library?: {
     albumArtist?: string
     albumTitle?: string
@@ -135,8 +137,9 @@ type CatalogSnapshot = {
 /**
  * The album a requested album's songs must already be on to be skipped: a
  * copy owned as a single (or on another album) doesn't count, so the album
- * comes complete. Undefined = a copy anywhere will do: songs, singles, and
- * albums fetched only because a playlist is missing one of their songs.
+ * comes complete, whether the album was requested or found through one of its
+ * songs. Undefined = a copy anywhere will do: songs, singles, and hits
+ * collections fetched only because nothing else has the song.
  */
 function wholeAlbumTitle(a: {
   title: string
@@ -144,12 +147,15 @@ function wholeAlbumTitle(a: {
   album?: CatalogAlbum | null
   trackCount: number
 }): string | undefined {
-  return a.wantedTrackTitle || a.album?.isSingle || a.trackCount < 2 ? undefined : a.title
+  if (a.album?.isSingle || a.trackCount < 2) return undefined
+  if (a.wantedTrackTitle && (!a.album || albumTier(a.album) !== 0)) return undefined
+  return a.title
 }
 
 const wholeAlbumFor = (row: DownloadRow): string | undefined => {
   const snap = (row.catalog ?? {}) as CatalogSnapshot
-  return row.kind === 'album' && !snap.song
+  if (row.kind === 'track') return snap.fillsAlbum
+  return row.kind === 'album'
     ? wholeAlbumTitle({
         title: row.title,
         wantedTrackTitle: row.wantedTrackTitle,
@@ -292,6 +298,8 @@ export function createDownloader(deps: DownloaderDeps) {
       releaseDate?: string
       parentId?: number | null
       playlistCoverUrl?: string
+      fillsAlbum?: string
+      library?: CatalogSnapshot['library']
     },
   ) {
     const { row, created } = await enqueueDownload(deps.db, {
@@ -308,6 +316,8 @@ export function createDownloader(deps: DownloaderDeps) {
         album: ctx.album ?? null,
         song,
         playlistCoverUrl: ctx.playlistCoverUrl,
+        fillsAlbum: ctx.fillsAlbum,
+        library: ctx.library,
       } as Record<string, unknown>,
       playlistId: ctx.playlistId,
       requestId: ctx.requestId,
@@ -843,12 +853,14 @@ export function createDownloader(deps: DownloaderDeps) {
     const snap = (row.catalog ?? {}) as CatalogSnapshot
     if (row.kind !== 'album' || !snap.albumTracks?.length) return 0
     const artist = snap.song?.artistName ?? row.artistName
+    const fillsAlbum = wholeAlbumFor(row)
     let queued = 0
     for (const t of snap.albumTracks) {
       const owned = await findOwnedTrack(deps.db, {
         isrc: t.isrc,
         matchKey: matchKeyFor(t.artistName ?? artist, t.title),
         durationMs: t.durationMs,
+        onAlbum: fillsAlbum,
       })
       if (owned) continue
       const isWanted = !!row.wantedTrackTitle && titleMatches(t.title, row.wantedTrackTitle)
@@ -868,6 +880,14 @@ export function createDownloader(deps: DownloaderDeps) {
           requestId: isWanted ? row.requestId : null,
           releaseDate: snap.album?.releaseDate,
           parentId: row.id,
+          fillsAlbum,
+          library: fillsAlbum
+            ? {
+                albumTitle: plainAlbumTitle(fillsAlbum),
+                trackNumber: t.trackNumber,
+                discNumber: t.discNumber,
+              }
+            : undefined,
         },
       )
       if (res.outcome === 'queued') queued++
@@ -886,6 +906,7 @@ export function createDownloader(deps: DownloaderDeps) {
         isrc: row.isrc,
         matchKey: matchKeyFor(row.artistName, row.title),
         durationMs: row.durationMs,
+        onAlbum: wholeAlbumFor(row),
       }))
     }
     const tracks = ((row.catalog ?? {}) as CatalogSnapshot).albumTracks

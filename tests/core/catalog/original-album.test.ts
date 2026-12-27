@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { pickOriginalAlbum } from '@/core/catalog/original-album'
+import { albumTier, pickOriginalAlbum } from '@/core/catalog/original-album'
 import type { CatalogAlbum, CatalogTrack } from '@/core/catalog/types'
 
 // Fixtures mirror real Apple Music answers captured 2026-12-01.
@@ -85,6 +85,38 @@ describe('pickOriginalAlbum', () => {
       v('Different Species', { title: 'KIARI', releaseDate: '2025-08-22' }),
     ])
     expect(pick?.title).toBe('KIARI')
+  })
+
+  it('a soundtrack beats the single, named by the song or by its own title', () => {
+    const single = {
+      title: 'The Raven I (From The Hunger Games: Sunrise on the Reaping) - Single',
+      releaseDate: '2026-10-01',
+      isSingle: true,
+    }
+    const film = {
+      title: 'The Hunger Games: Sunrise on the Reaping - The Album',
+      releaseDate: '2026-11-13',
+      isCompilation: true,
+    }
+    const hits = { title: 'Film Hits 2026', releaseDate: '2026-10-02', isCompilation: true }
+    const named = pickOriginalAlbum([
+      v('The Raven I (From The Hunger Games: Sunrise on the Reaping)', single),
+      v('The Raven I', film),
+      v('The Raven I', hits),
+    ])
+    expect(named?.title).toBe(film.title)
+    expect(named && albumTier(named)).toBe(0)
+    const ost = { title: 'Top Gun (Original Motion Picture Soundtrack)', isCompilation: true }
+    expect(pickOriginalAlbum([v('Song', { title: 'Song - Single' }), v('Song', ost)])?.title).toBe(
+      ost.title,
+    )
+    expect(
+      pickOriginalAlbum([v('Song', ost), v('Song', { title: 'Debut', releaseDate: '1999' })])
+        ?.title,
+    ).toBe('Debut')
+    expect(pickOriginalAlbum([v('Song', { title: 'Song - Single' }), v('Song', hits)])?.title).toBe(
+      'Song - Single',
+    )
   })
 
   it('falls back to the single when that is all there is', () => {

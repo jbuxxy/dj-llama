@@ -789,8 +789,51 @@ describe('an album with a song already owned as a single', () => {
     expect(db.deleteLibraryTrack).not.toHaveBeenCalled()
   })
 
-  it('still skips it when a playlist only needed one of its songs', async () => {
-    expect(await run({ wantedTrackTitle: 'Two' })).toEqual(['Two'])
+  it('comes complete when a playlist or song request led to it', async () => {
+    const album = { provider: 'apple', id: 'a', title: 'Album', artistName: 'Artist' }
+    const song = { artistName: 'Artist', title: 'Two' }
+    expect(await run({ wantedTrackTitle: 'Two' }, { album, song })).toEqual(['One', 'Two'])
+  })
+
+  it('still skips it on a hits collection fetched for one song', async () => {
+    const album = { provider: 'apple', id: 'a', title: 'Greatest Hits', artistName: 'Artist' }
+    expect(await run({ wantedTrackTitle: 'Two' }, { album })).toEqual(['Two'])
+  })
+
+  it('queues a song it could not get for its place on the album, single or not', async () => {
+    db.enqueueDownload.mockClear()
+    db.findOwnedTrack.mockImplementation(ownedAsSingle)
+    db.enqueueDownload.mockResolvedValue({ row: { id: 2 }, created: true })
+    const dz = source('deezer', [cand('deezer', 'standard', 'dz')])
+    dz.download.mockResolvedValue([{ path: '/w/2.mp3', hint: { title: 'Two' } }])
+    const albumTracks = ['One', 'Two'].map((title, i) => ({ title, trackNumber: i + 1 }))
+    await downloader([dz]).processOne(
+      row({ kind: 'album', title: 'Album', catalog: { albumTracks } }),
+    )
+    const queued = (db.enqueueDownload.mock.calls as unknown as [unknown, never][]).map((c) => c[1])
+    expect(queued).toContainEqual(
+      expect.objectContaining({
+        title: 'One',
+        catalog: expect.objectContaining({
+          fillsAlbum: 'Album',
+          library: { albumTitle: 'Album', trackNumber: 1, discNumber: undefined },
+        }),
+      }),
+    )
+    // And that song is not waved off because the single is owned.
+    db.upsertLibraryTrack.mockClear()
+    dz.download.mockResolvedValue([{ path: '/w/1.mp3', hint: { title: 'One', trackNumber: 9 } }])
+    await downloader([dz]).processOne(
+      row({
+        title: 'One',
+        catalog: { fillsAlbum: 'Album', library: { albumTitle: 'Album', trackNumber: 1 } },
+      }),
+    )
+    expect(db.upsertLibraryTrack).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ title: 'One', albumTitle: 'Album', trackNumber: 1 }),
+    )
+    db.findOwnedTrack.mockReset().mockResolvedValue(null)
   })
 
   it('does not fetch a requested single again', async () => {

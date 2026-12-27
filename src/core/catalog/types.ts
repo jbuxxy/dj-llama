@@ -16,6 +16,8 @@ export type CatalogAlbum = {
   upc?: string
   isCompilation?: boolean
   isSingle?: boolean
+  /** The soundtrack of the film or show the song names: "(From ...)". */
+  isSoundtrack?: boolean
   trackCount?: number
   coverUrl?: string
 }
