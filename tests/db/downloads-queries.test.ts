@@ -419,6 +419,36 @@ describe('the queue', () => {
   })
 })
 
+describe('a copy chosen by hand', () => {
+  it('is listed and claimed ahead of older downloads', async () => {
+    await db.delete(schema.downloads)
+    const row = (title: string, minute: number, catalog: Record<string, unknown> | null) => ({
+      kind: 'album',
+      title,
+      artistName: 'Pick',
+      requestedByUserId: member,
+      createdAt: new Date(2026, 0, 1, 0, minute),
+      catalog,
+    })
+    await db
+      .insert(schema.downloads)
+      .values([
+        row('oldest', 1, null),
+        row('older', 2, {}),
+        row('linked', 3, { manualPick: { source: 'deezer' } }),
+      ])
+    const items = await listActivity(db, {
+      bucket: 'progress',
+      userId: member,
+      limit: 10,
+      offset: 0,
+    })
+    expect(items.map((i) => i.title)).toEqual(['linked', 'oldest', 'older'])
+    expect((await claimNextDownload(db))?.title).toBe('linked')
+    expect((await claimNextDownload(db))?.title).toBe('oldest')
+  })
+})
+
 describe('artist requests and follows', () => {
   it('knows when another open request covers the same artist', async () => {
     const [r] = await db

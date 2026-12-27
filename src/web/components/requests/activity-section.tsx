@@ -305,8 +305,18 @@ export function describe(item: ActivityItem): { headline: string; details: strin
     details.push(`Tried ${item.attempts} times so far.`)
 
   switch (item.status) {
-    case 'queued':
-      return { headline: 'Waiting for a free download slot', details }
+    case 'queued': {
+      const pick = (item.catalog as { manualPick?: { source: string; viaLink?: boolean } } | null)
+        ?.manualPick
+      if (!pick) return { headline: 'Waiting for a free download slot', details }
+      const from = SOURCE_NAMES[pick.source] ?? pick.source
+      return {
+        headline: pick.viaLink
+          ? `Up next from your ${from} link`
+          : `Up next: the ${from} copy you picked`,
+        details,
+      }
+    }
     case 'searching':
       return { headline: 'Looking for the best copy', details }
     case 'downloading':

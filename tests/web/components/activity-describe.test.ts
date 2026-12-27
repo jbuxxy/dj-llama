@@ -33,6 +33,14 @@ const item = (over: Partial<ActivityItem>): ActivityItem =>
   }) as ActivityItem
 
 group('activity descriptions', () => {
+  it('says a pasted link or picked copy is up next', () => {
+    const queued = (viaLink?: boolean) =>
+      describe(item({ catalog: { manualPick: { source: 'deezer', viaLink } } })).headline
+    expect(queued(true)).toBe('Up next from your Deezer link')
+    expect(queued()).toBe('Up next: the Deezer copy you picked')
+    expect(describe(item({})).headline).toBe('Waiting for a free download slot')
+  })
+
   it('explains imports in plain words', () => {
     expect(
       describe(

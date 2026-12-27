@@ -216,10 +216,12 @@ export function downloadsRoutes(deps: AppDependencies) {
     if (found.error) return found.error
     let pick: unknown
     try {
-      pick = await deps.downloaderService.manual.fromLink(
+      const linked = await deps.downloaderService.manual.fromLink(
         c.req.valid('json').url,
         found.row.kind as 'track' | 'album',
       )
+      // So the queue can say it's their link, not a search result they picked.
+      pick = { ...linked, viaLink: true }
     } catch (err) {
       return apiError(c, 400, err instanceof Error ? err.message : 'Could not use that link')
     }

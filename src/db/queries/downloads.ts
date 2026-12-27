@@ -115,6 +115,7 @@ export async function enqueueDownload(
 }
 
 /**
+ * What a person chose by hand (a pasted link, a manual search result) goes first.
  * Atomically claims the next runnable download (queued, or a not_found/failed
  * one whose retry time has come) and marks it searching. SKIP LOCKED keeps
  * concurrent workers from ever claiming the same row.
@@ -127,7 +128,7 @@ export async function claimNextDownload(db: Database): Promise<DownloadRow | nul
       WHERE status = 'queued'
          OR (status IN ('not_found', 'failed')
              AND next_attempt_at IS NOT NULL AND next_attempt_at <= now())
-      ORDER BY (status = 'queued') DESC, created_at
+      ORDER BY (status = 'queued') DESC, coalesce(catalog ? 'manualPick', false) DESC, created_at
       FOR UPDATE SKIP LOCKED
       LIMIT 1
     )
@@ -284,7 +285,7 @@ export type ActivityRow = DownloadRow & {
 // on every progress tick. The other buckets are newest first.
 const QUEUE_ORDER_SQL = sql`
   CASE d.status WHEN 'importing' THEN 0 WHEN 'downloading' THEN 1 WHEN 'searching' THEN 2 ELSE 3 END,
-  d.created_at, d.id`
+  (d.status = 'queued' AND coalesce(d.catalog ? 'manualPick', false)) DESC, d.created_at, d.id`
 
 export async function listActivity(
   db: Database,

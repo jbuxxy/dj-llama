@@ -319,7 +319,7 @@ describe('manual search API', () => {
       url: 'https://youtu.be/dQw4w9WgXcQ',
     })
     expect(ok.status).toBe(204)
-    expect((await getDownload(db, id))?.catalog).toHaveProperty('manualPick')
+    expect((await getDownload(db, id))?.catalog).toHaveProperty('manualPick.viaLink', true)
 
     await updateDownload(db, id, { status: 'not_found' })
     const bad = await call(admin, 'POST', `/api/v1/downloads/${id}/link`, {
