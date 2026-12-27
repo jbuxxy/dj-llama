@@ -1,8 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { findIncompleteAlbums, type LibraryAlbumSong, numberGaps } from '@/core/library/incomplete'
+import {
+  findIncompleteAlbums,
+  isSingleRelease,
+  type LibraryAlbumSong,
+  numberGaps,
+} from '@/core/library/incomplete'
 
 const song = (path: string, title: string, over: Partial<LibraryAlbumSong> = {}) => ({
+  id: 7,
   path,
   title,
   artistName: 'Blur',
@@ -12,6 +18,7 @@ const song = (path: string, title: string, over: Partial<LibraryAlbumSong> = {})
   trackNumber: null,
   discNumber: null,
   durationMs: 180_000,
+  releaseType: null,
   ...over,
 })
 const n = (trackNumber: number, discNumber?: number) =>
@@ -63,7 +70,46 @@ describe('findIncompleteAlbums', () => {
       expect.objectContaining({ key: 'f:/m/VA/Mix', artistName: 'Various Artists', total: null }),
     ])
   })
+  it('leaves out singles, and points at a song for the cover', () => {
+    const gap = (dir: string, album: string, titles: string[], releaseType: string | null = null) =>
+      titles.map((t, i) =>
+        song(`/m/${dir}/${i}.mp3`, t, { trackNumber: i * 2 + 1, albumTitle: album, releaseType }),
+      )
+    const out = findIncompleteAlbums(
+      [
+        ...gap('s', 'Anywhere', ['Anywhere (without rap)', 'Anywhere (with rap)']),
+        ...gap('a', 'Labour of Love', ['Red Red Wine', 'Red Red Wine (12" Mix)']),
+      ],
+      [],
+    )
+    expect(out).toMatchObject([{ title: 'Labour of Love', coverSongId: 7 }])
+    const cd: ReturnType<typeof fetched> = fetched(1, ['A', 'Lazy Eye'], 'Lazy Eye')
+    const owned = [song('/m/l/1.mp3', 'A', { albumTitle: 'Lazy Eye' })]
+    expect(findIncompleteAlbums(owned, [cd])).toEqual([])
+  })
   it('leaves out albums with nothing in the library', () => {
     expect(findIncompleteAlbums([], [fetched(1, ['A', 'B'])])).toEqual([])
+  })
+})
+
+describe('isSingleRelease', () => {
+  const is = (title: string, songTitles: string[], size: number, type: string | null = null) =>
+    isSingleRelease({ title, songTitles, size, releaseTypes: [type] })
+
+  it('knows a single by its tag, or by being named after its own song', () => {
+    expect(is('Cold Colder Coldest', ['Why', 'Cold'], 3, 'single')).toBe(true)
+    expect(is('Are You Jimmy Ray!', ['Are You Jimmy Ray?'], 3)).toBe(true)
+    expect(is('Maria', ['Maria', 'Maria (Remix)', 'Screaming Skin'], 5)).toBe(true)
+    expect(is("I'm Into You (remixes)", ["I'm Into You (Dub)", "I'm Into You (Club)"], 12)).toBe(
+      true,
+    )
+    expect(is("All My Life/Tell Me It's Real", ['All My Life', "Tell Me It's Real"], 4)).toBe(true)
+  })
+  it('keeps albums and EPs, even small, mistagged or named after a song', () => {
+    expect(is('Tourist', ['Tourist', 'Tourist (Live)'], 5, 'ep')).toBe(false)
+    expect(is('Trash', ['Trash', 'Poison'], 12)).toBe(false)
+    expect(is('Mistagged', ['A', 'B', 'C'], 14, 'single')).toBe(false)
+    expect(is('iTunes Session', ['A', 'B', 'C'], 6)).toBe(false)
+    expect(is('Common People EP', ['Common People'], 6)).toBe(false)
   })
 })

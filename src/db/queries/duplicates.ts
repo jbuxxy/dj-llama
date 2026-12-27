@@ -1,3 +1,4 @@
+import { dirname } from 'node:path'
 import { and, desc, eq, inArray, like, lte, notInArray, sql } from 'drizzle-orm'
 import type { Database } from '@/db'
 import {
@@ -26,12 +27,27 @@ export async function listDuplicateCandidates(db: Database, root: string) {
     )
 }
 
-export async function getLibraryTrackPath(db: Database, id: number): Promise<string | null> {
-  const [row] = await db
-    .select({ path: libraryTracks.path })
+/** A song's file, then others of the same album in its folder. */
+export async function listCoverPaths(db: Database, id: number): Promise<string[]> {
+  const [own] = await db
+    .select({ path: libraryTracks.path, album: libraryTracks.albumTitle })
     .from(libraryTracks)
     .where(eq(libraryTracks.id, id))
-  return row?.path ?? null
+  if (!own) return []
+  if (!own.album) return [own.path]
+  const folder = dirname(own.path)
+  const rows = await db
+    .select({ path: libraryTracks.path })
+    .from(libraryTracks)
+    .where(
+      and(
+        sql`starts_with(${libraryTracks.path}, ${`${folder}/`})`,
+        eq(libraryTracks.albumTitle, own.album),
+      ),
+    )
+    .orderBy(libraryTracks.path)
+  const others = rows.map((r) => r.path).filter((p) => p !== own.path && dirname(p) === folder)
+  return [own.path, ...others]
 }
 
 /** Songs per folder, over the whole library. */

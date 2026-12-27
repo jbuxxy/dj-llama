@@ -79,6 +79,7 @@ beforeEach(() => {
               title: 'Parklife',
               artistName: 'Blur',
               coverUrl: null,
+              coverSongId: 5,
               have: 1,
               total: 2,
               missing: [{ disc: 1, track: 2, title: 'Badhead' }],
@@ -160,8 +161,11 @@ it('hides the tab from everyone else', async () => {
 })
 
 it('lists incomplete albums and fetches the rest on request', async () => {
-  show('incomplete')
+  const { container } = show('incomplete')
   expect(await screen.findByText('Missing: 2. Badhead')).toBeTruthy()
+  expect(container.querySelector('img')?.getAttribute('src')).toBe(
+    '/api/v1/library/duplicates/cover/5',
+  )
   expect(posts).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: 'Get missing songs for Parklife' }))
   await waitFor(() => expect(posts[0]?.body).toEqual({ key: 'd:1' }))

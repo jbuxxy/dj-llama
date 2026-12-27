@@ -7,6 +7,7 @@ import { ACTIVE } from './downloads'
 export const listLibrarySongs = (db: Database, root: string) =>
   db
     .select({
+      id: libraryTracks.id,
       path: libraryTracks.path,
       title: libraryTracks.title,
       artistName: libraryTracks.artistName,
@@ -16,6 +17,7 @@ export const listLibrarySongs = (db: Database, root: string) =>
       trackNumber: libraryTracks.trackNumber,
       discNumber: libraryTracks.discNumber,
       durationMs: libraryTracks.durationMs,
+      releaseType: libraryTracks.releaseType,
     })
     .from(libraryTracks)
     .where(like(libraryTracks.path, `${root}/%`))

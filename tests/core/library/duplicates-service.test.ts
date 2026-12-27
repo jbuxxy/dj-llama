@@ -23,7 +23,7 @@ vi.mock('@/core/acquire/import', async (orig) => ({
 }))
 
 vi.mock('@/core/library/embedded-cover', () => ({
-  embeddedCover: async (path: string) => Buffer.from(path),
+  embeddedCover: async (path: string) => (path.endsWith('no-art.mp3') ? null : Buffer.from(path)),
 }))
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
@@ -215,6 +215,16 @@ describe('duplicates service', () => {
     expect(await s.cover(999_999)).toBeNull()
     const elsewhere = service({ musicRoot: async () => '/somewhere/else' })
     expect(await elsewhere.cover(items[0]!.masterId)).toBeNull()
+  })
+
+  it('borrows the cover of another song on the album when its own file has none', async () => {
+    await add('Blur/Blur/00 no-art.mp3', 'Bare', 'Blur')
+    await add('Blur/Mixed/a no-art.mp3', 'Loose', 'Loose')
+    await add('Blur/Mixed/b.mp3', 'Other', 'Another album')
+    const rows = await db.select().from(schema.libraryTracks)
+    const id = (title: string) => rows.find((r) => r.title === title)!.id
+    expect(String(await service().cover(id('Bare')))).toBe(join(root, 'Blur/Blur/01.mp3'))
+    expect(await service().cover(id('Loose'))).toBeNull()
   })
 
   it('ignores a set until another copy turns up, or it is undone', async () => {

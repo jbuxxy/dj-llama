@@ -11,9 +11,9 @@ import {
   cancelUpgradesOf,
   countByFolder,
   deleteTrash,
-  getLibraryTrackPath,
   getTrash,
   hasActiveUpgrade,
+  listCoverPaths,
   listDuplicateCandidates,
   listExpiredTrash,
   listIgnores,
@@ -93,6 +93,9 @@ type PlaylistIndex = {
   accounts: AccountPlaylists[]
   unreadable: Array<{ name: string; error: string }>
 }
+
+/** Files to look in for a cover: some albums have none at all. */
+const COVER_TRIES = 4
 
 export class DuplicatesError extends Error {}
 
@@ -492,10 +495,15 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     preview,
     resolve,
     job: () => job,
-    /** The cover inside one copy's file. */
+    /** The cover inside one copy's file, or a neighbour's on the same album. */
     async cover(id: number): Promise<Buffer | null> {
-      const path = await getLibraryTrackPath(deps.db, id)
-      return path?.startsWith(`${await root()}/`) ? embeddedCover(path) : null
+      const music = `${await root()}/`
+      const paths = (await listCoverPaths(deps.db, id)).filter((p) => p.startsWith(music))
+      for (const path of paths.slice(0, COVER_TRIES)) {
+        const cover = await embeddedCover(path)
+        if (cover) return cover
+      }
+      return null
     },
     async ignore(setId: string) {
       const set = (await allSets()).sets.find((s) => s.id === setId)

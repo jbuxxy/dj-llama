@@ -2,12 +2,14 @@ import { basename, dirname } from 'node:path'
 import { albumTitleKey } from '@/core/catalog/album-title'
 import { durationTolerance, titleMatches } from '@/core/catalog/match'
 import type { CatalogAlbum, CatalogTrack } from '@/core/catalog/types'
+import { normalize, stripTrailingParenthetical } from '@/core/targets/playlist-match'
 
 // Albums in the library with songs missing. Two ways to know: the tracklist
 // of an album DJ Llama fetched (exact, with names), or a gap in a folder's
 // track numbers (songs missing off the end can't be seen that way).
 
 export type LibraryAlbumSong = {
+  id: number
   path: string
   title: string
   artistName: string
@@ -17,6 +19,8 @@ export type LibraryAlbumSong = {
   trackNumber: number | null
   discNumber: number | null
   durationMs: number | null
+  /** The file's own tag: album / single / ep / ... */
+  releaseType: string | null
 }
 export type FetchedAlbum = {
   downloadId: number
@@ -31,6 +35,8 @@ export type IncompleteAlbum = {
   title: string
   artistName: string
   coverUrl: string | null
+  /** A song of it in the library, whose file may hold the cover. */
+  coverSongId: number | null
   have: number
   /** Null when only a gap in the numbers shows songs are missing. */
   total: number | null
@@ -43,6 +49,40 @@ const isSame = (s: LibraryAlbumSong, t: FetchedAlbum['tracks'][number]) =>
     (s.durationMs == null ||
       t.durationMs == null ||
       Math.abs(s.durationMs - t.durationMs) <= durationTolerance(t.durationMs)))
+
+/** Words only: "Are You Jimmy Ray!" is "Are You Jimmy Ray?". */
+const words = (t: string) =>
+  normalize(t)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+/** One song under all its mixes: "Anywhere (with rap)" is "Anywhere". */
+const bare = (title: string) =>
+  words(stripTrailingParenthetical(title.replace(/\s+[-–—]\s+.*$/, '') || title))
+
+const SINGLE_MAX = 6
+
+/**
+ * A single, with whatever mixes and B-sides it came with, rather than an
+ * album. Tags settle it when there are any; whole albums do turn up tagged as
+ * singles, so not for a long one. Otherwise it's a release named after its
+ * own song, holding little besides that song.
+ */
+export function isSingleRelease(r: {
+  title: string
+  songTitles: string[]
+  /** Songs on it, as far as known. */
+  size: number
+  releaseTypes: Array<string | null>
+}): boolean {
+  const types = new Set(r.releaseTypes.flatMap((t) => (t ? [t.toLowerCase()] : [])))
+  if (types.has('album') || types.has('ep') || /\bEP$/i.test(r.title)) return false
+  if (/\s-\s*single$/i.test(r.title)) return true
+  if (types.has('single') && r.size <= SINGLE_MAX) return true
+  const songs = new Set(r.songTitles.map(bare).filter(Boolean))
+  const name = ` ${words(r.title)} `
+  if (![...songs].some((s) => name.includes(` ${s} `))) return false
+  return songs.size === 1 || (songs.size === 2 && r.size <= SINGLE_MAX)
+}
 
 /** Track numbers skipped in one folder. */
 export function numberGaps(songs: LibraryAlbumSong[]): Array<{ disc: number; track: number }> {
@@ -105,11 +145,21 @@ export function findIncompleteAlbums(
     const own = dirs.flatMap((d) => folders.get(d) ?? [])
     const missing = f.tracks.filter((t) => !own.some((s) => isSame(s, t)))
     if (missing.length === 0) continue
+    const single =
+      f.album?.isSingle ||
+      isSingleRelease({
+        title: f.title,
+        songTitles: f.tracks.map((t) => t.title),
+        size: f.tracks.length,
+        releaseTypes: own.map((s) => s.releaseType),
+      })
+    if (single) continue
     out.push({
       key: `d:${f.downloadId}`,
       title: f.title,
       artistName: f.artistName,
       coverUrl: f.album?.coverUrl ?? null,
+      coverSongId: own[0]?.id ?? null,
       have: f.tracks.length - missing.length,
       total: f.tracks.length,
       missing: missing.map((t) => ({
@@ -124,12 +174,20 @@ export function findIncompleteAlbums(
     const gaps = numberGaps(list)
     if (gaps.length === 0) continue
     const first = list[0] as LibraryAlbumSong
+    const single = isSingleRelease({
+      title: first.albumTitle ?? basename(dir),
+      songTitles: list.map((s) => s.title),
+      size: list.length + gaps.length,
+      releaseTypes: list.map((s) => s.releaseType),
+    })
+    if (single) continue
     const oneArtist = list.every((s) => s.artistName === first.artistName)
     out.push({
       key: `f:${dir}`,
       title: first.albumTitle ?? basename(dir),
       artistName: first.albumArtist ?? (oneArtist ? first.artistName : 'Various Artists'),
       coverUrl: null,
+      coverSongId: first.id,
       have: list.length,
       total: null,
       missing: gaps.map((g) => ({ ...g, title: null })),

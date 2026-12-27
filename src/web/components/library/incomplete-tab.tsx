@@ -4,8 +4,14 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { errMsg } from '@/core/validation'
 import { useDebouncedValue } from '../../hooks/use-debounced-value'
-import { fetchIncompleteAlbum, getIncompleteAlbums, type IncompleteAlbumView } from '../../lib/api'
+import {
+  duplicateCoverUrl,
+  fetchIncompleteAlbum,
+  getIncompleteAlbums,
+  type IncompleteAlbumView,
+} from '../../lib/api'
 import { PagerBar } from '../pager-bar'
+import { AlbumCover } from '../requests/album-cover'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Skeleton } from '../ui/skeleton'
@@ -81,7 +87,14 @@ export function IncompleteTab() {
           <ul className="divide-y divide-border">
             {data.items.map((a) => (
               <li key={a.key} className="flex items-start justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
+                <AlbumCover
+                  url={
+                    a.coverUrl ??
+                    (a.coverSongId == null ? undefined : duplicateCoverUrl(a.coverSongId))
+                  }
+                  medium
+                />
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-text break-words">{a.title}</p>
                   <p className="text-xs text-muted">
                     {a.artistName} ·{' '}
