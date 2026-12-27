@@ -1,12 +1,16 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Disc3, Music, Search } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ArtistThumb } from '../components/artist-thumb'
+import { DuplicatesTab } from '../components/library/duplicates-tab'
+import { IncompleteTab } from '../components/library/incomplete-tab'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { Segmented } from '../components/ui/segmented'
 import { Skeleton } from '../components/ui/skeleton'
 import { useDebouncedValue } from '../hooks/use-debounced-value'
+import { useMe } from '../hooks/use-me'
 import {
   getLibraryArtists,
   getLibraryRecent,
@@ -29,23 +33,62 @@ const TIER_STYLE: Record<string, { label: string; className: string }> = {
   unknown: { label: 'Unknown', className: 'bg-border' },
 }
 
+type Tab = 'music' | 'duplicates' | 'incomplete'
+const TAB_HINT: Record<Tab, string> = {
+  music: 'Everything you own, and what was added lately.',
+  duplicates: 'Songs you have more than once. Pick the copy to keep.',
+  incomplete: 'Albums with songs missing.',
+}
+
 export function LibraryPage() {
+  const { admin } = useMe()
+  const [params, setParams] = useSearchParams()
+  const wanted = params.get('tab')
+  const tab: Tab = admin && (wanted === 'duplicates' || wanted === 'incomplete') ? wanted : 'music'
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 py-6 space-y-8">
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-2xl font-display tracking-wide text-text mb-1">Library</h1>
+          <p className="text-sm text-muted">{TAB_HINT[tab]}</p>
+        </div>
+        {admin && (
+          <Segmented<Tab>
+            label="Library section"
+            value={tab}
+            onChange={(t) => setParams(t === 'music' ? {} : { tab: t })}
+            options={[
+              { value: 'music', label: 'Music' },
+              { value: 'duplicates', label: 'Duplicates' },
+              { value: 'incomplete', label: 'Incomplete' },
+            ]}
+          />
+        )}
+      </div>
+      {tab === 'duplicates' ? (
+        <DuplicatesTab />
+      ) : tab === 'incomplete' ? (
+        <IncompleteTab />
+      ) : (
+        <MusicTab />
+      )}
+    </div>
+  )
+}
+
+function MusicTab() {
   const summary = useQuery({ queryKey: ['library-summary'], queryFn: getLibrarySummary })
   const recent = useQuery({ queryKey: ['library-recent'], queryFn: () => getLibraryRecent(18) })
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-8">
-      <div>
-        <h1 className="text-2xl font-display tracking-wide text-text mb-1">Library</h1>
-        <p className="text-sm text-muted">Everything you own, and what was added lately.</p>
-      </div>
-
+    <>
       <SummaryStrip data={summary.data} loading={summary.isLoading} />
 
       {(recent.data?.length ?? 0) > 0 && <RecentlyAdded items={recent.data ?? []} />}
 
       <ArtistBrowser />
-    </div>
+    </>
   )
 }
 

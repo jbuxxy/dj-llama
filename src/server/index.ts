@@ -38,6 +38,8 @@ import { identifyRoutes } from './routes/identify'
 import { jobRoutes } from './routes/jobs'
 import { libraryRoutes } from './routes/library'
 import { libraryBrowseRoutes } from './routes/library-browse'
+import { libraryDuplicatesRoutes } from './routes/library-duplicates'
+import { libraryIncompleteRoutes } from './routes/library-incomplete'
 import { listeningRoutes } from './routes/listening'
 import { mediaRoutes } from './routes/media'
 import { migrateRoutes } from './routes/migrate'
@@ -324,6 +326,8 @@ export function createApp(deps: AppDependencies) {
   app.route('/', downloadsRoutes(deps))
   app.route('/', migrateRoutes(deps))
   app.route('/', libraryBrowseRoutes(deps))
+  app.route('/', libraryDuplicatesRoutes(deps))
+  app.route('/', libraryIncompleteRoutes(deps))
   app.route('/', listeningRoutes(deps))
   app.route('/', genreRoutes(deps))
   app.route('/', userRoutes(deps))

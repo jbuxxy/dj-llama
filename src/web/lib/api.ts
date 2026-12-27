@@ -1,3 +1,5 @@
+import type { DuplicateCopy, DuplicateSet, SetWarnings } from '@/core/library/duplicate-rules'
+import type { IncompleteAlbum } from '@/core/library/incomplete'
 import type { GenreInfo } from '../../core/genre/types'
 import type { NotificationChannel } from '../../core/notifications/types'
 
@@ -1743,6 +1745,101 @@ export const getLibraryArtists = (opts: {
 }
 export const getLibraryRecent = (limit = 18) =>
   fetchApi<RecentAddition[]>(`/library/browse/recent?limit=${limit}`)
+
+// Library > Incomplete
+export type IncompleteAlbumView = IncompleteAlbum & { downloading: boolean }
+export const getIncompleteAlbums = (opts: { q?: string; limit: number; offset: number }) => {
+  const p = new URLSearchParams({ limit: String(opts.limit), offset: String(opts.offset) })
+  if (opts.q) p.set('q', opts.q)
+  return fetchApi<{ items: IncompleteAlbumView[]; total: number }>(`/library/incomplete?${p}`)
+}
+export const fetchIncompleteAlbum = (key: string) =>
+  fetchApi<{ outcome: 'owned' | 'queued' | 'already-queued' | 'unknown' }>(
+    '/library/incomplete/fetch',
+    { method: 'POST', body: JSON.stringify({ key }) },
+  )
+
+// Library > Duplicates
+export type DuplicateCopyView = DuplicateCopy & {
+  playlists: Array<{ user: string; title: string }>
+}
+export type DuplicateSetView = Omit<DuplicateSet, 'copies'> & { copies: DuplicateCopyView[] }
+export type DuplicateKind = 'leftovers' | 'albums'
+export type DuplicateList = {
+  items: DuplicateSetView[]
+  total: number
+  counts: { leftovers: number; albums: number; ignored: number }
+  playlistsReady: boolean
+}
+export type DuplicateDecision = { setId: string; masterId: number; removeIds: number[] }
+export type DuplicatePreview = {
+  items: Array<
+    SetWarnings & { setId: string; title: string; master: DuplicateCopy; removed: DuplicateCopy[] }
+  >
+  playlists: Array<{ user: string; title: string; songs: number }>
+  unreadable: Array<{ name: string; error: string }>
+  unlinkedUsers: number
+}
+export type DuplicateJob = {
+  running: boolean
+  total: number
+  results: Array<{ setId: string; title: string; ok: boolean; removed: number; error?: string }>
+  error?: string
+}
+export type IgnoredDuplicate = {
+  id: number
+  title: string
+  artistName: string
+  paths: string[]
+  createdAt: string
+}
+export type TrashedSong = {
+  id: number
+  title: string
+  artistName: string
+  albumTitle: string | null
+  qualityTier: string | null
+  sizeBytes: number | null
+  trashedAt: string
+  purgeAt: string
+}
+const DUPES = '/library/duplicates'
+const send = (method: string, body?: unknown): RequestInit => ({
+  method,
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+})
+export const getDuplicates = (opts: {
+  kind: DuplicateKind
+  q?: string
+  folder?: string
+  limit: number
+  offset: number
+}) => {
+  const p = new URLSearchParams({
+    kind: opts.kind,
+    limit: String(opts.limit),
+    offset: String(opts.offset),
+  })
+  if (opts.q) p.set('q', opts.q)
+  if (opts.folder) p.set('folder', opts.folder)
+  return fetchApi<DuplicateList>(`${DUPES}?${p}`)
+}
+export const previewDuplicates = (decisions: DuplicateDecision[]) =>
+  fetchApi<DuplicatePreview>(`${DUPES}/preview`, send('POST', { decisions }))
+export const resolveDuplicates = (decisions: DuplicateDecision[], allowUnreadable: boolean) =>
+  fetchApi<DuplicateJob>(`${DUPES}/resolve`, send('POST', { decisions, allowUnreadable }))
+export const getDuplicateJob = () => fetchApi<DuplicateJob>(`${DUPES}/job`)
+export const getIgnoredDuplicates = () =>
+  fetchApi<{ items: IgnoredDuplicate[] }>(`${DUPES}/ignored`)
+export const ignoreDuplicate = (setId: string) =>
+  fetchApi<void>(`${DUPES}/ignored`, send('POST', { setId }))
+export const unignoreDuplicate = (id: number) =>
+  fetchApi<void>(`${DUPES}/ignored/${id}`, send('DELETE'))
+export const getDuplicateTrash = () => fetchApi<{ items: TrashedSong[] }>(`${DUPES}/trash`)
+export const restoreDuplicate = (id: number) =>
+  fetchApi<void>(`${DUPES}/trash/${id}/restore`, send('POST'))
+export const emptyDuplicateTrash = () =>
+  fetchApi<{ deleted: number }>(`${DUPES}/trash`, send('DELETE'))
 
 /** Whether a member playlist's missing songs may download (see PlaylistDownloadApproval). */
 export type PlaylistDownloadState = 'approved' | 'waiting' | 'declined' | 'none'

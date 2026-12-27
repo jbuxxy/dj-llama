@@ -39,6 +39,7 @@ import { recordFailureSafely } from './core/jobs/record-failure-safely'
 import { createJobRecorder } from './core/jobs/recorder'
 import { startJobRetention } from './core/jobs/retention'
 import { startStuckDetector } from './core/jobs/stuck-detector'
+import { createDuplicatesService } from './core/library/duplicates-service'
 import { type FolderHealthDeps, LibraryHealthService } from './core/library/health'
 import { startLibraryHealthScheduler } from './core/library/health-scheduler'
 import { reconcileFulfillment } from './core/library/reconcile-fulfillment'
@@ -467,6 +468,58 @@ const downloaderService = createDownloaderService({
   playlistsBusy: () => downloadHoldDepth > 0,
   onSourceAlert: ({ alert, status }) => void notifySourceAlert(alert, status),
 })
+
+const duplicates = createDuplicatesService({
+  db,
+  musicRoot: async () => (await getSettings(db))?.musicRootPath ?? null,
+  async plex() {
+    const s = await getSettings(db)
+    if (!s?.plexAdminUrl || !s.plexAdminToken) {
+      return (await plexPlaylistAccounts()).length > 0
+        ? { status: 'unmapped', problem: 'Connect the Plex server in Settings.' }
+        : { status: 'none' }
+    }
+    const f = await downloaderService.plexFolder()
+    return f.plexPath
+      ? { status: 'ok', plexPath: f.plexPath, sectionKeys: f.sectionKeys }
+      : { status: 'unmapped', problem: ('problem' in f && f.problem) || '' }
+  },
+  accounts: plexPlaylistAccounts,
+  async unlinkedUsers() {
+    const conns = await Promise.all((await listUsers(db)).map((u) => getUserConnections(db, u.id)))
+    return conns.filter((c) => !c?.plexToken).length
+  },
+  exclusive: (fn) => {
+    // The playlist queue: nothing regenerates a playlist while it's edited.
+    const run = playlistGenerationTail.then(fn)
+    playlistGenerationTail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  },
+  scan: (paths) => downloaderService.scanFiles(paths),
+})
+
+/** Every Plex account whose playlists DJ Llama can change. */
+async function plexPlaylistAccounts() {
+  const accounts = new Map<string, { name: string; url: string; token: string }>()
+  for (const user of await listUsers(db)) {
+    const conn = await getUserConnections(db, user.id)
+    if (!conn?.plexUrl || !conn.plexToken) continue
+    accounts.set(conn.plexToken, { name: user.username, url: conn.plexUrl, token: conn.plexToken })
+  }
+  // The server owner's own playlists, when the owner isn't one of the users above.
+  const s = await getSettings(db)
+  if (s?.plexAdminUrl && s.plexAdminToken && !accounts.has(s.plexAdminToken)) {
+    accounts.set(s.plexAdminToken, {
+      name: 'Plex server owner',
+      url: s.plexAdminUrl,
+      token: s.plexAdminToken,
+    })
+  }
+  return [...accounts.values()]
+}
 
 const providerRegistry = createDefaultRegistry()
 // Every metered AI call writes an ai_usage row (cost from the price table plus
@@ -2346,6 +2399,7 @@ const appDeps: AppDependencies = {
   genreService,
   libraryHealth,
   downloaderService,
+  duplicates,
   librarySync: librarySyncOrchestrator,
   librarySyncStore,
   handleLibraryWebhookEvent,
@@ -2431,6 +2485,12 @@ const server = serve({ fetch: app.fetch, port })
       .start()
       .catch((err) => console.error('[downloader] failed to start:', err))
     downloaderService.startSchedules()
+    const purgeTrash = () =>
+      void duplicates
+        .purgeExpired()
+        .catch((err) => console.warn('[duplicates] trash cleanup failed:', errMsg(err)))
+    setTimeout(purgeTrash, 5 * 60_000)
+    setInterval(purgeTrash, 24 * 60 * 60_000)
 
     void backfillImportedPlaylistArt().catch((err) =>
       console.error('[playlist-art] Backfill failed:', err),

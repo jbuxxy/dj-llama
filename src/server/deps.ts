@@ -1,4 +1,5 @@
 import type { DownloaderService } from '@/core/acquire/service'
+import type { DuplicatesService } from '@/core/library/duplicates-service'
 // Per-domain slices of the old AppDependencies bag. Route files that only
 // consume a subset can now import the narrower slice they need so their
 // tests can mock less scaffolding. The full AppDependencies type in
@@ -190,6 +191,8 @@ export interface OptionalRouteDeps {
   approvePlaylistDownloads?: (playlistId: number) => Promise<boolean>
   /** Built-in downloader (core/acquire/service.ts); absent in tests that don't need it. */
   downloaderService?: DownloaderService
+  /** Library > Duplicates (core/library/duplicates-service.ts). */
+  duplicates?: DuplicatesService
 }
 
 // Full app dependencies. Intersecting the per-domain slices keeps the

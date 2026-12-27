@@ -574,6 +574,12 @@ export function createDownloaderService(deps: {
       return plexFolder(s, fresh)
     },
 
+    /** Ask Plex to look at the folders holding these files (paced like imports). */
+    async scanFiles(files: string[]) {
+      const s = await settings()
+      if (s) await scanInPlex(s, files)
+    },
+
     /** Circuit-breaker state per source (sidelined, needs attention, last error). */
     sourceHealth: () => sourceHealth.snapshot(),
 

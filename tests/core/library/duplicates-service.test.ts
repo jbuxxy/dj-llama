@@ -1,0 +1,241 @@
+// @vitest-environment node
+/* biome-ignore-all lint/style/noNonNullAssertion: rows just inserted */
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  createDuplicatesService,
+  type DuplicatesDeps,
+  TRASH_DIR,
+} from '@/core/library/duplicates-service'
+import type { Database } from '@/db'
+import { upsertLibraryTrack } from '@/db/queries/downloads'
+import * as schema from '@/db/schema'
+import { startFakePlex } from '../../helpers/fake-plex'
+import { makeTestDb } from '../../helpers/test-db'
+
+// The test machine may have no ffmpeg; a file here plays when it says so.
+vi.mock('@/core/acquire/import', async (orig) => ({
+  ...(await orig<typeof import('@/core/acquire/import')>()),
+  decodesCleanly: async (path: string) =>
+    (await readFile(path, 'utf8')) === 'audio' ? { ok: true } : { ok: false, reason: 'broken' },
+}))
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
+
+let db: Database
+let close: () => Promise<void>
+let plex: Awaited<ReturnType<typeof startFakePlex>>
+let base: string
+let audio: string
+let root: string
+let n = 0
+const scan = vi.fn(async () => {})
+const there = (p: string) =>
+  stat(p).then(
+    () => true,
+    () => false,
+  )
+
+beforeAll(async () => {
+  const t = await makeTestDb()
+  db = t.db as unknown as Database
+  close = t.close
+  plex = await startFakePlex()
+  base = await mkdtemp(join(tmpdir(), 'dupes-'))
+  audio = join(base, 'a.mp3')
+  await writeFile(audio, 'audio')
+})
+afterAll(async () => {
+  await close()
+  await plex.close()
+  await rm(base, { recursive: true, force: true })
+})
+beforeEach(async () => {
+  root = join(base, `music${++n}`)
+  plex.reset()
+  scan.mockClear()
+  await db.delete(schema.libraryTracks)
+  await db.delete(schema.libraryTrash)
+  await db.delete(schema.duplicateIgnores)
+  await db.delete(schema.downloads)
+  // An album with the song on it, plus the single.
+  for (let i = 1; i <= 4; i++) await add(`Blur/Blur/0${i}.mp3`, `Track ${i}`, 'Blur')
+  await add('Blur/Track 2 - Single/01.mp3', 'Track 2', 'Track 2 - Single')
+  plex.tracks.set('album', { title: 'Track 2', file: '/plex/Blur/Blur/02.mp3' })
+  plex.tracks.set('single', { title: 'Track 2', file: '/plex/Blur/Track 2 - Single/01.mp3' })
+  plex.tracks.set('x', { title: 'Other', file: '/plex/x.mp3' })
+  plex.tracks.set('y', { title: 'Another', file: '/plex/y.mp3' })
+})
+
+const albumFile = () => join(root, 'Blur/Blur/02.mp3')
+const singleFile = () => join(root, 'Blur/Track 2 - Single/01.mp3')
+
+async function add(rel: string, title: string, albumTitle: string) {
+  const path = join(root, rel)
+  await mkdir(dirname(path), { recursive: true })
+  await copyFile(audio, path)
+  await upsertLibraryTrack(db, {
+    path,
+    title,
+    albumTitle,
+    artistName: 'Blur',
+    albumArtist: 'Blur',
+    matchKey: `blur::${title.toLowerCase()}`,
+    durationMs: 1000,
+    qualityTier: 'standard',
+  } as never)
+}
+const service = (over: Partial<DuplicatesDeps> = {}) =>
+  createDuplicatesService({
+    db,
+    musicRoot: async () => root,
+    plex: async () => ({ status: 'ok', plexPath: '/plex', sectionKeys: ['4'] }),
+    accounts: async () => [{ name: 'jo', url: plex.url, token: 'secret' }],
+    unlinkedUsers: async () => 2,
+    exclusive: (fn) => fn(),
+    scan,
+    log: () => {},
+    ...over,
+  })
+type Service = ReturnType<typeof service>
+
+async function decision(s: Service) {
+  const { items } = await s.list({ kind: 'leftovers', limit: 50, offset: 0 })
+  expect(items).toHaveLength(1)
+  return { setId: items[0]!.id, masterId: items[0]!.masterId, removeIds: items[0]!.removeIds }
+}
+async function run(s: Service, allowUnreadable = false) {
+  await s.resolve([await decision(s)], allowUnreadable)
+  await vi.waitFor(() => expect(s.job().running).toBe(false), { timeout: 10_000 })
+  return s.job()
+}
+
+describe('duplicates service', () => {
+  it('previews without changing anything', async () => {
+    plex.setPlaylist('p1', 'Mix', ['x', 'single', 'y'])
+    const s = service()
+    const p = await s.preview([await decision(s)])
+    expect(p.items[0]?.master.path).toBe(albumFile())
+    expect(p.items[0]?.removed.map((c) => c.path)).toEqual([singleFile()])
+    expect(p.playlists).toEqual([{ user: 'jo', title: 'Mix', songs: 1 }])
+    expect(p.unlinkedUsers).toBe(2)
+    expect(plex.state.writes).toEqual([])
+    expect(await there(singleFile())).toBe(true)
+  })
+
+  it('switches playlists in place, trashes the single, and restores it', async () => {
+    plex.setPlaylist('p1', 'Mix', ['x', 'single', 'y'])
+    plex.setPlaylist('p2', 'Has both', ['album', 'x', 'single'])
+    plex.setPlaylist('p3', 'Unrelated', ['x', 'y'])
+    const s = service()
+    expect((await run(s)).results).toMatchObject([{ ok: true, removed: 1 }])
+    expect(plex.order('p1')).toEqual(['x', 'album', 'y'])
+    expect(plex.order('p2')).toEqual(['album', 'x'])
+    expect(plex.state.writes.some((w) => w.includes('p3'))).toBe(false)
+    expect(await there(singleFile())).toBe(false)
+    expect(await there(albumFile())).toBe(true)
+    expect(await readdir(join(root, TRASH_DIR))).toHaveLength(1)
+    expect(await db.select().from(schema.libraryTracks)).toHaveLength(4)
+    expect(scan).toHaveBeenCalled()
+
+    const [entry] = await s.trash()
+    const days = (entry!.purgeAt.getTime() - entry!.trashedAt.getTime()) / 86_400_000
+    expect(days).toBe(30)
+    expect(await s.purgeExpired()).toBe(0)
+    await s.restore(entry!.id)
+    expect(await there(singleFile())).toBe(true)
+    expect(await s.trash()).toEqual([])
+    expect(await db.select().from(schema.libraryTracks)).toHaveLength(5)
+  })
+
+  it.each([
+    ['the order cannot be kept', 'failMove'],
+    ['the master was not added', 'ignoreAdd'],
+  ] as const)('leaves files and the playlist alone when %s', async (_why, flag) => {
+    plex.setPlaylist('p1', 'Mix', ['x', 'single', 'y'])
+    plex.state[flag] = true
+    const job = await run(service())
+    expect(job.results[0]).toMatchObject({ ok: false, removed: 0 })
+    expect(job.results[0]?.error).toContain('Mix')
+    expect(plex.order('p1')).toEqual(['x', 'single', 'y'])
+    expect(await there(singleFile())).toBe(true)
+  })
+
+  it('stops when playlists cannot be read, unless told to go ahead', async () => {
+    plex.setPlaylist('p1', 'Mix', ['single'])
+    plex.state.failRead = true
+    const s = service()
+    expect((await run(s)).error).toContain('jo')
+    expect(await there(singleFile())).toBe(true)
+    expect((await run(s, true)).results[0]?.ok).toBe(true)
+  })
+
+  it('stops when Plex does not know the master or the folders do not line up', async () => {
+    plex.setPlaylist('p1', 'Mix', ['single'])
+    plex.tracks.delete('album')
+    expect((await run(service())).results[0]?.ok).toBe(false)
+    const s = service({ plex: async () => ({ status: 'unmapped', problem: 'No match.' }) })
+    expect((await run(s)).error).toContain('No match.')
+    expect(await there(singleFile())).toBe(true)
+  })
+
+  it('refuses a broken master and a file that is being upgraded', async () => {
+    await writeFile(albumFile(), 'not audio')
+    expect((await run(service())).results[0]?.ok).toBe(false)
+    await copyFile(audio, albumFile())
+    await db.insert(schema.downloads).values({
+      kind: 'track',
+      artistName: 'Blur',
+      title: 'Track 2',
+      status: 'downloading',
+      replacesPath: singleFile(),
+    } as never)
+    expect((await run(service())).results[0]?.error).toContain('downloading')
+    expect(await there(singleFile())).toBe(true)
+  })
+
+  it('rejects a stale set, and a master that would be removed', async () => {
+    const s = service()
+    const d = await decision(s)
+    await expect(s.resolve([{ ...d, setId: '0'.repeat(20) }], false)).rejects.toThrow('changed')
+    await expect(s.resolve([{ ...d, removeIds: [d.masterId] }], false)).rejects.toThrow('master')
+    expect(s.job().running).toBe(false)
+  })
+
+  it('ignores a set until another copy turns up, or it is undone', async () => {
+    const s = service()
+    await s.ignore((await decision(s)).setId)
+    const open = async () => (await s.list({ kind: 'leftovers', limit: 50, offset: 0 })).total
+    expect(await open()).toBe(0)
+    await add('Blur/Promo/01.mp3', 'Track 2', 'Promo')
+    expect(await open()).toBe(1)
+    await db.delete(schema.libraryTracks)
+    await s.unignore((await s.ignored())[0]!.id)
+    expect(await s.ignored()).toEqual([])
+  })
+
+  it('purges only what is due, and only inside the trash folder', async () => {
+    const s = service()
+    await run(s)
+    const outside = albumFile()
+    await db.insert(schema.libraryTrash).values({
+      originalPath: 'x',
+      trashPath: outside,
+      track: {},
+      masterPath: 'y',
+      purgeAt: new Date(0),
+    })
+    expect(await s.purgeExpired(new Date(Date.now() + 31 * 86_400_000))).toBe(1)
+    expect(await readdir(join(root, TRASH_DIR))).toEqual([])
+    expect(await there(outside)).toBe(true)
+  })
+
+  it('will not restore over another file', async () => {
+    const s = service()
+    await run(s)
+    await add('Blur/Track 2 - Single/01.mp3', 'Track 2', 'Track 2 - Single')
+    await expect(s.restore((await s.trash())[0]!.id)).rejects.toThrow('in its place')
+  })
+})

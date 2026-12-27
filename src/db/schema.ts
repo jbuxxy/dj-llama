@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
   type AnyPgColumn,
+  bigint,
   boolean,
   index,
   integer,
@@ -1400,5 +1401,36 @@ export const catalogCache = pgTable(
   },
   (table) => ({
     expiresIdx: index('catalog_cache_expires_idx').on(table.expiresAt),
+  }),
+)
+
+// Duplicate sets an admin chose to keep as they are (Library > Duplicates).
+// A set stays ignored while every copy in it is listed here, so one more copy
+// brings it back for review.
+export const duplicateIgnores = pgTable('duplicate_ignores', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  artistName: text('artist_name').notNull(),
+  paths: jsonb('paths').$type<string[]>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+// Duplicate copies moved out of the library, restorable until purgeAt
+// (core/library/duplicates-service.ts).
+export const libraryTrash = pgTable(
+  'library_trash',
+  {
+    id: serial('id').primaryKey(),
+    originalPath: text('original_path').notNull(),
+    trashPath: text('trash_path').notNull(),
+    // The library_tracks row, put back on restore.
+    track: jsonb('track').$type<Record<string, unknown>>().notNull(),
+    masterPath: text('master_path').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }),
+    trashedAt: timestamp('trashed_at', { withTimezone: true }).defaultNow().notNull(),
+    purgeAt: timestamp('purge_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    purgeIdx: index('library_trash_purge_idx').on(table.purgeAt),
   }),
 )
