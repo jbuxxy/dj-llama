@@ -156,4 +156,13 @@ describe('isVariousArtistsSoundtrack', () => {
     expect(is('The Film (Soundtrack)', by('A', 'A', 'A', 'A', 'B', 'C', 'D'))).toBe(false)
     expect(is('The Show (Original Broadway Cast Recording)')).toBe(false)
   })
+
+  it("leaves a cast's album under the cast's name", () => {
+    const by4 = (artistName: string) =>
+      isVariousArtistsSoundtrack({ ...film('The Film (Soundtrack)'), artistName }, four)
+    expect(by4('KPop Demon Hunters Cast')).toBe(false)
+    expect(by4('Descendants – Cast')).toBe(false)
+    expect(by4('Cast of The Film')).toBe(false)
+    expect(by4('Castaways')).toBe(true)
+  })
 })

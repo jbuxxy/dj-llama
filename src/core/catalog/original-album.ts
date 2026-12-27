@@ -46,19 +46,23 @@ export function albumTier(album: CatalogAlbum): AlbumTier {
   return 0
 }
 
-/** A stage show's own cast, however many of them sing. */
+/** A cast's own album, however many of them sing: by its title, or by who it is credited to. */
 const CAST = /\b(cast (recording|album)|(broadway|london|original|studio) cast)\b/i
+const CAST_CREDIT = /\bcast\b/i
 
 /**
  * A soundtrack by many artists, whoever the catalog credits it to: Apple
  * bills "The Ballad of Songbirds & Snakes" to its three biggest names. One
- * artist with more than half the songs still counts as that artist's album.
+ * artist with more than half the songs still counts as that artist's album,
+ * and a cast ("KPop Demon Hunters Cast") keeps its own name.
  */
 export function isVariousArtistsSoundtrack(
   album: CatalogAlbum,
   tracks: Array<{ artistName?: string }>,
 ): boolean {
-  if (!isSoundtrack(album) || CAST.test(album.title)) return false
+  if (!isSoundtrack(album) || CAST.test(album.title) || CAST_CREDIT.test(album.artistName)) {
+    return false
+  }
   const songs = new Map<string, number>()
   for (const t of tracks) {
     const lead = normalize(splitArtists(t.artistName ?? album.artistName)[0] ?? '')
