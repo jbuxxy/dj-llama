@@ -2,8 +2,10 @@ import { and, desc, eq, inArray, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { realMbid } from '@/core/catalog/artist-id'
 import {
+  type BrowseAlbum,
   findAlbum,
   findArtistByName,
+  getBestOf,
   getAlbum as getCatalogAlbum,
   getArtist as getCatalogArtist,
   parseCatalogId,
@@ -163,6 +165,22 @@ async function albumNamedBy(
     .where(eq(requests.releaseGroupMbid, id))
     .limit(1)
   return req?.title ? { artistName: req.artistName, title: req.title } : null
+}
+
+const BEST_OF_SHOWN = 5
+const TOP_SONGS_SHOWN = 20
+
+/**
+ * The catalog artist behind an artist page's id: a catalog id as it is, or
+ * "name:<artist>" from the Library (artists without any id) and MusicBrainz
+ * ids, found by name. Null when the catalog doesn't have them.
+ */
+async function catalogArtistId(db: Database, id: string): Promise<string | 'invalid' | null> {
+  if (parseCatalogId(id)) return id
+  const byName = id.startsWith('name:') ? decodeURIComponent(id.slice(5)) : null
+  if (!byName && !isMbid(id)) return 'invalid'
+  const name = byName ?? (await artistNameForMbid(db, id))
+  return name ? ((await findArtistByName(name).catch(() => null))?.id ?? null) : null
 }
 
 export { findOwnedAlbumsByName }
@@ -558,15 +576,8 @@ export function requestRoutes(deps: AppDependencies) {
     const auth = requireUser(c)
     if (!auth.ok) return auth.response
     const id = c.req.param('id')
-    let catalogId = parseCatalogId(id) ? id : null
-    if (!catalogId) {
-      // "name:<artist>" from the Library (artists without any id), or a
-      // MusicBrainz id.
-      const byName = id.startsWith('name:') ? decodeURIComponent(id.slice(5)) : null
-      if (!byName && !isMbid(id)) return apiError(c, 400, 'Unknown artist id')
-      const name = byName ?? (await artistNameForMbid(deps.db, id))
-      catalogId = name ? ((await findArtistByName(name).catch(() => null))?.id ?? null) : null
-    }
+    const catalogId = await catalogArtistId(deps.db, id)
+    if (catalogId === 'invalid') return apiError(c, 400, 'Unknown artist id')
     const found = catalogId ? await getCatalogArtist(catalogId).catch(() => null) : null
     if (!found) return apiError(c, 404, 'Artist not found')
     const owned = await findOwnedAlbumsByName(deps.db, found.albums)
@@ -585,6 +596,59 @@ export function requestRoutes(deps: AppDependencies) {
         trackCount: a.trackCount,
         owned: owned.has(a.id),
       })),
+    })
+  })
+
+  // The artist page's best-of: their best-of albums, judged by how many of
+  // their popular songs each has, or those songs when there is no such album.
+  router.get('/api/v1/requests/artist/:id/best-of', async (c) => {
+    const auth = requireUser(c)
+    if (!auth.ok) return auth.response
+    const catalogId = await catalogArtistId(deps.db, c.req.param('id'))
+    if (catalogId === 'invalid') return apiError(c, 400, 'Unknown artist id')
+    let found: Awaited<ReturnType<typeof getBestOf>>
+    try {
+      found = catalogId ? await getBestOf(catalogId) : null
+    } catch (err) {
+      console.warn('[requests] best-of lookup failed:', errMsg(err))
+      return apiError(c, 502, 'Best-of albums are unavailable right now. Try again in a moment.')
+    }
+    if (!found) return apiError(c, 404, 'Artist not found')
+    const picks = found.albums.slice(0, BEST_OF_SHOWN)
+    const owned = await findOwnedAlbumsByName(
+      deps.db,
+      [...picks, ...(found.seasonal ? [found.seasonal] : [])].map((p) => p.album),
+    )
+    const view = (album: BrowseAlbum) => ({
+      albumId: album.id,
+      title: album.title,
+      releaseDate: album.releaseDate,
+      coverUrl: album.coverUrl,
+      owned: owned.has(album.id),
+    })
+    const topSongs = picks.length > 0 ? [] : found.topSongs.slice(0, TOP_SONGS_SHOWN)
+    return c.json({
+      albums: picks.map(({ album, ...facts }) => ({ ...view(album), ...facts })),
+      // Around the holidays only.
+      seasonal: found.seasonal
+        ? { ...view(found.seasonal.album), songs: found.seasonal.songs }
+        : null,
+      topSongs: await Promise.all(
+        topSongs.map(async (t) => ({
+          trackId: t.id,
+          title: t.title,
+          artistName: t.artistName,
+          albumTitle: t.album?.title,
+          coverUrl: t.album?.coverUrl,
+          isrc: t.isrc,
+          durationMs: t.durationMs,
+          owned: !!(await findOwnedTrack(deps.db, {
+            isrc: t.isrc,
+            matchKey: matchKeyFor(t.artistName, t.title),
+            durationMs: t.durationMs,
+          })),
+        })),
+      ),
     })
   })
 

@@ -950,6 +950,41 @@ export type ArtistRequestDetail = {
 export const getRequestArtistDetail = (id: string) =>
   fetchApi<ArtistRequestDetail>(`/requests/artist/${encodeURIComponent(id)}`)
 
+export type BestOfAlbumView = {
+  albumId: CatalogId
+  title: string
+  releaseDate?: string
+  coverUrl?: string
+  owned: boolean
+  songs: number
+  /** How many of the `of` most popular songs it has, and the ones it lacks. */
+  hits: number
+  of: number
+  missing: string[]
+}
+/** An album suggested around the holidays. */
+export type SeasonalAlbumView = Pick<
+  BestOfAlbumView,
+  'albumId' | 'title' | 'releaseDate' | 'coverUrl' | 'owned' | 'songs'
+>
+export type TopSongView = {
+  trackId: string
+  title: string
+  artistName: string
+  albumTitle?: string
+  coverUrl?: string
+  isrc?: string
+  durationMs?: number
+  owned: boolean
+}
+/** Best-of albums, best first; `topSongs` only when there are none. */
+export const getArtistBestOf = (id: string) =>
+  fetchApi<{
+    albums: BestOfAlbumView[]
+    topSongs: TopSongView[]
+    seasonal: SeasonalAlbumView | null
+  }>(`/requests/artist/${encodeURIComponent(id)}/best-of`)
+
 export type AlbumTrack = {
   title: string
   position?: number

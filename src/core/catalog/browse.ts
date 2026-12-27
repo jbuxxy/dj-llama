@@ -7,6 +7,18 @@ import {
 import { fetchCatalog, getDeveloperToken } from '@/core/clients/apple-music'
 import { normalize } from '@/core/targets/playlist-match'
 import { albumTitleKey, titleVariants } from './album-title'
+import {
+  BEST_OF_TITLE,
+  type BestOfAlbum,
+  type BestOfPick,
+  isHolidaySeason,
+  isNotBestOf,
+  isSeasonalTitle,
+  pickSeasonal,
+  rankBestOf,
+  signatureSongs,
+  songKey,
+} from './best-of'
 import { parseCatalogId } from './ids'
 import { artistCreditMatches } from './match'
 import { deezerGet } from './providers/deezer'
@@ -85,7 +97,7 @@ type AmpAlbum = {
     trackCount?: number
     artwork?: AmpArtwork
   }
-  relationships?: { artists?: { data?: AmpArtist[] }; tracks?: { data?: AmpSong[] } }
+  relationships?: { artists?: { data?: AmpArtist[] }; tracks?: { data?: AmpSong[]; next?: string } }
 }
 type AmpSong = {
   id: string
@@ -107,6 +119,18 @@ const art = (a?: AmpArtwork, size = 600) =>
 
 const apple = async <T>(path: string) =>
   fetchCatalog<T>(`/v1/catalog/${STOREFRONT}${path}`, await getDeveloperToken())
+
+/** Every page of a list, up to `max`. */
+async function applePages<T>(path: string, max: number): Promise<T[]> {
+  const out: T[] = []
+  let next: string | undefined = path
+  for (let page = 0; next && page < max; page++) {
+    const r: { data?: T[]; next?: string } = await apple(next)
+    out.push(...(r.data ?? []))
+    next = r.next?.replace(/^\/v1\/catalog\/[a-z]+/, '')
+  }
+  return out
+}
 
 function appleArtist(a: AmpArtist): BrowseArtist {
   return {
@@ -425,13 +449,9 @@ export async function getArtist(
     const res = await apple<{ data?: AmpArtist[] }>(`/artists/${raw}`)
     const a = res.data?.[0]
     if (!a) return null
-    const albums: BrowseAlbum[] = []
-    let next: string | undefined = `/artists/${raw}/albums?limit=100`
-    for (let page = 0; next && page < 5; page++) {
-      const r: { data?: AmpAlbum[]; next?: string } = await apple(next)
-      albums.push(...(r.data ?? []).map(appleAlbum))
-      next = r.next?.replace(/^\/v1\/catalog\/[a-z]+/, '')
-    }
+    const albums = (await applePages<AmpAlbum>(`/artists/${raw}/albums?limit=100`, 5)).map(
+      appleAlbum,
+    )
     return { artist: appleArtist(a), albums: sortNewest(dedupeEditions(albums)) }
   }
   const a = await deezer<DzArtist>(`/artist/${raw}`)
@@ -624,4 +644,138 @@ async function artistTopSongsUncut(name: string): Promise<BrowseTrack[]> {
     },
   ])
   return firstNonEmpty(steps, (v) => v.length === 0)
+}
+
+// Fewer songs than this is a single or an EP: no use as a best-of, or for
+// telling where a song first came out.
+const BEST_OF_MIN_SONGS = 7
+const DEEZER_BEST_OF_LOOKUPS = 25
+
+const SEASONAL_MIN_SONGS = 5
+/** Popular songs the best-ofs are judged by. */
+const BEST_OF_TOP_SONGS = 35
+const DEEZER_SEASONAL_LOOKUPS = 5
+
+/**
+ * An artist's best-of albums, best first, and their most popular songs. Around
+ * the holidays, their holiday album too.
+ */
+export async function getBestOf(
+  id: string,
+  now = new Date(),
+): Promise<{
+  albums: BestOfPick<BrowseAlbum>[]
+  topSongs: BrowseTrack[]
+  seasonal: { album: BrowseAlbum; songs: number } | null
+} | null> {
+  const parsed = parseCatalogId(id)
+  if (!parsed || parsed[0] === 'youtube') return null
+  const [provider, raw] = parsed
+  const season = isHolidaySeason(now)
+  const { name, songs, albums } =
+    provider === 'apple' ? await appleBestOfData(raw, season) : await deezerBestOfData(raw, season)
+  const seen = new Set<string>()
+  const topSongs = signatureSongs(songs, name)
+    .filter((s) => {
+      const key = songKey(s.title)
+      return !!key && !seen.has(key) && !!seen.add(key)
+    })
+    .slice(0, BEST_OF_TOP_SONGS)
+  return {
+    albums: rankBestOf(
+      topSongs.map((s) => s.title),
+      albums,
+    ),
+    topSongs,
+    seasonal: season
+      ? pickSeasonal(
+          songs.map((t) => t.title),
+          albums,
+        )
+      : null,
+  }
+}
+
+type BestOfData = { name: string; songs: BrowseTrack[]; albums: BestOfAlbum<BrowseAlbum>[] }
+const bestOfAlbum = (album: BrowseAlbum, tracks: string[]): BestOfAlbum<BrowseAlbum> => ({
+  album,
+  title: album.title,
+  releaseDate: album.releaseDate,
+  tracks,
+})
+
+async function appleBestOfData(raw: string, season: boolean): Promise<BestOfData> {
+  const [artist, songs, every] = await Promise.all([
+    apple<{ data?: AmpArtist[] }>(`/artists/${raw}`),
+    // Holiday songs crowd the list in season: read on for the usual hits.
+    applePages<AmpSong>(`/artists/${raw}/view/top-songs?limit=25`, season ? 5 : 2),
+    applePages<AmpAlbum>(`/artists/${raw}/albums?limit=100`, 5),
+  ])
+  const ids = every
+    .filter((a) => {
+      const { name = '', trackCount = 0, isSingle } = a.attributes ?? {}
+      if (isSingle) return false
+      if (isSeasonalTitle(name)) return season && trackCount >= SEASONAL_MIN_SONGS
+      return trackCount >= BEST_OF_MIN_SONGS && !isNotBestOf(name)
+    })
+    .map((a) => a.id)
+  const albums: BestOfData['albums'] = []
+  for (let i = 0; i < ids.length; i += 25) {
+    const batch = ids.slice(i, i + 25).join(',')
+    const res = await apple<{ data?: AmpAlbum[] }>(
+      `/albums?ids=${batch}&include=tracks&fields[songs]=name`,
+    )
+    for (const a of res.data ?? []) {
+      const list = a.relationships?.tracks
+      const tracks = [...(list?.data ?? [])]
+      if (list?.next) {
+        tracks.push(
+          ...(await applePages<AmpSong>(list.next.replace(/^\/v1\/catalog\/[a-z]+/, ''), 3)),
+        )
+      }
+      albums.push(
+        bestOfAlbum(
+          appleAlbum(a),
+          tracks.map((t) => t.attributes?.name ?? ''),
+        ),
+      )
+    }
+  }
+  const name = artist.data?.[0]?.attributes?.name ?? ''
+  return { name, songs: songs.map((s) => appleTrack(s)), albums }
+}
+
+/** Deezer gives tracklists one album at a time: only the likeliest are read. */
+async function deezerBestOfData(raw: string, season: boolean): Promise<BestOfData> {
+  const [artist, top, list] = await Promise.all([
+    deezer<DzArtist>(`/artist/${raw}`),
+    deezer<{ data?: DzTrack[] }>(`/artist/${raw}/top?limit=50`),
+    deezer<{ data?: DzAlbum[] }>(`/artist/${raw}/albums?limit=200`),
+  ])
+  const likely = (a: DzAlbum) =>
+    a.record_type === 'compile' || BEST_OF_TITLE.test(a.title) ? 0 : 1
+  const chosen = (list.data ?? [])
+    .filter((a) => a.record_type !== 'single' && !isNotBestOf(a.title))
+    .sort((a, b) => likely(a) - likely(b))
+    .slice(0, DEEZER_BEST_OF_LOOKUPS)
+  if (season) {
+    chosen.push(
+      ...(list.data ?? [])
+        .filter((a) => a.record_type !== 'single' && isSeasonalTitle(a.title))
+        .slice(0, DEEZER_SEASONAL_LOOKUPS),
+    )
+  }
+  const albums: BestOfData['albums'] = []
+  for (const a of chosen) {
+    const res = await deezer<{ data?: DzTrack[] }>(`/album/${a.id}/tracks?limit=200`)
+    const tracks = (res.data ?? []).map((t) => t.title)
+    if (tracks.length >= SEASONAL_MIN_SONGS) {
+      albums.push(bestOfAlbum(deezerAlbum(a, artist), tracks))
+    }
+  }
+  return {
+    name: artist.name,
+    songs: (top.data ?? []).map((t) => deezerTrack(t, undefined, artist.name)),
+    albums,
+  }
 }

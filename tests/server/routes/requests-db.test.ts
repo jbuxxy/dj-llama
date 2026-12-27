@@ -18,6 +18,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 const cat = vi.hoisted(() => ({
   searchCatalog: vi.fn(),
   searchSongs: vi.fn(),
+  getBestOf: vi.fn(),
   getArtist: vi.fn(),
   getAlbum: vi.fn(),
   findArtistByName: vi.fn(),
@@ -226,6 +227,45 @@ describe('artist and album pages', () => {
     expect((await call(member, 'GET', '/api/v1/requests/artist/garbage')).status).toBe(400)
     cat.getArtist.mockResolvedValue(null)
     expect((await call(member, 'GET', '/api/v1/requests/artist/apple:404')).status).toBe(404)
+  })
+
+  it("offers an artist's best-ofs, or their top songs when there are none", async () => {
+    await own('Blur', 'The Best Of')
+    const pick = { songs: 18, hits: 14, of: 20, missing: ['Tracy Jacks'] }
+    cat.getBestOf.mockResolvedValue({
+      albums: Array.from({ length: 7 }, (_, i) => ({
+        ...pick,
+        album: browseAlbum(`apple:${i}`, i === 0 ? 'The Best Of' : `Hits ${i}`),
+      })),
+      topSongs: [{ id: 'apple:9', title: 'Song 2', artistName: 'Blur' }],
+      seasonal: { album: browseAlbum('apple:77', 'Blur Christmas'), songs: 12 },
+    })
+    const url = '/api/v1/requests/artist/apple:1/best-of'
+    type Body = {
+      seasonal: unknown
+      albums: Array<Record<string, unknown>>
+      topSongs: Array<{ owned: boolean }>
+    }
+    const body = (await (await call(member, 'GET', url)).json()) as Body
+    expect(body.albums).toHaveLength(5)
+    expect(body.albums[0]).toMatchObject({ albumId: 'apple:0', owned: true, ...pick })
+    expect(body.albums[1]?.owned).toBe(false)
+    expect(body.topSongs).toEqual([])
+    expect(body.seasonal).toMatchObject({ albumId: 'apple:77', songs: 12, owned: false })
+
+    cat.getBestOf.mockResolvedValue({
+      albums: [],
+      topSongs: [{ id: 'apple:9', title: 'Song 2', artistName: 'Blur' }],
+    })
+    const none = (await (await call(member, 'GET', url)).json()) as Body
+    expect(none.topSongs).toMatchObject([{ trackId: 'apple:9', title: 'Song 2', owned: false }])
+
+    expect((await call(null, 'GET', url)).status).toBe(401)
+    expect((await call(member, 'GET', '/api/v1/requests/artist/garbage/best-of')).status).toBe(400)
+    cat.getBestOf.mockResolvedValue(null)
+    expect((await call(member, 'GET', url)).status).toBe(404)
+    cat.getBestOf.mockRejectedValue(new Error('down'))
+    expect((await call(member, 'GET', url)).status).toBe(502)
   })
 
   it('shows an album, finding an older one by the request that named it', async () => {

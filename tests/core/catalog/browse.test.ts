@@ -392,3 +392,85 @@ describe('artistTopSongs', () => {
     ])
   })
 })
+
+describe('getBestOf', () => {
+  const songs = Array.from({ length: 12 }, (_, i) => `Hit ${i + 1}`)
+  const ampSong = (name: string) => ({ id: name, attributes: { name, artistName: 'Blur' } })
+
+  it('reads Apple tracklists in batches, following long ones', async () => {
+    h.apple['/artists/1/view/top-songs?limit=25'] = {
+      data: songs.slice(0, 6).map(ampSong),
+      next: '/v1/catalog/us/artists/1/view/top-songs?offset=25',
+    }
+    h.apple['/artists/1/view/top-songs?offset=25'] = {
+      data: [...songs.slice(6), 'Hit 1 (Remastered)'].map(ampSong),
+    }
+    const list = Array.from({ length: 26 }, (_, i) => ampAlbum(String(100 + i), `Studio ${i}`))
+    h.apple['/artists/1/albums'] = {
+      data: [
+        ...list,
+        ampAlbum('200', 'Best Of'),
+        ampAlbum('201', 'Tender - Single', { isSingle: true }),
+      ],
+    }
+    h.apple['/artists/1'] = { data: [{ id: '1', attributes: { name: 'Blur' } }] }
+    h.apple['/albums?ids=100,'] = { data: [] }
+    // The second batch starts at the 26th album; the single is never read.
+    h.apple['/albums?ids=125,200&include=tracks'] = {
+      data: [
+        {
+          ...ampAlbum('200', 'Best Of'),
+          relationships: {
+            tracks: {
+              data: songs.slice(0, 5).map(ampSong),
+              next: '/v1/catalog/us/albums/200/tracks?offset=5',
+            },
+          },
+        },
+      ],
+    }
+    h.apple['/albums/200/tracks?offset=5'] = { data: songs.slice(5).map(ampSong) }
+    const res = await browse.getBestOf('apple:1')
+    expect(res?.topSongs).toHaveLength(12)
+    expect(res?.albums).toMatchObject([
+      { album: { id: 'apple:200' }, songs: 12, hits: 12, of: 12, missing: [] },
+    ])
+  })
+
+  it('adds a holiday album, and only looks for one in season', async () => {
+    const carols = ['Silent Night', 'Noel', 'Jingle Bells', 'Let It Snow', 'Sleigh Ride']
+    h.apple['/artists/2/view/top-songs'] = { data: songs.map(ampSong) }
+    h.apple['/artists/2/albums'] = {
+      data: [ampAlbum('300', 'Blur Christmas', { trackCount: 5 })],
+    }
+    h.apple['/artists/2'] = { data: [{ id: '2', attributes: { name: 'Blur' } }] }
+    h.apple['/albums?ids=300'] = {
+      data: [
+        {
+          ...ampAlbum('300', 'Blur Christmas'),
+          relationships: { tracks: { data: carols.map(ampSong) } },
+        },
+      ],
+    }
+    const on = (month: number) => browse.getBestOf('apple:2', new Date(2026, month, 20))
+    expect((await on(11))?.seasonal).toMatchObject({ album: { id: 'apple:300' }, songs: 5 })
+    h.apple['/albums?ids=300'] = new Error('should not be asked')
+    expect((await on(5))?.seasonal).toBeNull()
+  })
+
+  it('reads Deezer albums one by one, and has nothing for YouTube', async () => {
+    const tracks = songs.map((title, id) => ({ id, title }))
+    h.deezer['/artist/5/top'] = { data: tracks }
+    h.deezer['/artist/5/albums'] = {
+      data: [
+        { id: 50, title: 'Parklife', record_type: 'album' },
+        { id: 51, title: 'The Best Of', record_type: 'album' },
+      ],
+    }
+    h.deezer['/artist/5'] = { id: 5, name: 'Blur' }
+    h.deezer['/album/51/tracks'] = { data: tracks }
+    const res = await browse.getBestOf('deezer:5')
+    expect(res?.albums.map((a) => a.album.id)).toEqual(['deezer:51'])
+    expect(await browse.getBestOf('youtube:UC1')).toBeNull()
+  })
+})

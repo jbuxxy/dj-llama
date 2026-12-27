@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Disc3, Loader2, Plus, User as UserIcon } from 'lucide-react'
+import { Loader2, Plus, User as UserIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -7,6 +7,8 @@ import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { BackLink } from '../components/back-link'
 import { DiscographyDialog, type DiscographyScope } from '../components/discography-dialog'
+import { AlbumCover } from '../components/requests/album-cover'
+import { BestOfSection } from '../components/requests/best-of-section'
 import { RequestedBadge } from '../components/requests/requested-badge'
 import { SimilarArtists } from '../components/similar-artists'
 import { Button } from '../components/ui/button'
@@ -108,6 +110,10 @@ export function ArtistDiscographyPage() {
           busy={submit.isPending}
           onDiscography={() => setConfirmDiscography(true)}
         />
+      )}
+
+      {artist && id && artist.albums.length > 0 && (
+        <BestOfSection key={id} id={id} artist={artist} />
       )}
 
       {artist?.artistMbid && (
@@ -247,26 +253,5 @@ function ArtistHeader({
         Whole Discography...
       </Button>
     </div>
-  )
-}
-
-/** The album's cover, with the disc icon when there isn't one. */
-function AlbumCover({ url }: { url?: string }) {
-  const [failed, setFailed] = useState(false)
-  if (!url || failed) {
-    return (
-      <div className="w-10 h-10 rounded bg-bg flex items-center justify-center flex-shrink-0">
-        <Disc3 size={18} className="text-muted" aria-hidden="true" />
-      </div>
-    )
-  }
-  return (
-    <img
-      src={url.replace(/\/600x600/, '/200x200')}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className="w-10 h-10 rounded object-cover flex-shrink-0 bg-bg"
-    />
   )
 }
