@@ -240,6 +240,78 @@ describe('Deezer search', () => {
   })
 })
 
+describe('Deezer albums whose barcode does not match', () => {
+  const songs = [
+    { title: 'Ash and Snow', isrc: 'US1', durationMs: 208_306 },
+    { title: 'The Wheel', isrc: 'US2', durationMs: 187_592 },
+  ]
+  const wanted = {
+    kind: 'album',
+    artistName: 'Various Artists',
+    title: 'Sunrise - The Album',
+    upc: '00881061541134',
+    tracks: songs,
+  } as never
+  const listed = (over: Record<string, unknown>[] = [{}, {}]) =>
+    songs.map((s, i) =>
+      track({
+        id: 100 + i,
+        title: s.title,
+        isrc: s.isrc,
+        duration: Math.floor(s.durationMs / 1000),
+        ...over[i],
+      }),
+    )
+  const search = async () => (await source().search(wanted))[0]?.ref
+
+  it.each([
+    ['00881061541134', '881061541134'],
+    ['00050087597764', '050087597764'],
+    ['05099902987651', '5099902987651'],
+  ])('looks up the padded barcode %s as %s', async (upc, form) => {
+    pub[`/album/upc:${form}`] = { id: 5 }
+    pub['/album/5/tracks'] = { data: [track()] }
+    const [hit] = await source().search({
+      kind: 'album',
+      artistName: 'Blur',
+      title: 'Blur',
+      upc,
+    } as never)
+    expect(hit?.ref.albumId).toBe(5)
+  })
+
+  it('finds the album by title, past its singles and score', async () => {
+    pub['/search/album'] = {
+      data: [
+        { id: 1, title: 'The Wheel (From Sunrise - The Album)', nb_tracks: 1 },
+        { id: 2, title: 'Sunrise - The Score', nb_tracks: 2 },
+        { id: 3, title: 'Sunrise - The Album', nb_tracks: 2 },
+      ],
+    }
+    pub['/album/2/tracks'] = { data: listed() }
+    pub['/album/3/tracks'] = { data: listed() }
+    expect(await search()).toMatchObject({ albumId: 3, trackIds: [100, 101] })
+  })
+
+  it('accepts other ISRCs only when title and length agree', async () => {
+    pub['/search/album'] = { data: [{ id: 3, title: 'Sunrise - The Album', nb_tracks: 2 }] }
+    pub['/album/3/tracks'] = { data: listed([{ isrc: 'X' }, {}]) }
+    expect(await search()).toMatchObject({ albumId: 3 })
+    pub['/album/3/tracks'] = { data: listed([{ isrc: 'X', duration: 300 }, {}]) }
+    expect(await search()).toBeUndefined()
+    pub['/album/3/tracks'] = { data: listed([{ isrc: 'X', title: 'Other' }, {}]) }
+    expect(await search()).toBeUndefined()
+  })
+
+  it('rejects another edition or one with unplayable songs', async () => {
+    pub['/search/album'] = { data: [{ id: 3, title: 'Sunrise - The Album (Deluxe Edition)' }] }
+    pub['/album/3/tracks'] = { data: [...listed(), track()] }
+    expect(await search()).toBeUndefined()
+    pub['/album/3/tracks'] = { data: listed([{ readable: false }, {}]) }
+    expect(await search()).toBeUndefined()
+  })
+})
+
 describe('Deezer download', () => {
   const candidate = {
     source: 'deezer' as const,

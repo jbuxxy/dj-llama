@@ -3,7 +3,13 @@ import { createWriteStream } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { sameAlbum } from '@/core/catalog/album-title'
-import { artistCreditMatches, foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
+import {
+  artistCreditMatches,
+  durationTolerance,
+  foldAccents,
+  searchTitle,
+  titleMatches,
+} from '@/core/catalog/match'
 import { errMsg } from '@/core/validation'
 import type { QualityTier } from '../quality'
 import type { AcquireSource, DownloadedFile, SourceCandidate, Wanted } from '../types'
@@ -208,6 +214,69 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
     return null
   }
 
+  /**
+   * The album with this barcode. Apple pads some to 14 digits
+   * ("00881061506423"); Deezer only knows them unpadded, at 12 or 13.
+   */
+  async function albumByUpc(upc: string): Promise<number | null> {
+    const bare = upc.replace(/^0+/, '')
+    for (const form of new Set([bare.padStart(12, '0'), bare.padStart(13, '0'), bare, upc])) {
+      const album = await publicGet<{ id?: number }>(
+        `/album/upc:${encodeURIComponent(form)}`,
+      ).catch(() => null)
+      if (album?.id) return album.id
+    }
+    return null
+  }
+
+  /**
+   * The same release under another barcode (Apple and Deezer often list
+   * different ones): same title, and exactly the same songs. The artist only
+   * helps the search -- soundtracks are credited differently everywhere.
+   */
+  async function albumByTitle(wanted: Wanted): Promise<number | null> {
+    const expected = wanted.tracks ?? []
+    if (expected.length === 0) return null
+    const title = searchTitle(wanted.title)
+    const seen = new Set<number>()
+    for (const query of [`${foldAccents(wanted.artistName)} ${title}`, title]) {
+      const res = await publicGet<{ data?: PublicAlbum[] }>(
+        `/search/album?q=${encodeURIComponent(query)}&limit=10`,
+      )
+      for (const album of res.data ?? []) {
+        if (seen.has(album.id)) continue
+        seen.add(album.id)
+        if (!sameAlbum(album.title, wanted.title)) continue
+        if (album.nb_tracks != null && album.nb_tracks !== expected.length) continue
+        const tracks = await publicGet<{ data?: PublicTrack[] }>(
+          `/album/${album.id}/tracks?limit=200`,
+        )
+        if (sameSongs(tracks.data ?? [], expected)) return album.id
+      }
+    }
+    return null
+  }
+
+  /** Every expected song is there and playable, by ISRC or by title and length, and nothing else. */
+  function sameSongs(tracks: PublicTrack[], expected: NonNullable<Wanted['tracks']>): boolean {
+    if (tracks.length !== expected.length) return false
+    const left = tracks.filter((t) => t.readable !== false)
+    return expected.every((e) => {
+      let i = left.findIndex((t) => !!e.isrc && t.isrc === e.isrc)
+      if (i < 0) {
+        i = left.findIndex(
+          (t) =>
+            titleMatches(t.title, e.title) &&
+            e.durationMs != null &&
+            Math.abs(t.duration * 1000 - e.durationMs) <= durationTolerance(e.durationMs),
+        )
+      }
+      if (i < 0) return false
+      left.splice(i, 1)
+      return true
+    })
+  }
+
   async function firstVerified(
     query: string,
     wanted: Wanted,
@@ -385,18 +454,14 @@ export function createDeezerSource(opts: { arl: string; fetchImpl?: typeof fetch
         ]
       }
 
-      // Album: by UPC, else by the wanted song's own album.
+      // Album: by UPC, else by the wanted song's own album, else by title.
       let albumId: number | null = null
-      if (wanted.upc) {
-        const album = await publicGet<{ id?: number }>(
-          `/album/upc:${encodeURIComponent(wanted.upc)}`,
-        ).catch(() => null)
-        albumId = album?.id ?? null
-      }
+      if (wanted.upc) albumId = await albumByUpc(wanted.upc)
       if (!albumId && wanted.wantedTrackTitle) {
         const song = await findTrack({ ...wanted, kind: 'track', title: wanted.wantedTrackTitle })
         if (song && titleMatches(song.album.title, wanted.title)) albumId = song.album.id
       }
+      if (!albumId) albumId = await albumByTitle(wanted)
       if (!albumId) return []
       const tracks = await publicGet<{ data?: PublicTrack[] }>(`/album/${albumId}/tracks?limit=200`)
       const ids = (tracks.data ?? []).filter((t) => t.readable !== false).map((t) => t.id)
