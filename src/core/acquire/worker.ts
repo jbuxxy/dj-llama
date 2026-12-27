@@ -2,7 +2,13 @@ import { mkdir, rm } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import type { Catalog, CatalogAlbum, CatalogTrack } from '@/core/catalog'
 import { splitBundle, titleVariants } from '@/core/catalog/album-title'
-import { artistCreditMatches, matchKeyFor, titleMatches } from '@/core/catalog/match'
+import {
+  albumTrackMatches,
+  artistCreditMatches,
+  durationTolerance,
+  matchKeyFor,
+  titleMatches,
+} from '@/core/catalog/match'
 import { albumTier } from '@/core/catalog/original-album'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
@@ -576,6 +582,15 @@ export function createDownloader(deps: DownloaderDeps) {
     const title = hint.title ?? tagTitle ?? (row.kind === 'album' ? fileTitle : row.title)
     const trackNo = hint.trackNumber ?? (Number.parseInt(probed.tags.track ?? '', 10) || undefined)
 
+    // The same song by title; one that only matches once the album's own label
+    // ("(Instrumental)") is set aside must also have the right length.
+    const isTrack = (t: { title: string; durationMs?: number }) =>
+      titleMatches(title, t.title) ||
+      (t.durationMs != null &&
+        probed.durationMs > 0 &&
+        Math.abs(probed.durationMs - t.durationMs) <= durationTolerance(t.durationMs) &&
+        albumTrackMatches(title, t.title, album?.title ?? row.title))
+
     // Match the file to the catalog tracklist (album fetches) for the
     // authoritative title/number/ISRC/length.
     let catalogTrack: CatalogSnapshot['albumTracks'] extends Array<infer T> | undefined
@@ -584,7 +599,7 @@ export function createDownloader(deps: DownloaderDeps) {
     if (row.kind === 'album' && snap.albumTracks) {
       catalogTrack =
         (hint.isrc ? snap.albumTracks.find((t) => t.isrc === hint.isrc) : undefined) ??
-        snap.albumTracks.find((t) => titleMatches(title, t.title)) ??
+        snap.albumTracks.find(isTrack) ??
         (trackNo != null
           ? snap.albumTracks.find(
               (t) => t.trackNumber === trackNo && (t.discNumber ?? 1) === (hint.discNumber ?? 1),
@@ -645,9 +660,7 @@ export function createDownloader(deps: DownloaderDeps) {
       // Named on the album's tracklist (by ISRC or title, not just position).
       onTracklist:
         row.kind === 'album' &&
-        !!snap.albumTracks?.some(
-          (t) => (hint.isrc && t.isrc === hint.isrc) || titleMatches(title, t.title),
-        ),
+        !!snap.albumTracks?.some((t) => (hint.isrc && t.isrc === hint.isrc) || isTrack(t)),
     }
   }
 

@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { releaseTitleVariants, stripEdition, titleVariants } from '@/core/catalog/album-title'
-import { foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
+import { albumTrackMatches, foldAccents, searchTitle, titleMatches } from '@/core/catalog/match'
 import { stripFeaturing } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import { type QualityTier, tierOf, tierRank } from '../quality'
@@ -189,13 +189,15 @@ export function albumCandidates(responses: SlskResponse[], wanted: Wanted): Sour
       // Must contain the song that triggered the album fetch...
       if (
         wanted.wantedTrackTitle &&
-        !titles.some((t) => titleMatches(t, wanted.wantedTrackTitle as string))
+        !titles.some((t) => albumTrackMatches(t, wanted.wantedTrackTitle as string, wanted.title))
       ) {
         continue
       }
       // ...and look like the same album: at least 80% of the expected tracklist present.
       if (expected.length > 0) {
-        const hits = expected.filter((e) => titles.some((t) => titleMatches(t, e.title))).length
+        const hits = expected.filter((e) =>
+          titles.some((t) => albumTrackMatches(t, e.title, wanted.title)),
+        ).length
         if (hits / expected.length < 0.8) continue
         // A box set / super deluxe folder is a different release, even if it
         // contains the album (confirmed: a 51-file Appetite Super Deluxe

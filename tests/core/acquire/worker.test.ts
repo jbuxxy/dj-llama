@@ -785,6 +785,48 @@ describe('the wrong album under a similar name', () => {
   })
 })
 
+describe('an album whose title carries the label its songs lack', () => {
+  const run = async (album: string, listed: string, inFile: string, durationMs = 180_000) => {
+    io.probe.mockResolvedValue({ codec: 'flac', bitDepth: 16, durationMs, tags: {} })
+    const nzb = source('usenet', [cand('usenet', 'lossless', 'nzb')])
+    const names = ['Raid', 'Eye', 'Curls']
+    nzb.download.mockResolvedValue(
+      names.map((n, i) => ({ path: `/w/${i}.flac`, hint: { title: n + inFile } })),
+    )
+    await downloader([nzb]).processOne(
+      row({
+        kind: 'album',
+        title: album,
+        catalog: {
+          albumTracks: names.map((n, i) => ({
+            title: n + listed,
+            trackNumber: i + 1,
+            durationMs: 180_000,
+          })),
+        },
+      }),
+    )
+    return lastPatch()
+  }
+
+  it('accepts it, whichever side has the label', async () => {
+    expect(await run('Madvillainy Instrumentals', '', ' (Instrumental)')).toMatchObject({
+      status: 'imported',
+    })
+    expect(await run('Truth: The Ultimate Mixes', ' [The Ultimate Mix]', '')).toMatchObject({
+      status: 'imported',
+    })
+  })
+
+  it('still rejects instrumentals for the vocal album, and wrong lengths', async () => {
+    const wrong = { status: 'failed', error: expect.stringMatching(/only 0 of 3 songs/) }
+    expect(await run('Madvillainy', '', ' (Instrumental)')).toMatchObject(wrong)
+    expect(await run('Madvillainy Instrumentals', '', ' (Instrumental)', 240_000)).toMatchObject(
+      wrong,
+    )
+  })
+})
+
 describe('a song found on its album under another credit', () => {
   it("is filed under the source's artist, not the row's", async () => {
     const yt = source('youtube', [

@@ -71,6 +71,36 @@ export function titleMatches(candidate: string, wanted: string): boolean {
   return censored ? censored(c) || censored(stripFeaturing(candidate)) : false
 }
 
+const words = (s: string) =>
+  normalize(s)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((w) => w.replace(/([xsz])es$|s$/, '$1'))
+
+/**
+ * titleMatches for songs on a known album, ignoring a trailing label the
+ * album's own title already carries: "Accordian (Instrumental)" is
+ * "Accordian" on "Madvillainy Instrumentals", and "Cold Turkey" is "Cold
+ * Turkey (The Ultimate Mix)" on "... The Ultimate Mixes". On any other album
+ * the label still means a different recording. Compare lengths as well before
+ * trusting this with a file.
+ */
+export function albumTrackMatches(candidate: string, wanted: string, albumTitle: string): boolean {
+  if (titleMatches(candidate, wanted)) return true
+  const album = new Set(words(albumTitle))
+  const plain = (title: string) => {
+    let s = title
+    for (;;) {
+      const m = s.match(/^(.*\S)\s*(?:[([]([^()[\]]+)[)\]]|\s-\s+([^-]+))\s*$/)
+      const label = words(m?.[2] ?? m?.[3] ?? '')
+      if (!m?.[1] || label.length === 0 || !label.every((w) => album.has(w))) return s
+      s = m[1]
+    }
+  }
+  const [c, w] = [plain(candidate), plain(wanted)]
+  return (c !== candidate || w !== wanted) && titleMatches(c, w)
+}
+
 // Same margin as the importer (core/acquire/import.ts): different masters
 // drift by a few seconds, more on longer tracks (Doja Cat "Gun": 177 s on
 // Apple vs 181 s in the library).
