@@ -242,6 +242,25 @@ export async function findOwnedTrack(
   )
 }
 
+/** Whether the library has songs of this album under this album artist. */
+export async function hasAlbumFiledUnder(
+  db: Database,
+  albumArtist: string,
+  albumTitle: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: libraryTracks.id })
+    .from(libraryTracks)
+    .where(
+      and(
+        sql`lower(${libraryTracks.albumArtist}) = lower(${albumArtist})`,
+        sql`lower(${libraryTracks.albumTitle}) = lower(${albumTitle})`,
+      ),
+    )
+    .limit(1)
+  return rows.length > 0
+}
+
 export async function deleteLibraryTrack(db: Database, path: string): Promise<void> {
   await db.delete(libraryTracks).where(eq(libraryTracks.path, path))
 }

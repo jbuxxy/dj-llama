@@ -9,7 +9,8 @@ import {
   matchKeyFor,
   titleMatches,
 } from '@/core/catalog/match'
-import { albumTier } from '@/core/catalog/original-album'
+import { albumTier, isVariousArtistsSoundtrack } from '@/core/catalog/original-album'
+import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
 import {
@@ -18,6 +19,7 @@ import {
   deleteLibraryTrack,
   enqueueDownload,
   findOwnedTrack,
+  hasAlbumFiledUnder,
   requeueInFlightDownloads,
   updateDownload,
   upsertLibraryTrack,
@@ -192,6 +194,10 @@ export function libraryAlbumArtist(
   if (/^various artists$/i.test(credit.trim())) return credit
   return artistCreditMatches(credit, requested) ? requested : credit
 }
+
+const VARIOUS_ARTISTS = 'Various Artists'
+/** Various Artists on MusicBrainz. */
+const VARIOUS_ARTISTS_MBID = '89ad4ac3-39f7-470e-963a-56509c546377'
 
 export function createDownloader(deps: DownloaderDeps) {
   const log = deps.log ?? ((m: string) => console.log(`[downloader] ${m}`))
@@ -600,12 +606,33 @@ export function createDownloader(deps: DownloaderDeps) {
 
   // ----------------------------------------------------------------- import
 
+  /**
+   * Whether this album is filed under Various Artists instead of whoever the
+   * catalog credits. One already in the library under that credit stays
+   * there, so its missing songs join it.
+   */
+  async function filedAsVarious(row: DownloadRow): Promise<boolean> {
+    const snap = (row.catalog ?? {}) as CatalogSnapshot
+    if (row.kind !== 'album' || !snap.album || !snap.albumTracks) return false
+    if (!isVariousArtistsSoundtrack(snap.album, snap.albumTracks)) return false
+    const credit = libraryAlbumArtist(
+      snap.album.artistName,
+      snap.song?.artistName ?? row.artistName,
+    )
+    return !(
+      credit &&
+      normalize(credit) !== normalize(VARIOUS_ARTISTS) &&
+      (await hasAlbumFiledUnder(deps.db, credit, plainAlbumTitle(snap.album.title)))
+    )
+  }
+
   function metaFor(
     row: DownloadRow,
     file: DownloadedFile,
     probed: Awaited<ReturnType<typeof probe>>,
     /** Who the source credits, when it found the song on its album under someone else. */
     creditedArtist?: string,
+    various = false,
   ): {
     meta: TrackMeta
     expectedDurationMs?: number
@@ -680,6 +707,10 @@ export function createDownloader(deps: DownloaderDeps) {
       releaseGroupMbid: snap.musicbrainz?.releaseGroupId,
       albumArtistMbid: snap.musicbrainz?.artistId,
     }
+    if (various) {
+      meta.albumArtist = VARIOUS_ARTISTS
+      meta.albumArtistMbid = VARIOUS_ARTISTS_MBID
+    }
     const lib = snap.library
     if (lib) {
       if (lib.albumArtist) meta.albumArtist = lib.albumArtist
@@ -730,11 +761,12 @@ export function createDownloader(deps: DownloaderDeps) {
         )
       }
     }
+    const various = await filedAsVarious(row)
     for (const file of files) {
       const probed = await probe(file.path)
       const credited =
         typeof candidate.ref.creditedArtist === 'string' ? candidate.ref.creditedArtist : undefined
-      const { meta, expectedDurationMs, isrc } = metaFor(row, file, probed, credited)
+      const { meta, expectedDurationMs, isrc } = metaFor(row, file, probed, credited, various)
       // A person chose this file: they've judged it's the song, whatever its length.
       let check = verifyDownloaded(probed, {
         range,
@@ -854,6 +886,9 @@ export function createDownloader(deps: DownloaderDeps) {
     if (row.kind !== 'album' || !snap.albumTracks?.length) return 0
     const artist = snap.song?.artistName ?? row.artistName
     const fillsAlbum = wholeAlbumFor(row)
+    const filing = (await filedAsVarious(row))
+      ? { albumArtist: VARIOUS_ARTISTS, albumArtistMbid: VARIOUS_ARTISTS_MBID }
+      : undefined
     let queued = 0
     for (const t of snap.albumTracks) {
       const owned = await findOwnedTrack(deps.db, {
@@ -883,11 +918,12 @@ export function createDownloader(deps: DownloaderDeps) {
           fillsAlbum,
           library: fillsAlbum
             ? {
+                ...filing,
                 albumTitle: plainAlbumTitle(fillsAlbum),
                 trackNumber: t.trackNumber,
                 discNumber: t.discNumber,
               }
-            : undefined,
+            : filing,
         },
       )
       if (res.outcome === 'queued') queued++

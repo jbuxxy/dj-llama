@@ -1,4 +1,5 @@
 import { normalize } from '@/core/targets/playlist-match'
+import { splitArtists } from './match'
 import type { CatalogAlbum, CatalogTrack } from './types'
 
 // Which album did this recording *originally* come out on? Fed every
@@ -43,6 +44,27 @@ export function albumTier(album: CatalogAlbum): AlbumTier {
   if (album.isCompilation || ARTIST_COMPILATION.test(album.title)) return 2
   if (album.isSingle || SINGLE_SUFFIX.test(album.title)) return 1
   return 0
+}
+
+/** A stage show's own cast, however many of them sing. */
+const CAST = /\b(cast (recording|album)|(broadway|london|original|studio) cast)\b/i
+
+/**
+ * A soundtrack by many artists, whoever the catalog credits it to: Apple
+ * bills "The Ballad of Songbirds & Snakes" to its three biggest names. One
+ * artist with more than half the songs still counts as that artist's album.
+ */
+export function isVariousArtistsSoundtrack(
+  album: CatalogAlbum,
+  tracks: Array<{ artistName?: string }>,
+): boolean {
+  if (!isSoundtrack(album) || CAST.test(album.title)) return false
+  const songs = new Map<string, number>()
+  for (const t of tracks) {
+    const lead = normalize(splitArtists(t.artistName ?? album.artistName)[0] ?? '')
+    if (lead) songs.set(lead, (songs.get(lead) ?? 0) + 1)
+  }
+  return songs.size >= 4 && Math.max(...songs.values()) * 2 <= tracks.length
 }
 
 /** Order of preference: tiers, with a various-artists soundtrack just behind real albums. */

@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { albumTier, pickOriginalAlbum } from '@/core/catalog/original-album'
+import {
+  albumTier,
+  isVariousArtistsSoundtrack,
+  pickOriginalAlbum,
+} from '@/core/catalog/original-album'
 import type { CatalogAlbum, CatalogTrack } from '@/core/catalog/types'
 
 // Fixtures mirror real Apple Music answers captured 2026-12-01.
@@ -137,5 +141,19 @@ describe('artist greatest-hits', () => {
       v('Celebration (Single Version)', { title: 'Celebrate!', releaseDate: '1980-09-29' }),
     ])
     expect(pick?.title).toBe('Celebrate!')
+  })
+})
+
+describe('isVariousArtistsSoundtrack', () => {
+  const by = (...names: string[]) => names.map((artistName) => ({ artistName }))
+  const film = (title: string) => ({ provider: 'apple' as const, id: '1', title, artistName: 'X' })
+  const four = by('A & Z', 'B', 'C', 'D')
+  it('needs a soundtrack with four or more lead artists, none on most of it', () => {
+    const is = (title: string, tracks = four) => isVariousArtistsSoundtrack(film(title), tracks)
+    expect(is('The Film (Music From & Inspired By)')).toBe(true)
+    expect(is('Greatest Hits')).toBe(false)
+    expect(is('The Film (Original Motion Picture Soundtrack)', by('A', 'B', 'C'))).toBe(false)
+    expect(is('The Film (Soundtrack)', by('A', 'A', 'A', 'A', 'B', 'C', 'D'))).toBe(false)
+    expect(is('The Show (Original Broadway Cast Recording)')).toBe(false)
   })
 })

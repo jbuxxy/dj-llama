@@ -5,6 +5,7 @@ const db = vi.hoisted(() => ({
   enqueueDownload: vi.fn(),
   updateDownload: vi.fn(async () => {}),
   findOwnedTrack: vi.fn(async () => null),
+  hasAlbumFiledUnder: vi.fn(async () => false),
   upsertLibraryTrack: vi.fn(async () => {}),
   deleteLibraryTrack: vi.fn(async () => {}),
 }))
@@ -753,6 +754,73 @@ describe('downloader import checks', () => {
 /** The patch passed to the last updateDownload call. */
 const lastPatch = () =>
   (db.updateDownload.mock.calls.at(-1) as unknown[] | undefined)?.[2] as Record<string, unknown>
+
+describe('a soundtrack credited to its biggest names', () => {
+  const singers = ['Olivia Rodrigo', 'Rachel Zegler', 'Billy Strings', 'Molly Tuttle']
+  const credit = 'Olivia Rodrigo & Rachel Zegler'
+  const run = async (landed = singers) => {
+    db.upsertLibraryTrack.mockClear()
+    db.enqueueDownload.mockClear().mockResolvedValue({ row: { id: 2 }, created: true })
+    db.findOwnedTrack.mockImplementation((async (_db: unknown, w: { matchKey: string }) =>
+      landed.some((s) => w.matchKey.endsWith(`::by ${s.toLowerCase()}`)) &&
+      db.upsertLibraryTrack.mock.calls.length === landed.length
+        ? { id: 9 }
+        : null) as never)
+    const dz = source('deezer', [cand('deezer', 'standard', 'dz')])
+    dz.download.mockResolvedValue(
+      landed.map((s) => ({ path: `/w/${s}.mp3`, hint: { title: `By ${s}`, artistName: s } })),
+    )
+    const title = 'The Film (Music From & Inspired By)'
+    await downloader([dz]).processOne(
+      row({
+        kind: 'album',
+        artistName: credit,
+        title,
+        catalog: {
+          album: { provider: 'apple', id: 'a', title, artistName: credit },
+          albumTracks: singers.map((artistName, i) => ({
+            title: `By ${artistName}`,
+            artistName,
+            trackNumber: i + 1,
+            durationMs: 180_000,
+          })),
+        },
+      }),
+    )
+    db.findOwnedTrack.mockReset().mockResolvedValue(null)
+    return db.upsertLibraryTrack.mock.calls as unknown as [
+      unknown,
+      { path: string; albumArtist: string; artistName: string },
+    ][]
+  }
+
+  it('is filed under Various Artists, each song keeping its own artist', async () => {
+    const calls = await run()
+    expect(calls.map((c) => c[1].albumArtist)).toEqual(singers.map(() => 'Various Artists'))
+    expect(calls.map((c) => c[1].artistName)).toEqual(singers)
+    expect(calls[0]?.[1].path).toContain('/Various Artists/')
+  })
+
+  it('sends its missing songs to the same place', async () => {
+    await run(singers.slice(0, 3))
+    expect(db.enqueueDownload).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        title: 'By Molly Tuttle',
+        catalog: expect.objectContaining({
+          library: expect.objectContaining({ albumArtist: 'Various Artists' }),
+        }),
+      }),
+    )
+  })
+
+  it('stays where it is when the library already has it under that credit', async () => {
+    db.hasAlbumFiledUnder.mockResolvedValue(true)
+    const calls = await run()
+    db.hasAlbumFiledUnder.mockResolvedValue(false)
+    expect(calls[0]?.[1].albumArtist).toBe(credit)
+  })
+})
 
 describe('an album with a song already owned as a single', () => {
   // The library has "One" as a single, not on the album.
