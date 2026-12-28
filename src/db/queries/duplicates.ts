@@ -60,6 +60,11 @@ export async function countByFolder(db: Database): Promise<Map<string, number>> 
   return new Map(rows.map((r) => [r.folder, r.n]))
 }
 
+export async function getTrackByPath(db: Database, path: string) {
+  const [row] = await db.select().from(libraryTracks).where(eq(libraryTracks.path, path))
+  return row ?? null
+}
+
 export const listIgnores = (db: Database) =>
   db.select().from(duplicateIgnores).orderBy(desc(duplicateIgnores.createdAt))
 

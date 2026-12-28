@@ -1,6 +1,6 @@
-import { realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { mkdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
-import { exists, moveFile, playsThrough } from '@/core/acquire/import'
+import { exists, moveFile, playsThrough, writeWithTagsOf } from '@/core/acquire/import'
 import { toPlexPath } from '@/core/acquire/plex-folder'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
@@ -11,6 +11,7 @@ import {
   cancelUpgradesOf,
   countByFolder,
   deleteTrash,
+  getTrackByPath,
   getTrash,
   hasActiveUpgrade,
   listCoverPaths,
@@ -31,6 +32,7 @@ import {
   usesOnly,
 } from './duplicate-playlists'
 import {
+  betterSingle,
   type DuplicateCopy,
   type DuplicateSet,
   type SetWarnings,
@@ -43,6 +45,9 @@ import { embeddedCover } from './embedded-cover'
 // the rest to a trash folder. For each set, in this order: check the master
 // is a healthy file, point every playlist at it, confirm that with Plex, and
 // only then move files. Any failure leaves that set's files where they are.
+// When a single being removed sounds better than the album's copy, or that copy
+// is damaged, the single's audio goes on the album under the master's name and
+// tags, and the album's old file goes to the trash.
 
 /** Hidden, so library scans (ours and Plex's) skip it; on the music disk, so moving is instant. */
 export const TRASH_DIR = '.djllama-trash'
@@ -265,7 +270,7 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
         title: set.title,
         master,
         removed,
-        ...warningsFor(set.copies, master.id, d.removeIds),
+        ...warningsFor(set, master.id, d.removeIds),
       })
       if (!toPlex) continue
       const gone = new Set(removed.map((c) => toPlex(c.path).normalize('NFC')))
@@ -288,12 +293,17 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     }
   }
 
-  async function moveToTrash(row: LibraryTrackRow, masterPath: string, musicRoot: string) {
+  /** The trash entry's id, or null when the file was already gone. */
+  async function moveToTrash(
+    row: LibraryTrackRow,
+    masterPath: string,
+    musicRoot: string,
+  ): Promise<number | null> {
     const st = await stat(row.path).catch(() => null)
     if (!st) {
       // Already gone from disk: only the record is left.
       await deleteLibraryTrack(deps.db, row.path)
-      return
+      return null
     }
     const now = Date.now()
     const { id: _id, ...track } = row
@@ -322,11 +332,93 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     // Only succeeds when nothing at all is left in the folder.
     await rmdir(dirname(row.path)).catch(() => {})
     log(`moved to trash: ${row.path} (keeping ${masterPath})`)
+    return entry.id
   }
 
   /** The artist folder: an emptied album folder may be gone by the time Plex looks. */
   const scanTarget = (path: string, musicRoot: string) =>
     dirname(dirname(path)) === musicRoot ? path : dirname(path)
+
+  /** The single to put in the master's place, or null to keep the master's own audio. */
+  async function pickSwap(
+    set: DuplicateSet,
+    master: DuplicateCopy,
+    removed: DuplicateCopy[],
+    rows: Map<number, LibraryTrackRow>,
+  ): Promise<DuplicateCopy | null> {
+    const plays = (c: DuplicateCopy) => playsThrough(c.path, c.durationMs)
+    // "Lossless" made from a lossy file only looks better.
+    const honest = removed.filter((c) => !rows.get(c.id)?.suspectTranscode).map((c) => c.id)
+    const better = betterSingle(set, master.id, honest)
+    if (better && (await plays(better)).ok) return better
+    const own = await plays(master)
+    if (own.ok) return null
+    if (master.onAlbum && !set.mayDiffer) {
+      const singles = removed
+        .filter((c) => !c.onAlbum && c !== better)
+        .sort((a, b) => (b.bitrateKbps ?? 0) - (a.bitrateKbps ?? 0))
+      for (const c of singles) if ((await plays(c)).ok) return c
+    }
+    throw new DuplicatesError(`The master doesn't play cleanly: ${own.reason}`)
+  }
+
+  const swappedPath = (master: DuplicateCopy, from: DuplicateCopy) =>
+    master.path.slice(0, -extname(master.path).length) + extname(from.path).toLowerCase()
+
+  /** Puts `from`'s audio at `dest`, the master's place, and the old master in the trash. */
+  async function swapIn(
+    from: LibraryTrackRow,
+    master: LibraryTrackRow,
+    dest: string,
+    musicRoot: string,
+  ): Promise<void> {
+    const made = join(musicRoot, TRASH_DIR, `swap-${master.id}${extname(dest)}`)
+    await mkdir(dirname(made), { recursive: true })
+    try {
+      const cover = (await embeddedCover(master.path))
+        ? master.path
+        : (await embeddedCover(from.path))
+          ? from.path
+          : null
+      await writeWithTagsOf(from.path, master.path, cover, made, {
+        artistName: master.artistName,
+        albumArtist: master.albumArtist ?? undefined,
+        albumTitle: master.albumTitle ?? master.title,
+        title: master.title,
+        trackNumber: master.trackNumber ?? undefined,
+        discNumber: master.discNumber ?? undefined,
+        year: master.releaseYear ? String(master.releaseYear) : undefined,
+        isrc: master.isrc ?? undefined,
+        releaseGroupMbid: master.releaseGroupMbid ?? undefined,
+        albumArtistMbid: master.albumArtistMbid ?? undefined,
+      })
+      const ok = await playsThrough(made, from.durationMs)
+      if (!ok.ok) throw new DuplicatesError(`The better copy couldn't be prepared: ${ok.reason}`)
+      const entry = await moveToTrash(master, dest, musicRoot)
+      try {
+        await moveFile(made, dest)
+      } catch (err) {
+        if (entry) await restore(entry)
+        throw err
+      }
+      const { id: _i, createdAt: _c, fileMtime: _m, upgradeCheckedAt: _u, ...track } = master
+      await upsertLibraryTrack(deps.db, {
+        ...track,
+        path: dest,
+        durationMs: from.durationMs,
+        codec: from.codec,
+        bitrateKbps: from.bitrateKbps,
+        bitDepth: from.bitDepth,
+        qualityTier: from.qualityTier,
+        suspectTranscode: from.suspectTranscode,
+        source: from.source,
+        downloadId: from.downloadId,
+      })
+      log(`put the better copy on the album: ${from.path} -> ${dest}`)
+    } finally {
+      await rm(made, { force: true }).catch(() => {})
+    }
+  }
 
   async function resolveOne(
     d: Decision,
@@ -339,7 +431,7 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
   ): Promise<number> {
     // Fresh each time: an earlier set, or a download, may have changed things.
     const { sets, rows } = await allSets()
-    const { master, removed } = pick(new Map(sets.map((s) => [s.id, s])), d)
+    const { set, master, removed } = pick(new Map(sets.map((s) => [s.id, s])), d)
 
     for (const c of [master, ...removed]) {
       if (!c.path.startsWith(`${ctx.musicRoot}/`)) {
@@ -354,8 +446,11 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
         throw new DuplicatesError('Two of these copies are the same file on disk.')
       }
     }
-    const decoded = await playsThrough(master.path, master.durationMs)
-    if (!decoded.ok) throw new DuplicatesError(`The master doesn't play cleanly: ${decoded.reason}`)
+    const swap = await pickSwap(set, master, removed, rows)
+    const dest = swap ? swappedPath(master, swap) : master.path
+    if (dest !== master.path && (await exists(dest))) {
+      throw new DuplicatesError('Another file already has the name the better copy would get.')
+    }
     const paths = removed.map((c) => c.path)
     if (await hasActiveUpgrade(deps.db, [master.path, ...paths])) {
       throw new DuplicatesError('A better copy is downloading right now. Try again shortly.')
@@ -365,6 +460,16 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
       const toPlex = ctx.toPlex
       const gone = new Set(paths.map((p) => toPlex(p).normalize('NFC')))
       const masterFile = toPlex(master.path)
+      // Plex knows a song by its file name. With a new one (.mp3 to .flac) it
+      // becomes a new song, which playlists would lose.
+      if (
+        dest !== master.path &&
+        [master.path, ...paths].some((p) => playlistsUsing(ctx.index, toPlex(p)).length > 0)
+      ) {
+        throw new DuplicatesError(
+          "The single is the better copy, but it's a different file type and the song is in a playlist, which would lose it. Choose the single as master to keep it.",
+        )
+      }
       for (const a of ctx.index.accounts) {
         const lists = a.lists.filter((l) => l.files.some((f) => usesOnly(f, gone)))
         if (lists.length === 0) continue
@@ -389,8 +494,13 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
       }
     }
 
+    if (swap) {
+      const row = (c: DuplicateCopy) => rows.get(c.id) as LibraryTrackRow
+      await swapIn(row(swap), row(master), dest, ctx.musicRoot)
+      paths.push(dest)
+    }
     for (const c of removed) {
-      await moveToTrash(rows.get(c.id) as LibraryTrackRow, master.path, ctx.musicRoot)
+      await moveToTrash(rows.get(c.id) as LibraryTrackRow, dest, ctx.musicRoot)
     }
     await deps
       .scan(paths.map((p) => scanTarget(p, ctx.musicRoot)))
@@ -455,11 +565,18 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
   async function restore(id: number): Promise<void> {
     const entry = await getTrash(deps.db, id)
     if (!entry) throw new DuplicatesError('That file is no longer in the trash.')
-    if (await exists(entry.originalPath)) {
-      throw new DuplicatesError('Another file is in its place now.')
-    }
     if (!(await exists(entry.trashPath))) {
       throw new DuplicatesError('The file is missing from the trash folder.')
+    }
+    if (await exists(entry.originalPath)) {
+      // A better copy took its place under the same name: they trade places.
+      const musicRoot = await root()
+      const now =
+        entry.masterPath === entry.originalPath
+          ? await getTrackByPath(deps.db, entry.originalPath)
+          : null
+      if (!now) throw new DuplicatesError('Another file is in its place now.')
+      await moveToTrash(now, entry.originalPath, musicRoot)
     }
     await moveFile(entry.trashPath, entry.originalPath)
     const {

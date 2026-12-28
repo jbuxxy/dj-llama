@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Disc3, ListMusic, RotateCcw, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { betterSingles, removableFor } from '@/core/library/duplicate-rules'
+import { betterSingle, removableFor } from '@/core/library/duplicate-rules'
 import { errMsg } from '@/core/validation'
 import { useDebouncedValue } from '../../hooks/use-debounced-value'
 import {
@@ -334,8 +334,7 @@ function SetCard({
   busy: boolean
 }) {
   const nothing = choice.removeIds.length === 0
-  // Nothing marked because the single sounds better: ticking the song is the decision.
-  const better = set.mayDiffer ? [] : betterSingles(set.copies, choice.masterId)
+  const better = betterSingle(set, choice.masterId, choice.removeIds)
   return (
     <li className="rounded-lg border border-border bg-surface p-4 space-y-3">
       <div className="flex items-start justify-between gap-3">
@@ -344,11 +343,8 @@ function SetCard({
             type="checkbox"
             className="accent-accent h-4 w-4 mt-1 shrink-0"
             checked={selected && !nothing}
-            disabled={nothing && better.length === 0}
-            onChange={(e) => {
-              if (e.target.checked && nothing) onChoice({ ...choice, removeIds: better })
-              onSelect(e.target.checked)
-            }}
+            disabled={nothing}
+            onChange={(e) => onSelect(e.target.checked)}
             aria-label={`Select ${set.title}`}
           />
           <span className="min-w-0">
@@ -366,10 +362,15 @@ function SetCard({
           removing one.
         </p>
       )}
-      {nothing && better.length > 0 && (
+      {better && (
         <p className="text-xs text-muted">
-          The single sounds better than the master, so it isn't marked. Tick the song to remove the
-          single anyway, or choose the single as master.
+          The single sounds better, so its audio takes the album copy's place. The album's old file
+          goes to the trash.
+        </p>
+      )}
+      {nothing && !set.mayDiffer && (
+        <p className="text-xs text-muted">
+          Nothing is marked here. Tick Remove on a copy to select this song.
         </p>
       )}
       <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -585,6 +586,12 @@ function ReviewDialog({
                   <p className="text-muted break-all">
                     <Badge variant="success">Keep</Badge> {i.master.path}
                   </p>
+                  {i.swapFrom && (
+                    <p className="text-muted">
+                      With the better audio from {i.swapFrom.albumTitle ?? 'the single'} (
+                      {quality(i.swapFrom)}). The album's old file goes to the trash.
+                    </p>
+                  )}
                   {i.removed.map((c) => (
                     <p key={c.id} className="text-muted break-all">
                       <Badge variant="destructive">Trash</Badge> {c.path}
@@ -596,8 +603,9 @@ function ReviewDialog({
           </section>
           <p className="text-xs text-muted">
             Playlists are switched and checked first. If one can't be updated, that song's files
-            stay where they are. You can restore from the trash for 30 days, but restoring doesn't
-            change playlists back.
+            stay where they are. If an album's copy turns out to be damaged, a healthy single being
+            removed takes its place. You can restore from the trash for 30 days, but restoring
+            doesn't change playlists back.
           </p>
         </>
       ) : null}

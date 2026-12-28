@@ -297,6 +297,34 @@ export async function writeTagged(
   await runFfmpeg([...args, ...tagArgs(tagMeta, ext), dest])
 }
 
+/**
+ * One file's audio with another's tags and cover, no re-encode: how a better
+ * copy takes an album track's place.
+ */
+export async function writeWithTagsOf(
+  audio: string,
+  tagsFrom: string,
+  coverFrom: string | null,
+  dest: string,
+  meta: TrackMeta,
+): Promise<void> {
+  const ext = extname(dest).toLowerCase()
+  const cover = ['.mp3', '.flac', '.m4a'].includes(ext) ? coverFrom : null
+  const args = [...localInput(audio), ...localInput(tagsFrom)]
+  if (cover) args.push(...localInput(cover))
+  args.push('-map', '0:a:0')
+  if (cover) args.push('-map', '2:v:0', '-disposition:v', 'attached_pic')
+  args.push('-c', 'copy', '-map_metadata', '1')
+  // Loudness was measured on the other file's audio.
+  for (const k of ['TRACK_GAIN', 'TRACK_PEAK', 'ALBUM_GAIN', 'ALBUM_PEAK']) {
+    args.push('-metadata', `REPLAYGAIN_${k}=`)
+  }
+  if (ext === '.mp3') args.push('-id3v2_version', '3')
+  const tagMeta =
+    ext === '.m4a' ? { ...meta, releaseGroupMbid: undefined, albumArtistMbid: undefined } : meta
+  await runFfmpeg([...args, ...tagArgs(tagMeta, ext), dest])
+}
+
 /** Move across filesystems (downloads and the library are separate mounts). */
 export async function moveFile(src: string, dest: string): Promise<void> {
   await mkdir(dirname(dest), { recursive: true })

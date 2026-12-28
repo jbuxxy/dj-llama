@@ -58,6 +58,7 @@ beforeEach(() => {
               removed: [set.copies[2]],
               gaps: [],
               lowerQuality: false,
+              swapFrom: null,
             },
           ],
           playlists: [{ user: 'jo', title: 'Road trip', songs: 1 }],
@@ -130,29 +131,18 @@ it('removes nothing until the review is confirmed', async () => {
   )
 })
 
-it('lets a better-sounding single be removed on purpose, never by Select all', async () => {
+it('says when a better-sounding single takes the album copy’s place', async () => {
   const single = { ...copy(5, 'Beetlebum Single', false), title: 'Beetlebum' }
   const album = { ...copy(4, 'Blur', true), title: 'Beetlebum', qualityTier: 'standard' }
-  const better = {
-    ...set,
-    id: 'b'.repeat(20),
-    title: 'Beetlebum',
-    copies: [album, single],
-    masterId: 4,
-    removeIds: [] as number[],
-  }
-  sets = [set, better]
+  const better = { ...set, id: 'b'.repeat(20), title: 'Beetlebum', copies: [album, single] }
+  sets = [set, { ...better, masterId: 4, removeIds: [5] }]
   show()
-  fireEvent.click(await screen.findByLabelText('Select all 1 marked on this page'))
-  expect(screen.getByRole('button', { name: 'Review 1 song' })).toBeTruthy()
-  expect(screen.getByText(/The single sounds better than the master/)).toBeTruthy()
-  const box = screen.getByLabelText('Select Beetlebum') as HTMLInputElement
-  expect(box.checked).toBe(false)
-  fireEvent.click(box)
-  expect(
-    (screen.getByLabelText('Remove the copy from Beetlebum Single') as HTMLInputElement).checked,
-  ).toBe(true)
+  fireEvent.click(await screen.findByLabelText('Select all 2 marked on this page'))
   expect(screen.getByRole('button', { name: 'Review 2 songs' })).toBeTruthy()
+  expect(screen.getAllByText(/The single sounds better, so its audio takes/)).toHaveLength(1)
+  fireEvent.click(screen.getByLabelText('Remove the copy from Beetlebum Single'))
+  expect(screen.getByText(/Tick Remove on a copy to select this song/)).toBeTruthy()
+  expect((screen.getByLabelText('Select Beetlebum') as HTMLInputElement).disabled).toBe(true)
 })
 
 it("shows each copy's cover and song title", async () => {

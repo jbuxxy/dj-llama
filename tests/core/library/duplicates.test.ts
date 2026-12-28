@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* biome-ignore-all lint/style/noNonNullAssertion: sets just built */
 import { describe, expect, it } from 'vitest'
 import { removableFor, warningsFor } from '@/core/library/duplicate-rules'
 import { findDuplicateSets, type LibraryTrackRow } from '@/core/library/duplicates'
@@ -23,15 +24,20 @@ const counts = new Map([
 ])
 
 describe('findDuplicateSets', () => {
-  it('keeps the album copy over a better sounding single, but does not remove the single', () => {
+  it("puts a better sounding single's audio on the album, unless it may be another recording", () => {
     const album = row('/m/Blur/Blur/02.mp3')
     const single = row('/m/Blur/Song 2/01.flac', { qualityTier: 'lossless' })
     const [set] = findDuplicateSets([single, album], counts)
     expect(set?.masterId).toBe(album.id)
-    expect(set?.removeIds).toEqual([])
-    expect(warningsFor(set?.copies ?? [], album.id, [single.id])).toEqual({
+    expect(set?.removeIds).toEqual([single.id])
+    expect(warningsFor(set!, album.id, [single.id])).toEqual({
       gaps: [],
+      lowerQuality: false,
+      swapFrom: expect.objectContaining({ id: single.id }),
+    })
+    expect(warningsFor({ ...set!, mayDiffer: true }, album.id, [single.id])).toMatchObject({
       lowerQuality: true,
+      swapFrom: null,
     })
   })
 
@@ -41,7 +47,7 @@ describe('findDuplicateSets', () => {
     const s = row('/m/Blur/Song 2/01.mp3')
     const [set] = findDuplicateSets([a, b, s], counts)
     expect(set?.removeIds).toEqual([s.id])
-    expect(warningsFor(set?.copies ?? [], a.id, [b.id]).gaps).toEqual(['Best Of'])
+    expect(warningsFor(set!, a.id, [b.id]).gaps).toEqual(['Best Of'])
   })
 
   it('leaves different lengths, live takes and unknown lengths apart', () => {

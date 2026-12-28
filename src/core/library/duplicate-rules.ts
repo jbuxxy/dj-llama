@@ -42,42 +42,63 @@ export type DuplicateSet = {
 
 /**
  * What to remove by default once `masterId` is kept: singles only. Copies on
- * other albums are shown but never marked, and neither is a single that
- * sounds better than the master.
+ * other albums are shown but never marked. A single that sounds better than an
+ * album's copy takes its place there (betterSingle); next to a single as
+ * master it stays unmarked.
  */
 export function removableFor(copies: DuplicateCopy[], masterId: number): number[] {
   const master = copies.find((c) => c.id === masterId)
   if (!master) return []
   return copies
     .filter(
-      (c) => c.id !== masterId && !c.onAlbum && tier(c.qualityTier) <= tier(master.qualityTier),
+      (c) =>
+        c.id !== masterId &&
+        !c.onAlbum &&
+        (master.onAlbum || tier(c.qualityTier) <= tier(master.qualityTier)),
     )
     .map((c) => c.id)
 }
 
-/** Singles left unmarked only because they sound better than the master. */
-export function betterSingles(copies: DuplicateCopy[], masterId: number): number[] {
-  const master = copies.find((c) => c.id === masterId)
-  if (!master) return []
-  return copies
-    .filter(
-      (c) => c.id !== masterId && !c.onAlbum && tier(c.qualityTier) > tier(master.qualityTier),
-    )
-    .map((c) => c.id)
+/**
+ * The single whose audio should take the master's place on the album: one
+ * being removed that sounds better. Only for the same recording.
+ */
+export function betterSingle(
+  set: Pick<DuplicateSet, 'copies' | 'mayDiffer'>,
+  masterId: number,
+  removeIds: number[],
+): DuplicateCopy | null {
+  const master = set.copies.find((c) => c.id === masterId)
+  if (!master?.onAlbum || set.mayDiffer) return null
+  return (
+    set.copies
+      .filter(
+        (c) =>
+          removeIds.includes(c.id) && !c.onAlbum && tier(c.qualityTier) > tier(master.qualityTier),
+      )
+      .sort(
+        (a, b) =>
+          tier(b.qualityTier) - tier(a.qualityTier) || (b.bitrateKbps ?? 0) - (a.bitrateKbps ?? 0),
+      )[0] ?? null
+  )
 }
 
 export type SetWarnings = {
   /** Albums that will miss this song. */
   gaps: string[]
-  /** A removed copy sounds better than the master. */
+  /** A removed copy sounds better than the master, and its audio isn't kept. */
   lowerQuality: boolean
+  /** The better-sounding single whose audio goes on the album, under the master's name. */
+  swapFrom: DuplicateCopy | null
 }
 
 export function warningsFor(
-  copies: DuplicateCopy[],
+  set: Pick<DuplicateSet, 'copies' | 'mayDiffer'>,
   masterId: number,
   removeIds: number[],
 ): SetWarnings {
+  const { copies } = set
+  const swapFrom = betterSingle(set, masterId, removeIds)
   const removed = copies.filter((c) => removeIds.includes(c.id))
   const kept = copies.filter((c) => !removeIds.includes(c.id))
   const master = copies.find((c) => c.id === masterId)
@@ -89,6 +110,9 @@ export function warningsFor(
           .map((c) => c.albumTitle ?? c.folder),
       ),
     ],
-    lowerQuality: removed.some((c) => tier(c.qualityTier) > tier(master?.qualityTier ?? null)),
+    lowerQuality: removed.some(
+      (c) => tier(c.qualityTier) > tier((swapFrom ?? master)?.qualityTier ?? null),
+    ),
+    swapFrom,
   }
 }

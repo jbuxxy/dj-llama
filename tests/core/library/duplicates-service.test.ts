@@ -20,7 +20,11 @@ import { makeTestDb } from '../../helpers/test-db'
 vi.mock('@/core/acquire/import', async (orig) => ({
   ...(await orig<typeof import('@/core/acquire/import')>()),
   playsThrough: async (path: string) =>
-    (await readFile(path, 'utf8')) === 'audio' ? { ok: true } : { ok: false, reason: 'broken' },
+    (await readFile(path, 'utf8')).startsWith('audio')
+      ? { ok: true }
+      : { ok: false, reason: 'broken' },
+  writeWithTagsOf: async (from: string, _tags: string, _cover: string | null, dest: string) =>
+    copyFile(from, dest),
 }))
 
 vi.mock('@/core/library/embedded-cover', () => ({
@@ -188,8 +192,10 @@ describe('duplicates service', () => {
 
   it('refuses a broken master and a file that is being upgraded', async () => {
     await writeFile(albumFile(), 'not audio')
+    await writeFile(singleFile(), 'not audio')
     expect((await run(service())).results[0]?.ok).toBe(false)
     await copyFile(audio, albumFile())
+    await copyFile(audio, singleFile())
     await db.insert(schema.downloads).values({
       kind: 'track',
       artistName: 'Blur',
@@ -228,6 +234,73 @@ describe('duplicates service', () => {
     expect(await service().cover(id('Loose'))).toBeNull()
   })
 
+  const setSingle = (over: Record<string, unknown>) =>
+    db.update(schema.libraryTracks).set(over).where(eq(schema.libraryTracks.path, singleFile()))
+  const albumRow = async () =>
+    (await db.select().from(schema.libraryTracks)).find(
+      (r) => r.albumTitle === 'Blur' && r.title === 'Track 2',
+    )
+
+  it("puts a better single in the album copy's place, and restoring swaps them back", async () => {
+    await writeFile(singleFile(), 'audio, but better')
+    await setSingle({ qualityTier: 'high', bitrateKbps: 320 })
+    plex.setPlaylist('p1', 'Mix', ['x', 'single', 'y'])
+    const s = service()
+    const p = await s.preview([await decision(s)])
+    expect(p.items[0]).toMatchObject({ lowerQuality: false, swapFrom: { path: singleFile() } })
+    expect((await run(s)).results).toMatchObject([{ ok: true, removed: 1 }])
+    expect(await readFile(albumFile(), 'utf8')).toBe('audio, but better')
+    expect(await there(singleFile())).toBe(false)
+    expect(plex.order('p1')).toEqual(['x', 'album', 'y'])
+    expect(await albumRow()).toMatchObject({
+      path: albumFile(),
+      qualityTier: 'high',
+      bitrateKbps: 320,
+    })
+    const trash = await s.trash()
+    expect(trash.map((t) => t.originalPath).sort()).toEqual([albumFile(), singleFile()].sort())
+    await s.restore(trash.find((t) => t.originalPath === albumFile())!.id)
+    expect(await readFile(albumFile(), 'utf8')).toBe('audio')
+    expect((await albumRow())?.qualityTier).toBe('standard')
+    // The better copy is in the trash now, not lost.
+    expect((await s.trash()).filter((t) => t.originalPath === albumFile())).toHaveLength(1)
+    expect((await readdir(join(root, TRASH_DIR))).filter((f) => f.startsWith('swap'))).toEqual([])
+  })
+
+  it('replaces a damaged album copy with a healthy single', async () => {
+    await writeFile(albumFile(), 'broken')
+    expect((await run(service())).results[0]).toMatchObject({ ok: true, removed: 1 })
+    expect(await readFile(albumFile(), 'utf8')).toBe('audio')
+    expect(await there(singleFile())).toBe(false)
+  })
+
+  it('keeps a good album copy when the better single is damaged', async () => {
+    await writeFile(singleFile(), 'broken')
+    await setSingle({ qualityTier: 'high' })
+    expect((await run(service())).results[0]?.ok).toBe(true)
+    expect(await readFile(albumFile(), 'utf8')).toBe('audio')
+    expect((await albumRow())?.qualityTier).toBe('standard')
+  })
+
+  it('changes the file type only when no playlist has the song', async () => {
+    await rm(singleFile())
+    await db.delete(schema.libraryTracks).where(eq(schema.libraryTracks.path, singleFile()))
+    await add('Blur/Track 2 - Single/01.flac', 'Track 2', 'Track 2 - Single')
+    const flac = join(root, 'Blur/Track 2 - Single/01.flac')
+    await db
+      .update(schema.libraryTracks)
+      .set({ qualityTier: 'lossless' })
+      .where(eq(schema.libraryTracks.path, flac))
+    plex.setPlaylist('p1', 'Mix', ['x', 'album'])
+    const job = await run(service())
+    expect(job.results[0]?.error).toContain('different file type')
+    expect(await there(flac)).toBe(true)
+    plex.setPlaylist('p1', 'Mix', ['x'])
+    expect((await run(service())).results[0]?.ok).toBe(true)
+    expect((await albumRow())?.path).toBe(join(root, 'Blur/Blur/02.flac'))
+    expect(await there(albumFile())).toBe(false)
+  })
+
   it('lists songs with something marked before ones that need a decision', async () => {
     await add('Abba/Album/01.mp3', 'Aaa', 'Album')
     await add('Abba/Aaa/01.mp3', 'Aaa', 'Aaa')
@@ -235,8 +308,12 @@ describe('duplicates service', () => {
     const id = better.find((r) => r.path.endsWith('Abba/Aaa/01.mp3'))!.id
     await db
       .update(schema.libraryTracks)
-      .set({ qualityTier: 'high', artistName: 'Abba' })
+      .set({ isrc: 'GBAYE9700001' })
       .where(eq(schema.libraryTracks.id, id))
+    await db
+      .update(schema.libraryTracks)
+      .set({ isrc: 'GBAYE9700002' })
+      .where(eq(schema.libraryTracks.path, join(root, 'Abba/Album/01.mp3')))
     const { items } = await service().list({ kind: 'leftovers', limit: 50, offset: 0 })
     const marked = items.map((s) => s.removeIds.length > 0)
     expect(marked).toContain(false)

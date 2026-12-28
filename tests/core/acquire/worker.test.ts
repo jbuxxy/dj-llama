@@ -267,6 +267,16 @@ describe('search failures', () => {
 })
 
 describe('automatic failure handling', () => {
+  it('keeps searching past copies an upgrade would refuse', async () => {
+    const first = source('deezer', [cand('deezer', 'standard', 'same')])
+    const second = source('soulseek', [cand('soulseek', 'lossless', 'better')])
+    await downloader([first, second]).processOne(
+      row({ replacesPath: '/music/A/B/01.flac', catalog: { upgradeFromTier: 'high' } }),
+    )
+    expect(first.download).not.toHaveBeenCalled()
+    expect(second.download.mock.calls[0]?.[0].label).toBe('better')
+  })
+
   it('rejects a corrupt file and blocklists that candidate', async () => {
     io.decodesCleanly.mockResolvedValueOnce({
       ok: false,

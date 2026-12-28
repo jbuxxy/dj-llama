@@ -574,6 +574,8 @@ export function createDownloader(deps: DownloaderDeps) {
     wanted: Wanted,
     range: QualityRange,
     blocklist: Set<string>,
+    /** An upgrade: only copies better than this are any use. */
+    betterThan?: QualityTier,
   ): Promise<{ ranked: Array<SourceCandidate & { sourcePriority: number }>; errors: string[] }> {
     const sources = await deps.sources()
     const all: Array<SourceCandidate & { sourcePriority: number }> = []
@@ -590,6 +592,7 @@ export function createDownloader(deps: DownloaderDeps) {
         if (!sourceCanSatisfy(await source.deliverable(), range)) continue
         const found = (await source.search(wanted))
           .filter((c) => !blocklist.has(candidateKey(c)))
+          .filter((c) => !betterThan || tierRank(c.tier) > tierRank(betterThan))
           .map((c) => ({ ...c, sourcePriority: i }))
         health.recordSuccess(source.id)
         all.push(...found)
@@ -1004,14 +1007,13 @@ export function createDownloader(deps: DownloaderDeps) {
 
       const wanted = wantedFor(row)
       const blocklist = new Set(row.blocklist ?? [])
-      const found = await findCandidates(wanted, range, blocklist)
-      const errors = found.errors
       // An upgrade only downloads something better than the copy it replaces.
-      const upgradeFrom = (row.catalog as CatalogSnapshot | null)?.upgradeFromTier
-      const candidates =
-        row.replacesPath && upgradeFrom
-          ? found.ranked.filter((c) => tierRank(c.tier) > tierRank(upgradeFrom))
-          : found.ranked
+      const upgradeFrom = row.replacesPath
+        ? (row.catalog as CatalogSnapshot | null)?.upgradeFromTier
+        : undefined
+      const found = await findCandidates(wanted, range, blocklist, upgradeFrom)
+      const errors = found.errors
+      const candidates = found.ranked
       if (row.replacesPath && candidates.length === 0 && errors.length === 0) {
         await set(row, {
           status: 'not_found',
