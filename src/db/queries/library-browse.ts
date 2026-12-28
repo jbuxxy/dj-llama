@@ -88,8 +88,12 @@ export async function listLibraryArtists(
       -- shows only what's actually owned.
       HAVING count(al.id) > 0
     )
-    SELECT a.key, a.name, a.mbid, a.genres, a.album_count, m.image_url, count(*) OVER ()::int AS total
-    FROM a LEFT JOIN artists m ON m.mbid::text = a.mbid::text
+    SELECT a.key, a.name, a.mbid, a.genres, a.album_count, count(*) OVER ()::int AS total,
+      -- Not a join: the id isn't unique in artists, and a second row would
+      -- list the artist twice.
+      (SELECT m.image_url FROM artists m
+        WHERE m.musicbrainz_id = a.mbid AND m.image_url IS NOT NULL LIMIT 1) AS image_url
+    FROM a
     ORDER BY lower(a.name)
     LIMIT ${opts.limit} OFFSET ${opts.offset}
   `)
