@@ -34,10 +34,12 @@ const set = {
   mayDiffer: false,
 }
 let isAdmin = true
+let sets = [set]
 let posts: Array<{ url: string; body: unknown }> = []
 
 beforeEach(() => {
   isAdmin = true
+  sets = [set]
   posts = []
   vi.stubGlobal(
     'fetch',
@@ -66,8 +68,8 @@ beforeEach(() => {
         return json({ running: false, total: 0, results: [] })
       if (url.includes('/library/duplicates'))
         return json({
-          items: [set],
-          total: 1,
+          items: sets,
+          total: sets.length,
           counts: { leftovers: 1, albums: 0, ignored: 0 },
           playlistsReady: true,
         })
@@ -126,6 +128,31 @@ it('removes nothing until the review is confirmed', async () => {
       allowUnreadable: false,
     }),
   )
+})
+
+it('lets a better-sounding single be removed on purpose, never by Select all', async () => {
+  const single = { ...copy(5, 'Beetlebum Single', false), title: 'Beetlebum' }
+  const album = { ...copy(4, 'Blur', true), title: 'Beetlebum', qualityTier: 'standard' }
+  const better = {
+    ...set,
+    id: 'b'.repeat(20),
+    title: 'Beetlebum',
+    copies: [album, single],
+    masterId: 4,
+    removeIds: [] as number[],
+  }
+  sets = [set, better]
+  show()
+  fireEvent.click(await screen.findByLabelText('Select all 1 marked on this page'))
+  expect(screen.getByRole('button', { name: 'Review 1 song' })).toBeTruthy()
+  expect(screen.getByText(/The single sounds better than the master/)).toBeTruthy()
+  const box = screen.getByLabelText('Select Beetlebum') as HTMLInputElement
+  expect(box.checked).toBe(false)
+  fireEvent.click(box)
+  expect(
+    (screen.getByLabelText('Remove the copy from Beetlebum Single') as HTMLInputElement).checked,
+  ).toBe(true)
+  expect(screen.getByRole('button', { name: 'Review 2 songs' })).toBeTruthy()
 })
 
 it("shows each copy's cover and song title", async () => {

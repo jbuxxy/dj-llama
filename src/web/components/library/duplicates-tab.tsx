@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Disc3, ListMusic, RotateCcw, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { removableFor } from '@/core/library/duplicate-rules'
+import { betterSingles, removableFor } from '@/core/library/duplicate-rules'
 import { errMsg } from '@/core/validation'
 import { useDebouncedValue } from '../../hooks/use-debounced-value'
 import {
@@ -250,7 +250,7 @@ export function DuplicatesTab() {
                   setSelected(new Set(e.target.checked ? ready.map((s) => s.id) : []))
                 }
               />
-              Select all on this page
+              Select all {ready.length} marked on this page
             </label>
             <Button
               size="sm"
@@ -334,6 +334,8 @@ function SetCard({
   busy: boolean
 }) {
   const nothing = choice.removeIds.length === 0
+  // Nothing marked because the single sounds better: ticking the song is the decision.
+  const better = set.mayDiffer ? [] : betterSingles(set.copies, choice.masterId)
   return (
     <li className="rounded-lg border border-border bg-surface p-4 space-y-3">
       <div className="flex items-start justify-between gap-3">
@@ -342,8 +344,11 @@ function SetCard({
             type="checkbox"
             className="accent-accent h-4 w-4 mt-1 shrink-0"
             checked={selected && !nothing}
-            disabled={nothing}
-            onChange={(e) => onSelect(e.target.checked)}
+            disabled={nothing && better.length === 0}
+            onChange={(e) => {
+              if (e.target.checked && nothing) onChoice({ ...choice, removeIds: better })
+              onSelect(e.target.checked)
+            }}
             aria-label={`Select ${set.title}`}
           />
           <span className="min-w-0">
@@ -359,6 +364,12 @@ function SetCard({
         <p className="text-xs text-muted">
           These may be different recordings, such as a remaster or a clean version. Listen before
           removing one.
+        </p>
+      )}
+      {nothing && better.length > 0 && (
+        <p className="text-xs text-muted">
+          The single sounds better than the master, so it isn't marked. Tick the song to remove the
+          single anyway, or choose the single as master.
         </p>
       )}
       <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

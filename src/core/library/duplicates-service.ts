@@ -208,7 +208,11 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
           )) &&
         (!opts.folder || s.copies.some((c) => c.folder === opts.folder)),
     )
-    const leftovers = matching.filter(isLeftover)
+    // Songs with something marked come first, so finishing those doesn't leave
+    // the first page full of songs that need a decision.
+    const leftovers = matching
+      .filter(isLeftover)
+      .sort((a, b) => Number(b.removeIds.length > 0) - Number(a.removeIds.length > 0))
     // An album's own view lists everything on it.
     const chosen = opts.folder
       ? matching

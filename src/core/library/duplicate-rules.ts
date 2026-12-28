@@ -55,6 +55,17 @@ export function removableFor(copies: DuplicateCopy[], masterId: number): number[
     .map((c) => c.id)
 }
 
+/** Singles left unmarked only because they sound better than the master. */
+export function betterSingles(copies: DuplicateCopy[], masterId: number): number[] {
+  const master = copies.find((c) => c.id === masterId)
+  if (!master) return []
+  return copies
+    .filter(
+      (c) => c.id !== masterId && !c.onAlbum && tier(c.qualityTier) > tier(master.qualityTier),
+    )
+    .map((c) => c.id)
+}
+
 export type SetWarnings = {
   /** Albums that will miss this song. */
   gaps: string[]

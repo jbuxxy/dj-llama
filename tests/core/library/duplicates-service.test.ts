@@ -3,6 +3,7 @@
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createDuplicatesService,
@@ -225,6 +226,22 @@ describe('duplicates service', () => {
     const id = (title: string) => rows.find((r) => r.title === title)!.id
     expect(String(await service().cover(id('Bare')))).toBe(join(root, 'Blur/Blur/01.mp3'))
     expect(await service().cover(id('Loose'))).toBeNull()
+  })
+
+  it('lists songs with something marked before ones that need a decision', async () => {
+    await add('Abba/Album/01.mp3', 'Aaa', 'Album')
+    await add('Abba/Aaa/01.mp3', 'Aaa', 'Aaa')
+    const better = await db.select().from(schema.libraryTracks)
+    const id = better.find((r) => r.path.endsWith('Abba/Aaa/01.mp3'))!.id
+    await db
+      .update(schema.libraryTracks)
+      .set({ qualityTier: 'high', artistName: 'Abba' })
+      .where(eq(schema.libraryTracks.id, id))
+    const { items } = await service().list({ kind: 'leftovers', limit: 50, offset: 0 })
+    const marked = items.map((s) => s.removeIds.length > 0)
+    expect(marked).toContain(false)
+    expect(marked).toEqual([...marked].sort((a, b) => Number(b) - Number(a)))
+    expect(marked[0]).toBe(true)
   })
 
   it('ignores a set until another copy turns up, or it is undone', async () => {
