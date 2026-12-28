@@ -486,6 +486,12 @@ const duplicates = createDuplicatesService({
       ? { status: 'ok', plexPath: f.plexPath, sectionKeys: f.sectionKeys }
       : { status: 'unmapped', problem: ('problem' in f && f.problem) || '' }
   },
+  async plexServer() {
+    const s = await getSettings(db)
+    return s?.plexAdminUrl && s.plexAdminToken
+      ? { url: s.plexAdminUrl, token: s.plexAdminToken }
+      : null
+  },
   accounts: plexPlaylistAccounts,
   async unlinkedUsers() {
     const conns = await Promise.all((await listUsers(db)).map((u) => getUserConnections(db, u.id)))

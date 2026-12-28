@@ -40,6 +40,7 @@ import {
 } from './duplicate-rules'
 import { findDuplicateSets, type LibraryTrackRow } from './duplicates'
 import { embeddedCover } from './embedded-cover'
+import { plexCover } from './plex-cover'
 
 // Library > Duplicates: review copies of the same song, keep one, and move
 // the rest to a trash folder. For each set, in this order: check the master
@@ -81,6 +82,8 @@ export type DuplicatesDeps = {
   musicRoot: () => Promise<string | null>
   /** How Plex sees the music folder. */
   plex: () => Promise<PlexView>
+  /** The server to ask for artwork, when the files have none. */
+  plexServer?: () => Promise<{ url: string; token: string } | null>
   /** Every Plex account whose playlists can be read and changed. */
   accounts: () => Promise<PlexAccount[]>
   /** People on the server whose playlists can't be seen from here. */
@@ -115,6 +118,17 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     const r = (await deps.musicRoot())?.replace(/\/+$/, '')
     if (!r) throw new DuplicatesError('Set the music folder in Settings > Downloader first.')
     return r
+  }
+
+  async function coverFromPlex(path: string, music: string): Promise<Buffer | null> {
+    const [server, view, track] = await Promise.all([
+      deps.plexServer?.(),
+      deps.plex(),
+      getTrackByPath(deps.db, path),
+    ])
+    if (!server || view.status !== 'ok' || !track) return null
+    const file = toPlexPath(path, music, view.plexPath)
+    return plexCover({ ...server, sectionKeys: view.sectionKeys, title: track.title, file })
   }
 
   async function allSets(): Promise<{ sets: DuplicateSet[]; rows: Map<number, LibraryTrackRow> }> {
@@ -616,7 +630,7 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     preview,
     resolve,
     job: () => job,
-    /** The cover inside one copy's file, or a neighbour's on the same album. */
+    /** The cover inside one copy's file, a neighbour's on the album, or Plex's. */
     async cover(id: number): Promise<Buffer | null> {
       const music = `${await root()}/`
       const paths = (await listCoverPaths(deps.db, id)).filter((p) => p.startsWith(music))
@@ -624,7 +638,7 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
         const cover = await embeddedCover(path)
         if (cover) return cover
       }
-      return null
+      return paths[0] ? coverFromPlex(paths[0], music.slice(0, -1)) : null
     },
     async ignore(setId: string) {
       const set = (await allSets()).sets.find((s) => s.id === setId)

@@ -27,6 +27,9 @@ vi.mock('@/core/acquire/import', async (orig) => ({
     copyFile(from, dest),
 }))
 
+vi.mock('@/core/library/plex-cover', () => ({
+  plexCover: async (q: { title: string; file: string }) => Buffer.from(`plex ${q.title} ${q.file}`),
+}))
 vi.mock('@/core/library/embedded-cover', () => ({
   embeddedCover: async (path: string) => (path.endsWith('no-art.mp3') ? null : Buffer.from(path)),
 }))
@@ -232,6 +235,21 @@ describe('duplicates service', () => {
     const id = (title: string) => rows.find((r) => r.title === title)!.id
     expect(String(await service().cover(id('Bare')))).toBe(join(root, 'Blur/Blur/01.mp3'))
     expect(await service().cover(id('Loose'))).toBeNull()
+  })
+
+  it("uses Plex's artwork when no file on the album has a cover", async () => {
+    await add('Blur/Mixed/a no-art.mp3', 'Loose', 'Loose')
+    const rows = await db.select().from(schema.libraryTracks)
+    const id = rows.find((r) => r.title === 'Loose')!.id
+    const plexServer = async () => ({ url: plex.url, token: 'secret' })
+    expect(String(await service({ plexServer }).cover(id))).toBe(
+      'plex Loose /plex/Blur/Mixed/a no-art.mp3',
+    )
+    const unmapped = service({
+      plexServer,
+      plex: async () => ({ status: 'unmapped', problem: 'x' }),
+    })
+    expect(await unmapped.cover(id)).toBeNull()
   })
 
   const setSingle = (over: Record<string, unknown>) =>
