@@ -1,4 +1,6 @@
 import { sql } from 'drizzle-orm'
+import { albumTitleKey } from '@/core/catalog/album-title'
+import { normalizeArtistName } from '@/core/library/normalize'
 import type { Database } from '@/db'
 
 // Read-only browsing of what's in the library (Library page). Artists and
@@ -119,21 +121,51 @@ export async function listLibraryArtists(
   }
 }
 
+export type RecentSong = { title: string; artistName: string; completedAt: string }
+
 export type RecentAddition = {
   id: number
+  /** 'track' when a single song is all that was added from its album. */
   kind: 'album' | 'track'
   title: string
   artistName: string
   coverUrl: string | null
-  fileCount: number
+  /** Newest first; songs that arrived together keep their album order. */
+  songs: RecentSong[]
   source: string | null
   qualityTier: string | null
   playlistName: string | null
+  /** When the newest song landed: decides the card's place in line. */
   completedAt: string
 }
 
+// Newest downloads looked at when building the cards. Far more than one page
+// needs, so an album's earlier songs are still found.
+const RECENT_WINDOW = 3000
+
+type RecentRow = {
+  id: number
+  kind: 'album' | 'track'
+  title: string
+  album_title: string | null
+  artist_name: string
+  album_artist: string | null
+  cover_url: string | null
+  source: string | null
+  quality_tier: string | null
+  playlist_name: string | null
+  completed_ms: number
+}
+
+/** "03 - Kody.flac" -> "Kody", for files the library no longer has a row for. */
+function titleFromPath(path: string): string {
+  const name = (path.split('/').pop() ?? path).replace(/\.[^.]+$/, '')
+  return name.replace(/^(?:\d+-)?\d{1,3}(?:\s*[-.]\s+|\s+)(?=\S)/, '')
+}
+
 /**
- * What the downloader recently brought in -- newest first, one card per fetch.
+ * What the downloader recently brought in: one card per album, however many
+ * downloads its songs took, placed by the last song in.
  * The playlist that asked for it is named to that playlist's owner and to
  * admins; other members don't see whose playlist it was.
  */
@@ -143,25 +175,89 @@ export async function recentAdditions(
   limit: number,
 ): Promise<RecentAddition[]> {
   const res = await db.execute(sql`
-    SELECT d.id, d.kind, coalesce(d.album_title, d.title) AS title, d.title AS track_title, d.artist_name,
-      coalesce(d.catalog->'album'->>'coverUrl', d.catalog->>'coverUrl') AS cover_url, coalesce(jsonb_array_length(d.files), 0)::int AS file_count,
-      d.source, d.quality_tier, CASE WHEN ${viewer.isAdmin} OR p.user_id = ${viewer.userId} THEN p.name END AS playlist_name, d.completed_at
+    SELECT d.id, d.kind, d.title, d.artist_name,
+      CASE WHEN d.kind = 'album' THEN coalesce(d.album_title, d.title) ELSE d.album_title END AS album_title,
+      d.catalog->'album'->>'artistName' AS album_artist,
+      coalesce(d.catalog->'album'->>'coverUrl', d.catalog->>'coverUrl') AS cover_url,
+      d.source, d.quality_tier, CASE WHEN ${viewer.isAdmin} OR p.user_id = ${viewer.userId} THEN p.name END AS playlist_name,
+      (extract(epoch FROM d.completed_at) * 1000)::float8 AS completed_ms
     FROM downloads d LEFT JOIN playlists p ON p.id = d.playlist_id
     WHERE d.status = 'imported' AND coalesce(jsonb_array_length(d.files), 0) > 0
+      AND d.completed_at IS NOT NULL
       AND d.replaces_path IS NULL -- upgrades replace music you had, they aren't new
-    ORDER BY d.completed_at DESC
-    LIMIT ${limit}
+    ORDER BY d.completed_at DESC, d.id DESC
+    LIMIT ${RECENT_WINDOW}
   `)
-  return (res.rows as Array<Record<string, unknown>>).map((r) => ({
-    id: r.id as number,
-    kind: r.kind as 'album' | 'track',
-    title: (r.kind === 'track' ? r.track_title : r.title) as string,
-    artistName: r.artist_name as string,
-    coverUrl: (r.cover_url as string | null) ?? null,
-    fileCount: r.file_count as number,
-    source: (r.source as string | null) ?? null,
-    qualityTier: (r.quality_tier as string | null) ?? null,
-    playlistName: (r.playlist_name as string | null) ?? null,
-    completedAt: String(r.completed_at),
-  }))
+  // Rows come newest first, so each album takes the place of its latest song.
+  const groups = new Map<string, RecentRow[]>()
+  for (const row of res.rows as RecentRow[]) {
+    const key = row.album_title
+      ? `${normalizeArtistName(row.album_artist ?? row.artist_name)}::${albumTitleKey(row.album_title)}`
+      : `download:${row.id}`
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  const shown = [...groups.values()].slice(0, limit)
+  if (shown.length === 0) return []
+
+  const ids = shown.flat().map((r) => r.id)
+  const files = await db.execute(sql`
+    SELECT d.id, f.path, t.title, t.artist_name
+    FROM downloads d
+    CROSS JOIN LATERAL jsonb_array_elements_text(d.files) WITH ORDINALITY AS f(path, n)
+    LEFT JOIN library_tracks t ON t.path = f.path
+    WHERE d.id IN (${sql.join(
+      ids.map((id) => sql`${id}`),
+      sql`, `,
+    )})
+    ORDER BY d.id, t.disc_number NULLS LAST, t.track_number NULLS LAST, f.n
+  `)
+  const filesOf = new Map<number, Array<{ path: string; title: string | null; artist: string }>>()
+  for (const f of files.rows as Array<{
+    id: number
+    path: string
+    title: string | null
+    artist_name: string | null
+  }>) {
+    const list = filesOf.get(f.id) ?? []
+    list.push({ path: f.path, title: f.title, artist: f.artist_name ?? '' })
+    filesOf.set(f.id, list)
+  }
+
+  return shown.map((rows) => {
+    const newest = rows[0] as RecentRow
+    const songs = new Map<string, RecentSong>()
+    for (const row of rows) {
+      for (const f of filesOf.get(row.id) ?? []) {
+        const title = f.title ?? (row.kind === 'track' ? row.title : titleFromPath(f.path))
+        const artistName = f.artist || row.artist_name
+        const key = `${artistName}::${title}`.toLowerCase()
+        // Fetched twice: it's one song, dated by the latest copy.
+        if (!songs.has(key)) {
+          songs.set(key, {
+            title,
+            artistName,
+            completedAt: new Date(row.completed_ms).toISOString(),
+          })
+        }
+      }
+    }
+    const album = rows.find((r) => r.kind === 'album')
+    const loneSong = !album && songs.size === 1
+    return {
+      id: newest.id,
+      kind: loneSong ? 'track' : 'album',
+      title: loneSong ? newest.title : (album?.album_title ?? newest.album_title ?? newest.title),
+      artistName: loneSong
+        ? newest.artist_name
+        : (album?.artist_name ?? newest.album_artist ?? newest.artist_name),
+      coverUrl: rows.find((r) => r.cover_url)?.cover_url ?? null,
+      songs: [...songs.values()],
+      source: newest.source,
+      qualityTier: newest.quality_tier,
+      playlistName: rows.find((r) => r.playlist_name)?.playlist_name ?? null,
+      completedAt: new Date(newest.completed_ms).toISOString(),
+    }
+  })
 }

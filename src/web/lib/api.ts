@@ -1759,7 +1759,7 @@ export type RecentAddition = {
   title: string
   artistName: string
   coverUrl: string | null
-  fileCount: number
+  songs: Array<{ title: string; artistName: string; completedAt: string }>
   source: string | null
   qualityTier: string | null
   playlistName: string | null

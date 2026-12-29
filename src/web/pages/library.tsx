@@ -7,6 +7,7 @@ import { DuplicatesTab } from '../components/library/duplicates-tab'
 import { IncompleteTab } from '../components/library/incomplete-tab'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { Modal } from '../components/ui/modal'
 import { Segmented } from '../components/ui/segmented'
 import { Skeleton } from '../components/ui/skeleton'
 import { useDebouncedValue } from '../hooks/use-debounced-value'
@@ -143,7 +144,10 @@ function SummaryStrip({ data, loading }: { data?: LibrarySummary; loading: boole
   )
 }
 
+const withoutSingle = (title: string) => title.replace(/\s+-\s+single$/i, '')
+
 function RecentlyAdded({ items }: { items: RecentAddition[] }) {
+  const [open, setOpen] = useState<RecentAddition | null>(null)
   return (
     <section aria-labelledby="recent-heading" className="space-y-3">
       <div className="flex items-baseline justify-between">
@@ -155,23 +159,72 @@ function RecentlyAdded({ items }: { items: RecentAddition[] }) {
         </Link>
       </div>
       <ul className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3">
-        {items.map((r) => (
-          <li key={r.id} className="min-w-0">
-            <RecentCover url={r.coverUrl} kind={r.kind} />
-            <p className="mt-1.5 text-xs text-text truncate" title={r.title}>
-              {r.title.replace(/\s+-\s+single$/i, '')}
-            </p>
-            <p className="text-[11px] text-muted truncate">{r.artistName}</p>
-            <p className="text-[11px] text-muted truncate">
-              {r.kind === 'album'
-                ? `${r.fileCount} ${r.fileCount === 1 ? 'song' : 'songs'}`
-                : 'Song'}{' '}
-              · {formatRelativeTime(r.completedAt)}
-            </p>
+        {items.map((r) => {
+          const card = (
+            <>
+              <RecentCover url={r.coverUrl} kind={r.kind} />
+              <p className="mt-1.5 text-xs text-text truncate" title={r.title}>
+                {withoutSingle(r.title)}
+              </p>
+              <p className="text-[11px] text-muted truncate">{r.artistName}</p>
+              <p className="text-[11px] text-muted truncate">
+                {r.kind === 'album'
+                  ? `${r.songs.length} ${r.songs.length === 1 ? 'song' : 'songs'}`
+                  : 'Song'}{' '}
+                · {formatRelativeTime(r.completedAt)}
+              </p>
+            </>
+          )
+          return (
+            <li key={r.id} className="min-w-0">
+              {r.kind === 'album' ? (
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => setOpen(r)}
+                  className="block w-full text-left hover:opacity-90"
+                >
+                  {card}
+                </button>
+              ) : (
+                card
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {open && <RecentSongs album={open} onClose={() => setOpen(null)} />}
+    </section>
+  )
+}
+
+function RecentSongs({ album, onClose }: { album: RecentAddition; onClose: () => void }) {
+  const added = album.songs.map((s) => formatRelativeTime(s.completedAt))
+  // One date for the lot, unless the songs came in at different times.
+  const together = new Set(added).size <= 1
+  return (
+    <Modal title={withoutSingle(album.title)} onClose={onClose}>
+      <p className="text-sm text-muted">
+        {album.artistName}
+        {together && ` · Added ${added[0] ?? formatRelativeTime(album.completedAt)}`}
+      </p>
+      <ul className="divide-y divide-border">
+        {album.songs.map((s, i) => (
+          <li
+            key={`${s.artistName}::${s.title}`}
+            className="flex items-baseline justify-between gap-3 py-2"
+          >
+            <span className="min-w-0 text-sm text-text break-words">
+              {s.title}
+              {s.artistName !== album.artistName && (
+                <span className="block text-xs text-muted">{s.artistName}</span>
+              )}
+            </span>
+            {!together && <span className="shrink-0 text-xs text-muted">{added[i]}</span>}
           </li>
         ))}
       </ul>
-    </section>
+    </Modal>
   )
 }
 

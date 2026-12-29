@@ -92,4 +92,54 @@ describe('library browse queries', () => {
     await expect(librarySummary(db, userId)).resolves.toBeDefined()
     await expect(recentAdditions(db, { userId, isAdmin: true }, 18)).resolves.toEqual([])
   })
+
+  it('shows an album once, placed by its last song in', async () => {
+    const at = (h: number) => new Date(Date.UTC(2026, 0, 1, h))
+    const row = (
+      kind: 'album' | 'track',
+      title: string,
+      albumTitle: string | null,
+      hour: number,
+      files: string[],
+    ) => ({
+      kind,
+      status: 'imported',
+      artistName: 'Blur',
+      title,
+      albumTitle,
+      files,
+      completedAt: at(hour),
+      catalog: { album: albumTitle ? { artistName: 'Blur', title: albumTitle } : null },
+    })
+    await db
+      .insert(schema.downloads)
+      .values([
+        row('album', 'Parklife', 'Parklife', 1, ['/m/02 - Tracy Jacks.flac', '/m/01.flac']),
+        row('track', 'Song 2', 'Blur', 2, ['/m/song2.flac']),
+        row('track', 'Badhead', 'Parklife (Deluxe Edition)', 3, ['/m/badhead.flac']),
+        row('track', 'Loose', null, 0, ['/m/loose.flac']),
+        row('track', 'Already Owned', 'Parklife', 4, []),
+      ])
+    await db.insert(schema.libraryTracks).values({
+      path: '/m/01.flac',
+      artistName: 'Blur',
+      title: 'Girls & Boys',
+      matchKey: 'blur::girls & boys',
+      trackNumber: 1,
+    })
+    const viewer = { userId, isAdmin: true }
+    const got = await recentAdditions(db, viewer, 18)
+    expect(got.map((r) => [r.kind, r.title, r.completedAt])).toEqual([
+      ['album', 'Parklife', at(3).toISOString()],
+      ['track', 'Song 2', at(2).toISOString()],
+      ['track', 'Loose', at(0).toISOString()],
+    ])
+    expect(got[0]?.songs.map((s) => [s.title, s.completedAt])).toEqual([
+      ['Badhead', at(3).toISOString()],
+      ['Girls & Boys', at(1).toISOString()],
+      ['Tracy Jacks', at(1).toISOString()],
+    ])
+    // The limit counts albums, not downloads.
+    expect(await recentAdditions(db, viewer, 2)).toHaveLength(2)
+  })
 })
