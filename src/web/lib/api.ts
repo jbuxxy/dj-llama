@@ -1208,6 +1208,9 @@ export type PlaylistRow = {
   // Up to 4 album covers from the playlist's own tracks, for playlists
   // without a coverUrl (see db/queries/playlist-collage.ts).
   collageUrls?: string[]
+  // Imports only: the source playlist was made private or deleted.
+  sourceGoneAt?: string | null
+  sourceRetryAt?: string | null
 }
 
 export type PlaylistMissingTrack = {

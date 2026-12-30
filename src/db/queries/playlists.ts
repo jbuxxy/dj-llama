@@ -30,6 +30,8 @@ export type PlaylistUpdate = Partial<
     reviewExpiresAt: Date | null
     description: string | null
     coverUrl: string | null
+    sourceGoneAt: Date | null
+    sourceRetryAt: Date | null
   }
 >
 
@@ -96,12 +98,13 @@ export async function getEnabledPlaylists(db: Database): Promise<PlaylistRow[]> 
 }
 
 /** False for a deleted playlist too. */
-export async function isPlaylistEnabled(db: Database, id: number): Promise<boolean> {
+/** Whether schedules and re-syncs may run it: on, and not waiting for a lost source. */
+export async function mayRunByItself(db: Database, id: number, now = new Date()): Promise<boolean> {
   const [row] = await db
-    .select({ enabled: playlists.enabled })
+    .select({ enabled: playlists.enabled, sourceRetryAt: playlists.sourceRetryAt })
     .from(playlists)
     .where(eq(playlists.id, id))
-  return row?.enabled === true
+  return row?.enabled === true && !(row.sourceRetryAt && row.sourceRetryAt > now)
 }
 
 export type ImportedPlaylistWithOwner = PlaylistRow & { ownerUsername: string }

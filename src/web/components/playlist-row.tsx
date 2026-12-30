@@ -185,6 +185,11 @@ export function PlaylistRow({
                 <span title="The last run didn't reach Plex; Generate sends it">Not in Plex</span>
               </Pill>
             )}
+            {playlist.sourceGoneAt && (
+              <Pill className="bg-warning/15 text-warning">
+                <span title="It was made private or deleted there">Not found on Spotify</span>
+              </Pill>
+            )}
             {autoPushOff && (
               <Pill className="bg-muted/15 text-muted">
                 <span title="Syncs here without updating Plex; turn on Auto-Push in Sync Settings">

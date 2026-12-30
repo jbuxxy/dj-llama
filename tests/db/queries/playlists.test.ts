@@ -8,7 +8,7 @@ import {
   getPlaylistsByUser,
   getPlaylistsDueForGeneration,
   getPlaylistWithTracks,
-  isPlaylistEnabled,
+  mayRunByItself,
   replacePlaylistTracks,
   updatePlaylist,
 } from '@/db/queries/playlists'
@@ -301,12 +301,16 @@ describe('getPlaylistsDueForGeneration', () => {
   })
 })
 
-describe('isPlaylistEnabled', () => {
+describe('mayRunByItself', () => {
   it('is false when the playlist is turned off or gone', async () => {
     const dbWith = (rows: unknown[]) =>
       ({ select: () => ({ from: () => ({ where: async () => rows }) }) }) as unknown as Database
-    expect(await isPlaylistEnabled(dbWith([{ enabled: true }]), 1)).toBe(true)
-    expect(await isPlaylistEnabled(dbWith([{ enabled: false }]), 1)).toBe(false)
-    expect(await isPlaylistEnabled(dbWith([]), 1)).toBe(false)
+    expect(await mayRunByItself(dbWith([{ enabled: true }]), 1)).toBe(true)
+    expect(await mayRunByItself(dbWith([{ enabled: false }]), 1)).toBe(false)
+    expect(await mayRunByItself(dbWith([]), 1)).toBe(false)
+    const now = new Date('2026-12-30T12:00:00Z')
+    const waiting = (at: string) => dbWith([{ enabled: true, sourceRetryAt: new Date(at) }])
+    expect(await mayRunByItself(waiting('2026-12-31T00:00:00Z'), 1, now)).toBe(false)
+    expect(await mayRunByItself(waiting('2026-12-30T11:00:00Z'), 1, now)).toBe(true)
   })
 })

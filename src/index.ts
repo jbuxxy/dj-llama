@@ -83,6 +83,7 @@ import { seasonalTrackKey } from './core/playlists/seasonal-generator'
 import { getSeasonalPreset, isWithinSeasonalWindow } from './core/playlists/seasonal-presets'
 import { tickSeasonalPlaylists as runSeasonalTick } from './core/playlists/seasonal-tick'
 import { sequenceTracks } from './core/playlists/sequence'
+import { fetchWatched } from './core/playlists/source-gone'
 import { buildStrategyDeps } from './core/playlists/strategy-deps'
 import type { ResolvedTrack } from './core/playlists/types'
 import { createPlexSource } from './core/plugins/plex'
@@ -163,7 +164,7 @@ import {
   getPlaylistRatingKeys,
   getPlaylistsByUser,
   getPlaylistWithTracks,
-  isPlaylistEnabled,
+  mayRunByItself,
   type PlaylistRow,
   type PlaylistTrackRow,
   replacePlaylistTracks,
@@ -1168,7 +1169,7 @@ async function backfillImportedPlaylistArt(): Promise<void> {
   let filled = 0
   for (const playlist of imported) {
     const cfg = playlist.config
-    if (!cfg?.importSource || !cfg.importPlaylistId) continue
+    if (!cfg?.importSource || !cfg.importPlaylistId || playlist.sourceGoneAt) continue
     const missing = await listPlaylistMissingTracks(db, playlist.id)
     const needsTrackArt = missing.some((m) => m.coverUrl == null)
     if (playlist.coverUrl && !needsTrackArt) continue
@@ -1263,7 +1264,12 @@ async function executePlaylistImport(playlist: PlaylistRow, jobId: number | null
     throw new Error('Playlist owner has no connected Plex account')
   }
 
-  const fetched = await fetchImportSource(cfg.importSource, cfg.importPlaylistId)
+  const { importSource, importPlaylistId } = cfg
+  const fetched = await fetchWatched(
+    playlist,
+    () => fetchImportSource(importSource, importPlaylistId),
+    (state) => updatePlaylistRow(db, playlist.id, state),
+  )
   const resolvedName = fetched.name
   let tracks: ExternalTrack[] = fetched.tracks
 
@@ -1671,7 +1677,7 @@ async function sweepLiveTracksInPlaylist(playlistId: number): Promise<SweepLiveT
 
 const playlistQueue = createGenerationQueue({
   generate: (playlistId) => generatePlaylistNow(playlistId),
-  isEnabled: (playlistId) => isPlaylistEnabled(db, playlistId),
+  isEnabled: (playlistId) => mayRunByItself(db, playlistId),
 })
 const WEBHOOK_RESYNC_GAP_MS = 30 * 60_000
 

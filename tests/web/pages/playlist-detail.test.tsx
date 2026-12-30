@@ -107,6 +107,33 @@ describe('PlaylistDetailPage', () => {
     expect(screen.getByText(/mirrors one from another service/)).toBeTruthy()
   })
 
+  it('explains when the source playlist is private or deleted', async () => {
+    mockGetPlaylist.mockResolvedValue({
+      playlist: {
+        ...(playlist('import') as object),
+        lastGeneratedAt: '2026-12-13T12:28:11.000Z',
+        sourceGoneAt: '2026-12-14T12:00:00.000Z',
+        sourceRetryAt: '2027-01-06T12:00:00.000Z',
+        config: {
+          importSource: 'spotify',
+          importPlaylistId: 'https://open.spotify.com/playlist/x',
+        },
+      },
+      tracks: [],
+    } as never)
+    mockGetMissing.mockResolvedValue([] as never)
+    renderPage()
+    await screen.findByText(/private or was deleted on Spotify/)
+    const notice = screen.getByRole('status')
+    expect(notice.textContent).toContain('private or was deleted on Spotify')
+    expect(notice.textContent).toContain('last synced on December 13')
+    expect(notice.textContent).toContain('tries again by itself after January 6')
+    expect(screen.getByRole('link', { name: 'Open on Spotify' })).toHaveAttribute(
+      'href',
+      'https://open.spotify.com/playlist/x',
+    )
+  })
+
   it('keeps source badges and skips the missing-tracks fetch for generated playlists', async () => {
     mockGetPlaylist.mockResolvedValue({
       playlist: playlist('daily_mix'),

@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { strategyPolicy } from '@/core/playlists/policy'
+import { isHttpUrl } from '@/core/validation'
 import { CollapsibleCard } from '../components/collapsible-card'
 import { Hint } from '../components/hint'
 import { ImportSettingsDialog } from '../components/import-playlist'
@@ -156,6 +157,39 @@ function PlaylistActions({
   )
 }
 
+function SourceGoneNotice({ playlist }: { playlist: PlaylistRow }) {
+  const url = playlist.config?.importPlaylistId
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
+  return (
+    <div
+      role="status"
+      className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-text space-y-1"
+    >
+      <p className="font-medium">This playlist is private or was deleted on Spotify</p>
+      <p className="text-muted">
+        {playlist.lastGeneratedAt
+          ? `It last synced on ${day(playlist.lastGeneratedAt)}, and the songs from then are kept. `
+          : ''}
+        If it's private, make it public on Spotify, then tap Generate.
+        {playlist.enabled && playlist.sourceRetryAt
+          ? ` DJ Llama tries again by itself after ${day(playlist.sourceRetryAt)}.`
+          : ''}
+      </p>
+      {url && isHttpUrl(url) && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-block text-accent hover:underline"
+        >
+          Open on Spotify
+        </a>
+      )}
+    </div>
+  )
+}
+
 export function PlaylistDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -269,6 +303,8 @@ export function PlaylistDetailPage() {
           {!playlist.enabled && <span className="text-muted/60 italic">Paused</span>}
         </div>
       </div>
+
+      {playlist.sourceGoneAt && <SourceGoneNotice playlist={playlist} />}
 
       {isImport ? (
         <Hint id="playlist-detail-import-tip" type="inline">

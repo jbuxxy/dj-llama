@@ -52,6 +52,11 @@ function openMenu() {
 }
 
 describe('PlaylistRow', () => {
+  it('says when an import is no longer found on Spotify', () => {
+    renderRow({ strategy: 'import', sourceGoneAt: '2026-12-14T12:00:00.000Z' })
+    expect(screen.getByText('Not found on Spotify')).toBeInTheDocument()
+  })
+
   it('shows type badge, schedule and track count on one meta line', () => {
     renderRow()
     expect(screen.getByText('Weekly Digest')).toBeInTheDocument()

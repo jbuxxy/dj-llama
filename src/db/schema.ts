@@ -604,6 +604,11 @@ export const playlists = pgTable(
     // alongside the generated title -- see core/playlists/mix-title.ts's
     // generateMixDescription(). Null for every other strategy.
     description: text('description'),
+    // import strategy only: the source playlist can't be found (made private or
+    // deleted) since then, and when it's next tried by itself. See
+    // core/playlists/source-gone.ts.
+    sourceGoneAt: timestamp('source_gone_at', { withTimezone: true }),
+    sourceRetryAt: timestamp('source_retry_at', { withTimezone: true }),
   },
   (table) => ({
     userIdx: index('playlists_user_id_idx').on(table.userId),

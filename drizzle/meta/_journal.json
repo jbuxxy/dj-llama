@@ -792,6 +792,13 @@
       "when": 1798605135275,
       "tag": "0112_plex_seen",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1798644116416,
+      "tag": "0113_playlist_source_gone",
+      "breakpoints": true
     }
   ]
 }
