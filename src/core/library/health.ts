@@ -23,6 +23,8 @@ export type FolderHealthDeps = {
   missingFiles: () => Promise<
     Array<{ id: number; artistName: string; title: string; albumTitle: string | null }>
   >
+  /** Why automatic downloads are paused, when part of the music is out of reach. */
+  trouble?: () => Promise<string | null>
   /** Queue a better copy of one file (the upgrade job picks it up). */
   queueUpgrade: (trackId: number) => Promise<void>
   stats: () => Promise<LibraryStats>
@@ -100,10 +102,11 @@ export class LibraryHealthService {
     // A health scan means the user wants fresh numbers; drop memoized stats.
     this.statsCache.clear()
     const { folder } = this.deps
-    const [failed, fakes, missing] = await Promise.all([
+    const [failed, fakes, missing, trouble] = await Promise.all([
       folder.failedDownloads(),
       folder.suspectLossless(),
       folder.missingFiles(),
+      folder.trouble?.() ?? null,
     ])
     const results = [
       {
@@ -133,7 +136,13 @@ export class LibraryHealthService {
       {
         ...CHECK_META['missing-files'],
         id: 'missing-files',
-        count: missing.length,
+        ...(trouble
+          ? {
+              severity: 'error',
+              description: `${trouble} Automatic downloads are paused until it's back.`,
+            }
+          : {}),
+        count: missing.length || (trouble ? 1 : 0),
         items: missing.slice(0, 500).map((t) => ({
           artistId: 0,
           artistName: t.artistName,

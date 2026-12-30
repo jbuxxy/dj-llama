@@ -6,6 +6,7 @@ import { findOwnedTrack, upsertLibraryTrack } from '@/db/queries/downloads'
 import { recentAdditions } from '@/db/queries/library-browse'
 import {
   dropEmptyAlbums,
+  forgetMissing,
   isUnmonitored,
   keepUnmonitored,
   listTracksByIds,
@@ -140,7 +141,10 @@ describe('deleted songs', () => {
     const row = await own('Tender', '13', true)
     expect((await findOwnedTrack(db, key('tender')))?.id).toBe(row.id)
     expect(await findOwnedTrack(db, { ...key('tender'), presentOnly: true })).toBeNull()
+    // Asking for it leaves it be; only Download again gives up on the old file.
     await monitorAgain(db, key('tender'))
+    expect(await listTracksByIds(db, [row.id])).toHaveLength(1)
+    await forgetMissing(db, key('tender'))
     expect(await listTracksByIds(db, [row.id])).toEqual([])
   })
 

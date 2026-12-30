@@ -43,6 +43,11 @@ vi.mock('@/core/acquire/worker', () => ({
     return h.worker
   },
 }))
+const present = vi.hoisted(() => vi.fn(async (_path: string) => true))
+vi.mock('@/core/acquire/import', async (orig) => ({
+  ...(await orig<typeof import('@/core/acquire/import')>()),
+  exists: present,
+}))
 vi.mock('@/core/targets/downloader', () => ({
   createDownloaderTarget: (deps: Record<string, (...a: never[]) => unknown>) => {
     h.targetDeps = deps
@@ -430,6 +435,9 @@ describe('quality upgrades', () => {
 
     await updateSettings(db, { upgradesEnabled: true } as never)
     vi.spyOn(console, 'log').mockImplementation(() => {})
+    // Its drive is offline: left for next time.
+    present.mockResolvedValueOnce(false)
+    expect(await svc.planUpgrades()).toBe(0)
     expect(await svc.planUpgrades()).toBe(1)
     expect(h.worker.planUpgrade).toHaveBeenCalledWith(
       expect.objectContaining({ path: '/music/Blur/a.mp3', qualityTier: 'standard' }),

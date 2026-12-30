@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chmod, mkdir, mkdtemp, rm, unlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rename, rm, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +17,10 @@ vi.mock('@/core/acquire/import', async (orig) => ({
   probe,
 }))
 
-const { createLibraryScanner } = await import('@/core/library/scan')
+const { createLibraryScanner, PLEX_CONFIRM_MS } = await import('@/core/library/scan')
+const { createLibraryWatch } = await import('@/core/library/offline')
+const { recheckMissing } = await import('@/core/library/scheduler')
+const { listWaiting } = await import('@/db/queries/unmonitored')
 
 let db: Database
 let close: () => Promise<void>
@@ -122,7 +125,18 @@ describe('library scanner', () => {
     const deleted = () => db.select().from(schema.unmonitoredSongs)
     let inPlex: string[] | null = []
     const plexFiles = vi.fn(async () => inPlex)
-    const scanner = () => createLibraryScanner({ db, plexFiles, log: () => {} })
+    // Each scan here is well after the last.
+    let clock = Date.now()
+    const scanner = () =>
+      createLibraryScanner({
+        db,
+        plexFiles,
+        log: () => {},
+        now: () => {
+          clock += PLEX_CONFIRM_MS
+          return clock
+        },
+      })
     let songs: string[] = []
 
     beforeEach(async () => {
@@ -131,8 +145,10 @@ describe('library scanner', () => {
       songs = []
       for (let i = 1; i <= 12; i++) songs.push(await file(`A/(2000) B/${i} Song.flac`))
       inPlex = [...songs]
+      // The first scan also learns which songs Plex has.
       await scanner().scan(root)
-      expect(plexFiles).not.toHaveBeenCalled()
+      expect(plexFiles).toHaveBeenCalledTimes(1)
+      plexFiles.mockClear()
     })
     afterEach(() => rm(root, { recursive: true, force: true }))
 
@@ -151,6 +167,9 @@ describe('library scanner', () => {
     it('is removed, and not wanted any more, once Plex has no record of it', async () => {
       await unlink(songs[0] as string)
       inPlex = songs.slice(1)
+      // Once isn't enough.
+      expect(await scanner().scan(root)).toMatchObject({ removed: 0, missing: 1 })
+      expect(await rows()).toHaveLength(12)
       expect(await scanner().scan(root)).toMatchObject({ removed: 1 })
       expect(await rows()).toHaveLength(11)
       expect(await deleted()).toMatchObject([{ path: songs[0], title: '1 Song', reason: 'plex' }])
@@ -160,6 +179,44 @@ describe('library scanner', () => {
       await scanner().scan(root)
       expect(await rows()).toHaveLength(12)
       expect(await deleted()).toEqual([])
+    })
+
+    it('stays when Plex says so twice in quick succession, or takes it back', async () => {
+      await unlink(songs[0] as string)
+      inPlex = songs.slice(1)
+      const quick = createLibraryScanner({ db, plexFiles, log: () => {} })
+      await quick.scan(root)
+      expect(await quick.scan(root)).toMatchObject({ removed: 0 })
+      inPlex = [...songs]
+      await scanner().scan(root)
+      inPlex = songs.slice(1)
+      expect(await scanner().scan(root)).toMatchObject({ removed: 0 })
+      expect(await rows()).toHaveLength(12)
+    })
+
+    it('stays when Plex never had it', async () => {
+      const extra = await file('A/(2000) B/13 New.flac')
+      await scanner().scan(root)
+      await unlink(extra)
+      for (let i = 0; i < 3; i++) await scanner().scan(root)
+      expect((await rows()).filter((r) => r.missingSince).map((r) => r.path)).toEqual([extra])
+      expect(await deleted()).toEqual([])
+    })
+
+    it('stays when another copy was on the album all along', async () => {
+      probe.mockImplementation(async () => ({
+        codec: 'mp3',
+        durationMs: 200_000,
+        tags: { title: '1 Song', artist: 'Blur' },
+      }))
+      const twin = await file('A/(2000) B/01 - twin.mp3')
+      inPlex = [...songs, twin]
+      await scanner().scan(root)
+      await unlink(songs[0] as string)
+      for (let i = 0; i < 3; i++) {
+        expect(await scanner().scan(root)).toMatchObject({ removed: 0 })
+      }
+      expect((await rows()).filter((r) => r.missingSince).map((r) => r.path)).toEqual([songs[0]])
     })
 
     it('stays when Plex lists the same song under another file type', async () => {
@@ -210,10 +267,86 @@ describe('library scanner', () => {
     const plexFiles = vi.fn(async () => [join(root, 'C/(2000) D/01 Other.flac')])
     const scanner = createLibraryScanner({ db, plexFiles, log: () => {} })
     await scanner.scan(root)
+    plexFiles.mockClear()
     await rm(join(root, 'A'), { recursive: true })
     expect(await scanner.scan(root)).toMatchObject({ files: 1, removed: 0, missing: 120 })
     expect(plexFiles).not.toHaveBeenCalled()
     await rm(root, { recursive: true, force: true })
+  })
+
+  // The music is on a pool of drives: one dropping out gives no error, its
+  // files just aren't there. Plex keeps a record of them.
+  describe('a drive that drops out of the pool', () => {
+    const rows = () => db.select().from(schema.libraryTracks).orderBy(schema.libraryTracks.path)
+    const spare = () => `${root}-offline`
+    const trouble = () => createLibraryWatch({ db, musicRoot: async () => root })()
+    let clock = Date.now()
+    let all: string[] = []
+    const plexFiles = vi.fn(async () => all)
+    const scanner = () =>
+      createLibraryScanner({
+        db,
+        plexFiles,
+        log: () => {},
+        now: () => {
+          clock += PLEX_CONFIRM_MS
+          return clock
+        },
+      })
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true })
+      await rm(spare(), { recursive: true, force: true })
+    })
+
+    it.each([
+      ['a small one', 5, 200, null],
+      ['a large one', 150, 60, 'drive'],
+      ['all of them', 130, 0, 'folder'],
+    ] as const)('%s: only marked missing, and back as it was', async (_n, lost, kept, kind) => {
+      await db.delete(schema.unmonitoredSongs)
+      all = []
+      for (let i = 0; i < lost; i++) all.push(await file(`Lost/(2000) L/${i} L.flac`))
+      for (let i = 0; i < kept; i++) all.push(await file(`Kept/(2000) K/${i} K.flac`))
+      await scanner().scan(root)
+      const before = await rows()
+
+      await rename(join(root, 'Lost'), spare())
+      for (let i = 0; i < 4; i++) {
+        expect(await scanner().scan(root)).toMatchObject({ removed: 0, missing: i ? 0 : lost })
+      }
+      expect(await rows()).toHaveLength(lost + kept)
+      expect((await rows()).filter((r) => r.missingSince)).toHaveLength(lost)
+      expect(await db.select().from(schema.unmonitoredSongs)).toEqual([])
+      expect((await trouble())?.kind ?? null).toBe(kind)
+      const scan = vi.fn(() => scanner().scan(root))
+      const recheck = () => recheckMissing({ listWaiting: () => listWaiting(db), scan })
+      expect(await recheck()).toBe(false)
+
+      await rename(spare(), join(root, 'Lost'))
+      expect(await recheck()).toBe(true)
+      const strip = (r: (typeof before)[number]) => ({ ...r, plexSeenAt: null })
+      expect((await rows()).map(strip)).toEqual(before.map(strip))
+      expect(await trouble()).toBeNull()
+      expect(await recheck()).toBe(false)
+    })
+
+    it('returns even if Plex forgot it meanwhile', async () => {
+      await db.delete(schema.unmonitoredSongs)
+      all = []
+      for (let i = 0; i < 3; i++) all.push(await file(`Lost/(2000) L/${i} L.flac`))
+      for (let i = 0; i < 40; i++) all.push(await file(`Kept/(2000) K/${i} K.flac`))
+      await scanner().scan(root)
+      await rename(join(root, 'Lost'), spare())
+      all = all.slice(3)
+      await scanner().scan(root)
+      await scanner().scan(root)
+      // Not in the library, but not wanted either: nothing downloads them.
+      expect(await db.select().from(schema.unmonitoredSongs)).toHaveLength(3)
+      await rename(spare(), join(root, 'Lost'))
+      await scanner().scan(root)
+      expect(await rows()).toHaveLength(43)
+      expect(await db.select().from(schema.unmonitoredSongs)).toEqual([])
+    })
   })
 
   it('shares one scan between concurrent callers', async () => {

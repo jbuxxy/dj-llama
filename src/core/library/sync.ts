@@ -86,7 +86,10 @@ export function createSyncOrchestrator(deps: SyncOrchestratorDeps) {
   function isStale(lastCompleted: Date | null): boolean {
     if (!lastCompleted) return true
     const ageMs = Date.now() - lastCompleted.getTime()
-    return ageMs > deps.staleHours * 60 * 60 * 1000
+    // An hour's grace: the last run ended a while after its own tick, and
+    // this tick must not find it a few minutes too fresh.
+    const hours = Math.max(deps.staleHours - 1, deps.staleHours / 2)
+    return ageMs > hours * 60 * 60 * 1000
   }
 
   async function syncSource(

@@ -12,7 +12,16 @@ import type { DestinationTarget, TargetAddOptions, TargetResult } from './types'
 //   new       -> follow the artist; releases after today are fetched
 //   new_ask   -> follow the artist; each new release waits for an admin's OK
 
-type PlanResult = { outcome: string; downloadId?: number; albumTitle?: string }
+type PlanResult = {
+  outcome: string
+  downloadId?: number
+  albumTitle?: string
+  /** Owned, but the file can't be found right now. */
+  missing?: boolean
+}
+
+export const OWNED_BUT_MISSING =
+  'In your library, but its file is missing. It comes back with its drive, or use Library > Missing > Download again.'
 
 type ArtistRef = { mbid: string; name: string; catalogId?: string }
 
@@ -35,7 +44,7 @@ export type DownloaderTargetDeps = {
     requestedByUserId?: number | null
     /** A person asked for this very album: songs deleted before come back too. */
     again?: boolean
-  }) => Promise<{ outcome: string; downloadId?: number; albumTitle?: string }>
+  }) => Promise<PlanResult>
   /** Studio albums and EPs of an artist from Apple Music (its singles when it has neither). */
   studioAlbums: (artist: ArtistRef) => Promise<Array<{ catalogAlbumId: string; title: string }>>
   follow: (
@@ -136,7 +145,9 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
           targetType: 'downloader',
           targetId: 0,
           externalId: res.downloadId ?? `owned:${album.catalogAlbumId ?? album.releaseGroupMbid}`,
-          ...(res.outcome === 'owned' ? { warning: 'Already in your library' } : {}),
+          ...(res.outcome === 'owned'
+            ? { warning: res.missing ? OWNED_BUT_MISSING : 'Already in your library' }
+            : {}),
           ...(res.outcome === 'unmonitored' ? { warning: 'Deleted before, so left alone' } : {}),
         }
       } catch (err) {

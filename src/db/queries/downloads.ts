@@ -229,6 +229,8 @@ export async function findOwnedTrack(
         wanted.presentOnly ? isNull(libraryTracks.missingSince) : undefined,
       ),
     )
+    // A copy that's here says more than one that's missing.
+    .orderBy(sql`${libraryTracks.missingSince} NULLS FIRST`)
     .limit(wanted.onAlbum ? 200 : 20)
   return sameSongs(found, wanted)[0] ?? null
 }

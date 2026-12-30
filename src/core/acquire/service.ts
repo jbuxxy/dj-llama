@@ -11,6 +11,7 @@ import { createAppleCatalogProvider } from '@/core/catalog/providers/apple'
 import { createDeezerCatalogProvider } from '@/core/catalog/providers/deezer'
 import { createYoutubeCatalogProvider } from '@/core/catalog/providers/youtube'
 import { createPlexClient } from '@/core/clients/plex'
+import type { LibraryTrouble } from '@/core/library/offline'
 import { createDownloaderTarget } from '@/core/targets/downloader'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
@@ -29,6 +30,7 @@ import {
 import { createRequest, findOpenRequest } from '@/db/queries/requests'
 import { getSettings } from '@/db/queries/settings'
 import { getOwnerUserId } from '@/db/queries/users'
+import { exists } from './import'
 import { createManualSearch } from './manual-search'
 import { isNewMusic } from './new-releases'
 import { detectPlexMusicFolder, localFolders, toPlexPath } from './plex-folder'
@@ -85,6 +87,8 @@ export function createDownloaderService(deps: {
    * New downloads wait so their imports don't add to that load.
    */
   playlistsBusy?: () => boolean
+  /** Part of the music folder is out of reach (core/library/offline.ts). */
+  libraryTrouble?: () => Promise<LibraryTrouble | null>
   /** A getter just went down, or came back (for push notifications). */
   onSourceAlert?: (change: { alert: SourceAlert; status: 'down' | 'recovered' }) => void
 }) {
@@ -259,6 +263,7 @@ export function createDownloaderService(deps: {
     sourceHealth,
     concurrency: 2,
     hold: () => deps.playlistsBusy?.() ?? false,
+    trouble: deps.libraryTrouble,
     async sources() {
       const s = await settings()
       if (!s) return []
@@ -438,11 +443,14 @@ export function createDownloaderService(deps: {
     if (!s?.downloaderEnabled || !s.upgradesEnabled || !s.musicRootPath) return 0
     const preferred = (s.qualityPreferred ?? 'high') as QualityTier
     const belowTiers = QUALITY_TIERS.filter((t) => tierRank(t) < tierRank(preferred))
-    const tracks = await listUpgradeCandidates(deps.db, {
+    const candidates = await listUpgradeCandidates(deps.db, {
       musicRoot: s.musicRootPath,
       belowTiers,
       limit: UPGRADES_PER_RUN,
     })
+    // Not there right now (a drive offline): looked at again once it's back.
+    const tracks: typeof candidates = []
+    for (const t of candidates) if (await exists(t.path)) tracks.push(t)
     let queued = 0
     for (const t of tracks) {
       if (!t.qualityTier) continue

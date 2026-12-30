@@ -10,6 +10,7 @@ import {
   titleMatches,
 } from '@/core/catalog/match'
 import { albumTier, isVariousArtistsSoundtrack } from '@/core/catalog/original-album'
+import type { LibraryTrouble } from '@/core/library/offline'
 import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
@@ -24,7 +25,12 @@ import {
   updateDownload,
   upsertLibraryTrack,
 } from '@/db/queries/downloads'
-import { isUnmonitored, monitorAgain, monitorAlbumAgain } from '@/db/queries/unmonitored'
+import {
+  forgetMissing,
+  isUnmonitored,
+  monitorAgain,
+  monitorAlbumAgain,
+} from '@/db/queries/unmonitored'
 import {
   decodesCleanly,
   exists,
@@ -69,6 +75,10 @@ const CANDIDATES_TRIED = 3
 // Don't start a download that could fill the disk mid-write.
 const MIN_FREE_BYTES = 2 * 1024 ** 3
 const LOW_DISK_RETRY_MS = 30 * 60_000
+const OFFLINE_RETRY_MS = 15 * 60_000
+
+/** The file an upgrade would replace can't be found: its drive may be offline. */
+class ReplacedFileGone extends Error {}
 
 export type DownloaderDeps = {
   db: Database
@@ -86,6 +96,8 @@ export type DownloaderDeps = {
   concurrency?: number
   /** True = don't start new downloads for now (in-flight ones finish). */
   hold?: () => boolean
+  /** Part of the music folder is out of reach (core/library/offline.ts). */
+  trouble?: () => Promise<LibraryTrouble | null>
   /** Files landed in the library: trigger a Plex scan / playlist re-push. */
   onImported?: (row: DownloadRow, files: string[]) => Promise<void>
   /** Any status/progress change (realtime UI). */
@@ -100,6 +112,8 @@ export type DownloaderDeps = {
 type CatalogSnapshot = {
   /** A result a person chose by hand (manual search or a pasted link): tried alone, once. */
   manualPick?: SourceCandidate
+  /** Someone pressed Download again (or Monitor) on this very song. */
+  again?: boolean
   provider?: string
   /** No catalog lists this album: no tracklist, file-sharing sources only. */
   uncatalogued?: boolean
@@ -236,6 +250,8 @@ export function createDownloader(deps: DownloaderDeps) {
     outcome: 'owned' | 'queued' | 'already-queued' | 'unmonitored'
     downloadId?: number
     kind?: 'album' | 'track'
+    /** Owned, but its file can't be found right now. */
+    missing?: boolean
   }> {
     const again = wanted.again ?? wanted.requestId != null
     const resolved = await deps.catalog.resolveRecording(wanted)
@@ -243,8 +259,10 @@ export function createDownloader(deps: DownloaderDeps) {
     const durationMs = wanted.durationMs ?? resolved?.track.durationMs
 
     const key = { isrc, matchKey: matchKeyFor(wanted.artistName, wanted.title), durationMs }
-    const owned = await findOwnedTrack(deps.db, { ...key, presentOnly: again })
-    if (owned) return { outcome: 'owned' }
+    const owned = await findOwnedTrack(deps.db, key)
+    if (owned) {
+      return { outcome: 'owned', ...(owned.missingSince ? { missing: true } : {}) }
+    }
     if (again) await monitorAgain(deps.db, key)
     else if (await isUnmonitored(deps.db, key)) return { outcome: 'unmonitored' }
 
@@ -310,6 +328,7 @@ export function createDownloader(deps: DownloaderDeps) {
       parentId?: number | null
       playlistCoverUrl?: string
       fillsAlbum?: string
+      again?: boolean
       library?: CatalogSnapshot['library']
     },
   ) {
@@ -328,6 +347,7 @@ export function createDownloader(deps: DownloaderDeps) {
         song,
         playlistCoverUrl: ctx.playlistCoverUrl,
         fillsAlbum: ctx.fillsAlbum,
+        ...(ctx.again ? { again: true } : {}),
         library: ctx.library,
       } as Record<string, unknown>,
       playlistId: ctx.playlistId,
@@ -468,10 +488,13 @@ export function createDownloader(deps: DownloaderDeps) {
     outcome: 'owned' | 'queued' | 'already-queued' | 'unmonitored'
     downloadId?: number
     albumTitle?: string
+    /** Owned, but some of its files can't be found right now. */
+    missing?: boolean
   }> {
     const { album, tracks, musicbrainz } = planned
     const onAlbum = wholeAlbumTitle({ title: album.title, album, trackCount: tracks.length })
     let removed = 0
+    let missing = false
     const wanted = []
     for (const t of tracks) {
       const key = {
@@ -480,12 +503,20 @@ export function createDownloader(deps: DownloaderDeps) {
         durationMs: t.durationMs,
         onAlbum,
       }
-      if (await findOwnedTrack(deps.db, { ...key, presentOnly: req.again })) continue
+      const owned = await findOwnedTrack(deps.db, key)
+      if (owned) {
+        if (owned.missingSince) missing = true
+        continue
+      }
       if (!req.again && (await isUnmonitored(deps.db, key))) removed++
       else wanted.push(key)
     }
     if (tracks.length > 0 && wanted.length === 0) {
-      return { outcome: removed > 0 ? 'unmonitored' : 'owned', albumTitle: album.title }
+      return {
+        outcome: removed > 0 ? 'unmonitored' : 'owned',
+        albumTitle: album.title,
+        ...(missing ? { missing } : {}),
+      }
     }
     if (req.again) for (const key of wanted) await monitorAgain(deps.db, key)
 
@@ -536,6 +567,7 @@ export function createDownloader(deps: DownloaderDeps) {
       onAlbum: fillsAlbum,
     }
     await monitorAgain(deps.db, key)
+    await forgetMissing(deps.db, key)
     if (await findOwnedTrack(deps.db, { ...key, presentOnly: true })) {
       return { outcome: 'owned' as const }
     }
@@ -549,6 +581,7 @@ export function createDownloader(deps: DownloaderDeps) {
       },
       {
         fillsAlbum,
+        again: true,
         releaseDate: song.releaseYear ? String(song.releaseYear) : undefined,
         library: {
           albumArtist: song.albumArtist ?? undefined,
@@ -926,6 +959,7 @@ export function createDownloader(deps: DownloaderDeps) {
       }
       const tagged = join(workDir, `tagged-${placed.length}${extname(file.path)}`)
       await writeTagged(file.path, tagged, meta, workDir)
+      if (row.replacesPath && !(await exists(row.replacesPath))) throw new ReplacedFileGone()
       if (replacingSameFile) await rm(dest, { force: true })
       await moveFile(tagged, dest)
       if (row.replacesPath && !replacingSameFile) {
@@ -1058,6 +1092,16 @@ export function createDownloader(deps: DownloaderDeps) {
     return result
   }
 
+  /** Try again soon, without using up an attempt. */
+  async function pause(row: DownloadRow, reason: string) {
+    await set(row, {
+      status: 'failed',
+      attempts: Math.max(0, row.attempts - 1),
+      error: `Paused: ${reason}`,
+      nextAttemptAt: new Date(Date.now() + OFFLINE_RETRY_MS),
+    })
+  }
+
   async function process(row: DownloadRow): Promise<void> {
     const paths = await deps.paths()
     if (!paths) {
@@ -1081,7 +1125,20 @@ export function createDownloader(deps: DownloaderDeps) {
         }
       }
 
-      const pick = (row.catalog as CatalogSnapshot | null)?.manualPick
+      const snapshot = (row.catalog ?? {}) as CatalogSnapshot
+      const pick = snapshot.manualPick
+      // Songs that look gone may only be on a drive that's offline, so nothing
+      // is fetched on its own until it's back. What a person asked for still is.
+      const trouble = await deps.trouble?.()
+      const asked = pick || snapshot.again || row.requestId != null
+      if (trouble && (trouble.kind === 'folder' || !asked)) {
+        await pause(row, trouble.reason)
+        return
+      }
+      if (row.replacesPath && !(await exists(row.replacesPath))) {
+        await pause(row, "the file to improve can't be found")
+        return
+      }
       if (pick) {
         await tryCandidates(row, [pick], workDir, range, paths.musicRoot, true)
         return
@@ -1246,6 +1303,10 @@ export function createDownloader(deps: DownloaderDeps) {
         )
         return
       } catch (err) {
+        if (err instanceof ReplacedFileGone) {
+          await pause(row, "the file to improve can't be found")
+          return
+        }
         lastError = errMsg(err)
         log(`candidate failed (${candidate.label}): ${lastError}`)
         if (err instanceof BotCheckError) {

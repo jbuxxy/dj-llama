@@ -1,6 +1,16 @@
 // @vitest-environment node
 /* biome-ignore-all lint/style/noNonNullAssertion: rows just inserted */
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { eq } from 'drizzle-orm'
@@ -387,6 +397,24 @@ describe('duplicates service', () => {
     expect(await s.purgeExpired(new Date(Date.now() + 31 * 86_400_000))).toBe(1)
     expect(await readdir(join(root, TRASH_DIR))).toEqual([])
     expect(await there(outside)).toBe(true)
+  })
+
+  it('leaves everything alone while a copy, or the trash, is out of reach', async () => {
+    const s = service()
+    await rename(singleFile(), `${singleFile()}.away`)
+    await run(s)
+    expect(s.job().results[0]).toMatchObject({ ok: false, removed: 0 })
+    expect(s.job().results[0]?.error).toContain('Is a drive offline?')
+    expect(await db.select().from(schema.libraryTrash)).toEqual([])
+    await rename(`${singleFile()}.away`, singleFile())
+
+    await run(s)
+    const [entry] = await db.select().from(schema.libraryTrash)
+    await rename(entry!.trashPath, `${entry!.trashPath}.away`)
+    const later = new Date(Date.now() + 31 * 86_400_000)
+    expect(await s.purgeExpired(later)).toBe(0)
+    await rename(`${entry!.trashPath}.away`, entry!.trashPath)
+    expect(await s.purgeExpired(later)).toBe(1)
   })
 
   it('will not restore over another file', async () => {

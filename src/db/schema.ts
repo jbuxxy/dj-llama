@@ -1352,6 +1352,10 @@ export const libraryTracks = pgTable(
     upgradeCheckedAt: timestamp('upgrade_checked_at', { withTimezone: true }),
     // The file can't be found, but wasn't deleted either (a drive offline).
     missingSince: timestamp('missing_since', { withTimezone: true }),
+    // Plex has had this file: only then can it say the song was deleted.
+    plexSeenAt: timestamp('plex_seen_at', { withTimezone: true }),
+    // Missing, and Plex has no record of it any more (first time it was asked).
+    plexGoneAt: timestamp('plex_gone_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => ({

@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { Cron } from 'croner'
 import { isMaintenance } from '@/core/ops/maintenance'
 import type { SyncOrchestrator } from './sync'
@@ -74,4 +75,36 @@ export function startLibrarySyncScheduler(deps: LibrarySchedulerDeps): Cron {
     }
   })
   return cron
+}
+
+const RECHECK_SAMPLE = 50
+
+/** Looks whether missing songs are back, or a deletion in Plex can be settled. True = scanned. */
+export async function recheckMissing(deps: {
+  listWaiting: () => Promise<Array<{ path: string; plexGoneAt: Date | null }>>
+  scan: () => Promise<unknown>
+}): Promise<boolean> {
+  const waiting = await deps.listWaiting()
+  if (waiting.length === 0) return false
+  let due = waiting.some((w) => w.plexGoneAt)
+  // A few at random: drives come back one at a time.
+  const pool = waiting.map((w) => w.path)
+  for (let i = 0; !due && i < RECHECK_SAMPLE && pool.length > 0; i++) {
+    const [path] = pool.splice(Math.floor(Math.random() * pool.length), 1)
+    due = await stat(path as string).then(
+      () => true,
+      () => false,
+    )
+  }
+  if (due) await deps.scan()
+  return due
+}
+
+export function startMissingRecheck(deps: Parameters<typeof recheckMissing>[0]): Cron {
+  return new Cron('*/10 * * * *', { protect: true }, async () => {
+    if (isMaintenance()) return
+    await recheckMissing(deps).catch((err) =>
+      console.error('[library-sync-scheduler] looking for missing songs failed:', err),
+    )
+  })
 }

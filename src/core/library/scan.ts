@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import { and, inArray, isNotNull, isNull, like, sql } from 'drizzle-orm'
+import { and, inArray, isNotNull, isNull, like, lte, sql } from 'drizzle-orm'
 import { probe } from '@/core/acquire/import'
 import { tierOf } from '@/core/acquire/quality'
 import { albumTitleKey } from '@/core/catalog/album-title'
@@ -10,6 +10,7 @@ import type { Database } from '@/db'
 import { cancelUpgradesOf } from '@/db/queries/duplicates'
 import { dropEmptyAlbums, keepUnmonitored, monitorOwned } from '@/db/queries/unmonitored'
 import { libraryTracks } from '@/db/schema'
+import { isMassLoss } from './offline'
 
 // What's actually in the music folder, read from the files themselves:
 // one library_tracks row per audio file, refreshed only when a file's
@@ -23,13 +24,13 @@ const BATCH = 200
 
 type FileEntry = { path: string; mtimeMs: number }
 
-// A drive or share that drops out can also look like an empty folder. Losing
-// this much at once is never taken for songs someone deleted.
-const MASS_LOSS_MIN = 100
-const MASS_LOSS_SHARE = 0.1
 // Plex must list nearly all the files that are here before what it doesn't
 // list means anything (it may be mid-scan, or looking at another folder).
 const PLEX_AGREES = 0.9
+/** Plex must say a song is gone twice, this far apart, before it goes here too. */
+export const PLEX_CONFIRM_MS = 10 * 60_000
+/** With nothing missing, Plex is only asked which files it knows this often. */
+const PLEX_LEARN_MS = 60 * 60_000
 
 /** One name for a song's file whatever its type: Plex lists only one of "a.mp3" and "a.m4a". */
 const stem = (p: string) => p.normalize('NFC').replace(/\.[^./]+$/, '')
@@ -153,7 +154,10 @@ export function createLibraryScanner(deps: {
   /** Every file Plex has a record of, under our folder names. Null = can't tell. */
   plexFiles?: (musicRoot: string) => Promise<string[] | null>
   log?: (m: string) => void
+  now?: () => number
 }) {
+  const now = deps.now ?? Date.now
+  let plexAskedAt = 0
   const log = deps.log ?? ((m: string) => console.log(`[library-scan] ${m}`))
   let inFlight: Promise<ScanResult> | null = null
 
@@ -170,6 +174,7 @@ export function createLibraryScanner(deps: {
             path: libraryTracks.path,
             mtime: libraryTracks.fileMtime,
             missingSince: libraryTracks.missingSince,
+            plexSeenAt: libraryTracks.plexSeenAt,
             matchKey: libraryTracks.matchKey,
             albumTitle: libraryTracks.albumTitle,
           })
@@ -218,6 +223,7 @@ export function createLibraryScanner(deps: {
             genre: sql`excluded.genre`,
             fileMtime: sql`excluded.file_mtime`,
             missingSince: null,
+            plexGoneAt: null,
           },
         })
     }
@@ -246,7 +252,7 @@ export function createLibraryScanner(deps: {
     await inChunks(back, (paths) =>
       deps.db
         .update(libraryTracks)
-        .set({ missingSince: null })
+        .set({ missingSince: null, plexGoneAt: null })
         .where(inArray(libraryTracks.path, paths)),
     )
     // Put back by hand: it's in the library again.
@@ -264,8 +270,10 @@ export function createLibraryScanner(deps: {
       gone = gone.filter((p) => !unknown(p))
     }
 
-    // Renamed, or replaced by another copy: the song is here under another name.
-    const moved = await findMoved(gone, known, present)
+    // Renamed: the song has just turned up under another name. A copy that was
+    // here all along proves nothing; the lost file's drive may be offline.
+    const arrived = new Set(changed.filter((f) => !known.has(f.path)).map((f) => f.path))
+    const moved = arrived.size > 0 ? await findMoved(gone, known, arrived) : []
     await inChunks(moved, (paths) =>
       deps.db.delete(libraryTracks).where(inArray(libraryTracks.path, paths)),
     )
@@ -282,7 +290,7 @@ export function createLibraryScanner(deps: {
         .returning({ id: libraryTracks.id })
       missing += rows.length
     })
-    const removed = moved.length + (await dropDeletedInPlex(root, gone, files, unread, known.size))
+    const removed = moved.length + (await followPlex(root, gone, files, unread, known))
 
     const result = {
       files: files.length,
@@ -300,11 +308,11 @@ export function createLibraryScanner(deps: {
     return result
   }
 
-  /** Of these gone files, the ones whose song is here in another file of the same album. */
+  /** Of these gone files, the ones whose song just arrived as another file of the same album. */
   async function findMoved(
     gone: string[],
     known: Map<string, { matchKey: string; albumTitle: string | null }>,
-    present: Set<string>,
+    arrived: Set<string>,
   ): Promise<string[]> {
     const here = new Set<string>()
     const keyOf = (r: { matchKey: string; albumTitle: string | null }) =>
@@ -319,7 +327,7 @@ export function createLibraryScanner(deps: {
         })
         .from(libraryTracks)
         .where(inArray(libraryTracks.matchKey, keys))
-      for (const r of rows) if (present.has(r.path)) here.add(keyOf(r))
+      for (const r of rows) if (arrived.has(r.path)) here.add(keyOf(r))
     })
     return gone.filter((p) => {
       const row = known.get(p)
@@ -327,34 +335,55 @@ export function createLibraryScanner(deps: {
     })
   }
 
-  /** Deleting in Plex drops its record too; when a drive is offline, Plex keeps it. */
-  async function dropDeletedInPlex(
+  /**
+   * Deleting in Plex drops its record too; when a drive is offline, Plex keeps
+   * it. So a song goes only when Plex had it, and has said twice that it's gone.
+   */
+  async function followPlex(
     root: string,
     gone: string[],
     files: FileEntry[],
     unread: string[],
-    knownCount: number,
+    known: Map<string, { plexSeenAt: Date | null }>,
   ): Promise<number> {
-    if (gone.length === 0 || !deps.plexFiles) return 0
-    if (unread.length > 0) return 0
-    if (
-      files.length === 0 ||
-      (gone.length > MASS_LOSS_MIN && gone.length > knownCount * MASS_LOSS_SHARE)
-    ) {
-      log(`${gone.length} of ${knownCount} songs are missing. Is a drive offline?`)
+    if (!deps.plexFiles || unread.length > 0) return 0
+    if (files.length === 0 || isMassLoss(gone.length, known.size)) {
+      if (gone.length > 0)
+        log(`${gone.length} of ${known.size} songs are missing. Is a drive offline?`)
       return 0
     }
+    if (gone.length === 0 && now() - plexAskedAt < PLEX_LEARN_MS) return 0
     const listed = await deps.plexFiles(root).catch((err) => {
-      log(`could not ask Plex about missing songs: ${errMsg(err)}`)
+      log(`could not ask Plex which songs it has: ${errMsg(err)}`)
       return null
     })
     if (!listed) return 0
+    plexAskedAt = now()
     const inPlex = new Set(listed.map(stem))
     const agreed = files.filter((f) => inPlex.has(stem(f.path))).length
     if (agreed < files.length * PLEX_AGREES) {
       log(`Plex lists only ${agreed} of ${files.length} files; not removing any missing song`)
       return 0
     }
+
+    const unseen = [...files.map((f) => f.path), ...gone].filter(
+      (p) => !known.get(p)?.plexSeenAt && inPlex.has(stem(p)),
+    )
+    await inChunks(unseen, (paths) =>
+      deps.db
+        .update(libraryTracks)
+        .set({ plexSeenAt: new Date(now()) })
+        .where(and(inArray(libraryTracks.path, paths), isNull(libraryTracks.plexSeenAt))),
+    )
+    await inChunks(
+      gone.filter((p) => inPlex.has(stem(p))),
+      (paths) =>
+        deps.db
+          .update(libraryTracks)
+          .set({ plexGoneAt: null })
+          .where(and(inArray(libraryTracks.path, paths), isNotNull(libraryTracks.plexGoneAt))),
+    )
+
     const deleted: string[] = []
     for (const p of gone) {
       if (inPlex.has(stem(p))) continue
@@ -369,12 +398,29 @@ export function createLibraryScanner(deps: {
     await inChunks(deleted, async (paths) => {
       const rows = await deps.db
         .delete(libraryTracks)
-        .where(and(inArray(libraryTracks.path, paths), isNotNull(libraryTracks.missingSince)))
+        .where(
+          and(
+            inArray(libraryTracks.path, paths),
+            isNotNull(libraryTracks.missingSince),
+            lte(libraryTracks.plexGoneAt, new Date(now() - PLEX_CONFIRM_MS)),
+          ),
+        )
         .returning()
       await keepUnmonitored(deps.db, rows, 'plex')
       await dropEmptyAlbums(deps.db, rows)
       for (const r of rows) await cancelUpgradesOf(deps.db, r.path)
       removed += rows.length
+      // The first time Plex says so; the next check settles it.
+      await deps.db
+        .update(libraryTracks)
+        .set({ plexGoneAt: new Date(now()) })
+        .where(
+          and(
+            inArray(libraryTracks.path, paths),
+            isNotNull(libraryTracks.plexSeenAt),
+            isNull(libraryTracks.plexGoneAt),
+          ),
+        )
     })
     if (removed > 0) log(`${removed} song(s) were deleted in Plex; removed them here too`)
     return removed

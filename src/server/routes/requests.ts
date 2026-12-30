@@ -19,6 +19,7 @@ import { dispatch, logDispatchFailures } from '@/core/notifications/registry'
 import type { WebhookPayload } from '@/core/notifications/types'
 import { realtimeBroker } from '@/core/realtime/broker'
 import { dispatchToTargets, isTargetSuccess } from '@/core/targets/dispatch'
+import { OWNED_BUT_MISSING } from '@/core/targets/downloader'
 import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import type { Database } from '@/db'
@@ -265,7 +266,9 @@ async function dispatchSongRequest(
         [svc.target.id]: {
           status: res.outcome === 'owned' ? 'added' : 'queued',
           externalId: res.downloadId,
-          ...(res.outcome === 'owned' ? { warning: 'Already in your library' } : {}),
+          ...(res.outcome === 'owned'
+            ? { warning: res.missing ? OWNED_BUT_MISSING : 'Already in your library' }
+            : {}),
         },
       },
     }

@@ -498,6 +498,13 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     if (dest !== master.path && (await exists(dest))) {
       throw new DuplicatesError('Another file already has the name the better copy would get.')
     }
+    for (const c of removed) {
+      if (!(await exists(c.path))) {
+        throw new DuplicatesError(
+          "One of these copies can't be found right now. Is a drive offline?",
+        )
+      }
+    }
     const paths = removed.map((c) => c.path)
     if (await hasActiveUpgrade(deps.db, [master.path, ...paths])) {
       throw new DuplicatesError('A better copy is downloading right now. Try again shortly.')
@@ -696,6 +703,8 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
         log(`not deleting ${e.trashPath || e.originalPath}: outside the trash folder`)
         continue
       }
+      // Out of reach (a drive offline): tried again next time.
+      if (!(await exists(e.trashPath))) continue
       await rm(e.trashPath, { force: true })
       await deleteTrash(deps.db, e.id)
       n++

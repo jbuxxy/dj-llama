@@ -46,10 +46,14 @@ async function find(db: Database, wanted: WantedSong): Promise<UnmonitoredSong[]
 export const isUnmonitored = async (db: Database, wanted: WantedSong) =>
   (await find(db, wanted)).length > 0
 
-/** Someone asked for it: forget it was deleted, or that its old file is missing. */
+/** Someone asked for it: forget it was deleted. */
 export async function monitorAgain(db: Database, wanted: WantedSong): Promise<void> {
   const ids = (await find(db, wanted)).map((r) => r.id)
   if (ids.length > 0) await db.delete(unmonitoredSongs).where(inArray(unmonitoredSongs.id, ids))
+}
+
+/** "Download again" on a missing song: the new file takes the lost one's place. */
+export async function forgetMissing(db: Database, wanted: WantedSong): Promise<void> {
   const missing = await db
     .select()
     .from(libraryTracks)
@@ -167,7 +171,7 @@ export async function dropEmptyAlbums(
         AND la.name_normalized = ${normalizeArtistName(artist)}
         AND al.title_normalized = ${normalizeAlbumTitle(title)}
         AND NOT EXISTS (SELECT 1 FROM library_tracks t
-          WHERE t.missing_since IS NULL AND lower(t.album_title) = lower(${title})
+          WHERE lower(t.album_title) = lower(${title})
             AND lower(coalesce(t.album_artist, t.artist_name)) = lower(${artist}))
     `)
   }
@@ -207,3 +211,10 @@ export async function listSongsBy(
   const key = albumTitleKey(album)
   return rows.filter((r) => r.albumTitle && albumTitleKey(r.albumTitle) === key)
 }
+
+/** Missing songs, for looking whether their files are back. */
+export const listWaiting = (db: Database) =>
+  db
+    .select({ path: libraryTracks.path, plexGoneAt: libraryTracks.plexGoneAt })
+    .from(libraryTracks)
+    .where(isNotNull(libraryTracks.missingSince))

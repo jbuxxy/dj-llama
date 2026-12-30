@@ -88,7 +88,7 @@ export function GoneTab({ list }: { list: GoneList }) {
                       ask({
                         ids,
                         title: `Forget "${g.title}"?`,
-                        message: `This takes ${songCount(ids.length)} out of the library. Nothing downloads them again unless you ask.`,
+                        message: `This takes ${songCount(ids.length)} out of the library. Nothing downloads them again unless you ask. If their drive is only offline, they return when it does.`,
                         confirmLabel: 'Forget',
                       })
                     }

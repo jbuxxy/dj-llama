@@ -43,10 +43,12 @@ import { startStuckDetector } from './core/jobs/stuck-detector'
 import { createDuplicatesService } from './core/library/duplicates-service'
 import { type FolderHealthDeps, LibraryHealthService } from './core/library/health'
 import { startLibraryHealthScheduler } from './core/library/health-scheduler'
+import { createLostSongs } from './core/library/lost-songs'
+import { createLibraryWatch } from './core/library/offline'
 import { listPlexFiles } from './core/library/plex-files'
 import { reconcileFulfillment } from './core/library/reconcile-fulfillment'
 import { createLibraryScanner, underRoot } from './core/library/scan'
-import { startLibrarySyncScheduler } from './core/library/scheduler'
+import { startLibrarySyncScheduler, startMissingRecheck } from './core/library/scheduler'
 import { createFilesystemLibrarySource } from './core/library/sources/filesystem'
 import { createPlexLibrarySource } from './core/library/sources/plex'
 import { createLibrarySyncStore } from './core/library/store'
@@ -194,7 +196,7 @@ import {
   trackAlbumCacheKey,
 } from './db/queries/track-album-resolution-cache'
 import { getTrackFeatures } from './db/queries/track-features'
-import { isUnmonitored, listMissing } from './db/queries/unmonitored'
+import { isUnmonitored, listMissing, listWaiting } from './db/queries/unmonitored'
 import {
   createUser,
   deleteUser,
@@ -464,6 +466,11 @@ async function catalogAlbumCoverage(artistMbid: string, artistName: string) {
   }
 }
 
+const libraryTrouble = createLibraryWatch({
+  db,
+  musicRoot: async () => (await getSettings(db))?.musicRootPath ?? null,
+})
+
 const downloaderService = createDownloaderService({
   db,
   // Through the same one-at-a-time queue as scheduled runs: playlists
@@ -471,6 +478,7 @@ const downloaderService = createDownloaderService({
   resyncPlaylist: (playlistId) =>
     executePlaylistGeneration(playlistId, undefined, { resync: true }),
   playlistsBusy: () => playlistQueue.holdsDownloads(),
+  libraryTrouble,
   onSourceAlert: ({ alert, status }) => void notifySourceAlert(alert, status),
 })
 
@@ -615,9 +623,13 @@ const folderHealth: FolderHealthDeps = {
     return rows
   },
   missingFiles: () => listMissing(db),
+  async trouble() {
+    const reason = (await libraryTrouble())?.reason
+    return reason ? `${reason.replace(/[.?]$/, '')}${reason.endsWith('?') ? '?' : '.'}` : null
+  },
   queueUpgrade: async (trackId) => {
     const [t] = await db.select().from(libraryTracks).where(eq(libraryTracks.id, trackId)).limit(1)
-    if (!t) throw new Error('File is gone')
+    if (!t || t.missingSince) throw new Error("That file can't be found right now")
     await downloaderService.downloader.planUpgrade({
       ...t,
       qualityTier: (t.qualityTier ?? 'standard') as QualityTier,
@@ -1063,10 +1075,14 @@ async function autoRequestMissingPlaylistTracks(
 ): Promise<{ missing: number; requested: number; awaitingApproval?: boolean; songs?: boolean }> {
   if (!(await downloaderService.isEnabled())) return { missing: 0, requested: 0 }
 
-  // Songs deleted on purpose stay out, and nobody is asked about them.
+  // Songs deleted on purpose stay out, and nobody is asked about them. Nor are
+  // songs that are only missing: a playlist's spelling can differ from the
+  // file's, so they're compared loosely.
+  const lost = createLostSongs(await listMissing(db))
   const missing: Awaited<ReturnType<typeof listPlaylistMissingTracks>> = []
   for (const t of await listPlaylistMissingTracks(db, playlistId)) {
     const matchKey = matchKeyFor(t.artistName, t.trackName)
+    if (lost(t.artistName, t.trackName)) continue
     if (!(await isUnmonitored(db, { matchKey }))) missing.push(t)
   }
   if (missing.length === 0) return { missing: 0, requested: 0 }
@@ -2002,6 +2018,7 @@ async function restartPlaylistScheduler(): Promise<void> {
 }
 
 let librarySyncCron: Cron | null = null
+let missingRecheckCron: Cron | null = null
 let libraryHealthCron: Cron | null = null
 let stuckDetectorCron: Cron | null = null
 let jobRetentionCron: Cron | null = null
@@ -2113,6 +2130,10 @@ let plexUserSyncCron: Cron | null = null
 function restartLibraryMaintenanceScheduler(intervalHours: number): void {
   librarySyncCron?.stop()
   libraryHealthCron?.stop()
+  missingRecheckCron ??= startMissingRecheck({
+    listWaiting: () => listWaiting(db),
+    scan: () => librarySyncOrchestrator.syncGlobal({ force: true }),
+  })
 
   librarySyncCron = startLibrarySyncScheduler({
     intervalHours,
@@ -2671,6 +2692,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     embeddingBackfillCron?.stop()
     digestNotifierCron?.stop()
     librarySyncCron?.stop()
+    missingRecheckCron?.stop()
     libraryHealthCron?.stop()
     plexUserSyncCron?.stop()
     server.close()

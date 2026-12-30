@@ -20,13 +20,14 @@ const removed = vi.hoisted(() => ({
   isUnmonitored: vi.fn(async (_db: unknown, _song: { matchKey: string }) => false),
   monitorAgain: vi.fn(async () => {}),
   monitorAlbumAgain: vi.fn(async () => {}),
+  forgetMissing: vi.fn(async () => {}),
 }))
 vi.mock('@/db/queries/unmonitored', () => removed)
 const io = vi.hoisted(() => ({
   probe: vi.fn(),
   writeTagged: vi.fn(async () => {}),
   moveFile: vi.fn(async () => {}),
-  exists: vi.fn(async () => false),
+  exists: vi.fn(async (p?: string) => !!p?.startsWith('/music/A/B/')),
   resolveLibraryPath: vi.fn(async (root: string, rel: string) => `${root}/${rel}`),
   decodesCleanly: vi.fn(async () => ({ ok: true })),
   looksTranscoded: vi.fn(async () => null),
@@ -1150,5 +1151,81 @@ describe('songs deleted on purpose', () => {
       1,
       expect.objectContaining({ status: 'failed', error: 'Cancelled', nextAttemptAt: null }),
     )
+  })
+})
+
+describe('while a drive is offline', () => {
+  const lost = { id: 5, missingSince: new Date() }
+  const song = { artistName: 'Artist', title: 'One' }
+  const album = { provider: 'apple', id: '1', title: 'Record', artistName: 'Artist' }
+  const catalog = {
+    resolveRecording: vi.fn(async () => null),
+    albumTracks: vi.fn(async () => [{ title: 'One', artistName: 'Artist', trackNumber: 1 }]),
+  }
+  const make = (
+    sources: AcquireSource[],
+    trouble: { kind: 'folder' | 'drive'; reason: string } | null,
+  ) =>
+    createDownloader({
+      db: {} as never,
+      catalog: catalog as never,
+      sources: async () => sources,
+      range: async () => mine,
+      paths: async () => ({
+        musicRoot: '/music',
+        workRoot: '/tmp/claude-1000/dj-llama-worker-test',
+      }),
+      trouble: async () => trouble,
+      log: () => {},
+    })
+  const paused = expect.objectContaining({
+    status: 'failed',
+    error: expect.stringContaining('Paused:'),
+    nextAttemptAt: expect.any(Date),
+  })
+  const offline = { kind: 'drive' as const, reason: 'Is a drive offline?' }
+  afterEach(() => {
+    db.findOwnedTrack.mockResolvedValue(null)
+  })
+
+  it('nobody downloads a missing song by asking for it', async () => {
+    db.findOwnedTrack.mockResolvedValue(lost as never)
+    const d = make([], null)
+    const owned = { outcome: 'owned', missing: true }
+    expect(await d.planMissingSong(song)).toMatchObject(owned)
+    expect(await d.planMissingSong({ ...song, requestId: 3 })).toMatchObject(owned)
+    expect(await d.planCatalogAlbum(album as never, {})).toMatchObject(owned)
+    expect(await d.planCatalogAlbum(album as never, { again: true })).toMatchObject(owned)
+    expect(db.enqueueDownload).not.toHaveBeenCalled()
+    expect(removed.forgetMissing).not.toHaveBeenCalled()
+  })
+
+  it('automatic downloads wait; requested ones run, unless the folder is out of reach', async () => {
+    const src = source('deezer', [cand('deezer', 'standard', 'dz')])
+    await make([src], offline).processOne(row({ requestId: null }))
+    expect(src.search).not.toHaveBeenCalled()
+    expect(db.updateDownload).toHaveBeenLastCalledWith(expect.anything(), 1, paused)
+    await make([src], offline).processOne(row({ requestId: 3 }))
+    expect(src.search).toHaveBeenCalledTimes(1)
+    await make([src], { ...offline, kind: 'folder' }).processOne(row({ requestId: 3 }))
+    expect(src.search).toHaveBeenCalledTimes(1)
+  })
+
+  it('an upgrade never replaces a file it cannot find', async () => {
+    const src = source('soulseek', [cand('soulseek', 'high', 'sk')], ['high'])
+    const upgrade = { replacesPath: '/music/A/B/old.mp3', catalog: { upgradeFromTier: 'standard' } }
+    io.exists.mockResolvedValueOnce(false)
+    await make([src], null).processOne(row(upgrade))
+    expect(src.download).not.toHaveBeenCalled()
+    expect(db.updateDownload).toHaveBeenLastCalledWith(expect.anything(), 1, paused)
+
+    // The drive drops while the better copy downloads.
+    io.probe.mockResolvedValue({ codec: 'mp3', bitrateKbps: 320, durationMs: 180_500, tags: {} })
+    io.exists.mockResolvedValueOnce(true).mockResolvedValue(false)
+    await make([src], null).processOne(row(upgrade))
+    expect(src.download).toHaveBeenCalledTimes(1)
+    expect(io.moveFile).not.toHaveBeenCalled()
+    expect(db.deleteLibraryTrack).not.toHaveBeenCalled()
+    expect(db.updateDownload).toHaveBeenLastCalledWith(expect.anything(), 1, paused)
   })
 })
