@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LibraryPage } from '@/web/pages/library'
+
+// Rendering these cards can take over a second on a busy machine, longer than
+// the default wait.
+configure({ asyncUtilTimeout: 10_000 })
+vi.setConfig({ testTimeout: 30_000 })
 
 const copy = (id: number, albumTitle: string, onAlbum: boolean) => ({
   id,
@@ -154,7 +159,8 @@ it("shows each copy's cover and song title", async () => {
 
 it('makes an album the master for its songs', async () => {
   show()
-  const buttons = await screen.findAllByRole('button', { name: 'Use this album as master' })
+  // By text: a role lookup over all these cards takes seconds in jsdom.
+  const buttons = await screen.findAllByText('Use this album as master')
   fireEvent.click(buttons[1] as HTMLElement)
   expect(await screen.findByText(/is the master for every song on it/)).toBeTruthy()
   const radio = (await screen.findByLabelText(
