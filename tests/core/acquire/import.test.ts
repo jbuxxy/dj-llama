@@ -1,6 +1,15 @@
 // @vitest-environment node
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { cleanName, libraryRelativePath, tagArgs, verifyDownloaded } from '@/core/acquire/import'
+import {
+  cleanName,
+  libraryRelativePath,
+  sameNameSong,
+  tagArgs,
+  verifyDownloaded,
+} from '@/core/acquire/import'
 import type { QualityRange } from '@/core/acquire/quality'
 
 describe('cleanName (the library naming rules)', () => {
@@ -137,4 +146,14 @@ describe('verifyDownloaded length margin', () => {
       ).ok,
     ).toBe(false)
   })
+})
+
+it('finds a song already there under another extension', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'twin-'))
+  for (const f of ['01 Song.m4a', '02 Other.jpg', '03 Own.mp3']) await writeFile(join(dir, f), 'x')
+  expect(await sameNameSong(join(dir, '01 Song.mp3'))).toBe(join(dir, '01 Song.m4a'))
+  expect(await sameNameSong(join(dir, '02 Other.mp3'))).toBeNull()
+  expect(await sameNameSong(join(dir, '03 Own.mp3'))).toBeNull()
+  expect(await sameNameSong(join(dir, 'missing/01.mp3'))).toBeNull()
+  await rm(dir, { recursive: true })
 })

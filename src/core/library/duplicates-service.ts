@@ -35,12 +35,17 @@ import {
   betterSingle,
   type DuplicateCopy,
   type DuplicateSet,
+  removableFor,
   type SetWarnings,
   warningsFor,
 } from './duplicate-rules'
 import { findDuplicateSets, type LibraryTrackRow } from './duplicates'
 import { embeddedCover } from './embedded-cover'
 import { plexCover } from './plex-cover'
+
+/** The same path but for the extension. */
+const sameName = (a: string, b: string) =>
+  a !== b && a.replace(/\.[^./]+$/, '') === b.replace(/\.[^./]+$/, '')
 
 // Library > Duplicates: review copies of the same song, keep one, and move
 // the rest to a trash folder. For each set, in this order: check the master
@@ -242,13 +247,32 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     const toPlex = await plexPathMap().catch(() => null)
     const index = cache?.index
     return {
-      items: chosen.slice(opts.offset, opts.offset + opts.limit).map((s) => ({
-        ...s,
-        copies: s.copies.map((c) => ({
+      items: chosen.slice(opts.offset, opts.offset + opts.limit).map((s) => {
+        const copies = s.copies.map((c) => ({
           ...c,
           playlists: index && toPlex ? playlistsUsing(index, toPlex(c.path)) : [],
-        })),
-      })),
+        }))
+        // Of two files that differ in extension alone Plex lists one: keep
+        // the one it has in playlists, or they couldn't be switched over.
+        const master = copies.find((c) => c.id === s.masterId)
+        const listed =
+          master && master.playlists.length === 0 && !s.mayDiffer
+            ? copies.find(
+                (c) =>
+                  c.playlists.length > 0 &&
+                  c.qualityTier === master.qualityTier &&
+                  sameName(c.path, master.path),
+              )
+            : undefined
+        return listed
+          ? {
+              ...s,
+              copies,
+              masterId: listed.id,
+              removeIds: removableFor(s.copies, listed.id),
+            }
+          : { ...s, copies }
+      }),
       total: chosen.length,
       counts: {
         leftovers: leftovers.length,
@@ -490,7 +514,9 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
         const key = await a.editor.findByFile(ctx.sections, masterFile, master.title)
         if (!key) {
           throw new DuplicatesError(
-            "Plex doesn't know the master file yet. Try after its next scan.",
+            paths.some((p) => sameName(p, master.path))
+              ? "Plex lists only one of two files with the same name, and it isn't the master. Choose the other copy as master."
+              : "Plex doesn't know the master file yet. Try after its next scan.",
           )
         }
         for (const l of lists) {

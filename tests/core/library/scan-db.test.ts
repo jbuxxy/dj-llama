@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, unlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -90,6 +90,37 @@ describe('library scanner', () => {
     await unlink(join(root, 'Blur/(1994) Parklife/02 Tracy Jacks.flac'))
     expect(await scanner.scan(root)).toMatchObject({ files: 2, read: 1, removed: 1 })
 
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it.skipIf(process.getuid?.() === 0)('keeps songs it could not look at', async () => {
+    await file('Blur/(1994) Parklife/01 Girls & Boys.flac')
+    await file('Pulp/(1995) Different Class/01 Mis-Shapes.flac')
+    const logs: string[] = []
+    const scanner = createLibraryScanner({ db, log: (m) => logs.push(m) })
+    await scanner.scan(root)
+
+    await chmod(join(root, 'Pulp'), 0o000)
+    expect(await scanner.scan(root)).toMatchObject({ files: 1, removed: 0 })
+    expect(logs.some((l) => l.includes('could not read 1 folder'))).toBe(true)
+    await chmod(join(root, 'Pulp'), 0o755)
+
+    // The whole folder unreachable is an error, not an empty library.
+    await rm(root, { recursive: true, force: true })
+    await expect(scanner.scan(root)).rejects.toThrow("Can't read the music folder")
+    expect(await db.select().from(schema.libraryTracks)).toHaveLength(2)
+  })
+
+  it('does not believe a large part of the library vanished until it lasts', async () => {
+    for (let i = 0; i < 120; i++) await file(`A/(2000) B/${i} Song.flac`)
+    const scanner = createLibraryScanner({ db, log: () => {} })
+    await scanner.scan(root)
+    await rm(join(root, 'A'), { recursive: true })
+    expect(await scanner.scan(root)).toMatchObject({ files: 0, removed: 0 })
+    const later = Date.now() + 8 * 86_400_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+    expect(await scanner.scan(root)).toMatchObject({ removed: 120 })
+    clock.mockRestore()
     await rm(root, { recursive: true, force: true })
   })
 

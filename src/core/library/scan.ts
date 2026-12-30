@@ -1,5 +1,5 @@
 import { readdir, stat } from 'node:fs/promises'
-import { basename, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { inArray, like, sql } from 'drizzle-orm'
 import { probe } from '@/core/acquire/import'
 import { tierOf } from '@/core/acquire/quality'
@@ -20,15 +20,27 @@ const BATCH = 200
 
 type FileEntry = { path: string; mtimeMs: number }
 
-async function walk(dir: string, out: FileEntry[] = []): Promise<FileEntry[]> {
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+// A drive or share that drops out can also look like an empty folder. Losing
+// this much at once is believed only after it has lasted this long.
+const MASS_LOSS_MIN = 100
+const MASS_LOSS_SHARE = 0.1
+const MASS_LOSS_MS = 7 * 86_400_000
+
+/** Audio files under `dir`. What couldn't be read goes in `unread`: it isn't gone, just unknown. */
+async function walk(dir: string, unread: string[], out: FileEntry[] = []): Promise<FileEntry[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
+  if (!entries) {
+    unread.push(dir)
+    return out
+  }
   for (const e of entries) {
     if (e.name.startsWith('.')) continue
     const p = join(dir, e.name)
-    if (e.isDirectory()) await walk(p, out)
+    if (e.isDirectory()) await walk(p, unread, out)
     else if (e.isFile() && AUDIO.test(e.name)) {
       const st = await stat(p).catch(() => null)
       if (st) out.push({ path: p, mtimeMs: st.mtimeMs })
+      else unread.push(p)
     }
   }
   return out
@@ -128,11 +140,14 @@ export type ScanResult = {
 export function createLibraryScanner(deps: { db: Database; log?: (m: string) => void }) {
   const log = deps.log ?? ((m: string) => console.log(`[library-scan] ${m}`))
   let inFlight: Promise<ScanResult> | null = null
+  let massLossSince: number | null = null
 
   async function run(musicRoot: string): Promise<ScanResult> {
     const started = Date.now()
     const root = musicRoot.replace(/\/+$/, '')
-    const files = await walk(root)
+    const unread: string[] = []
+    const files = await walk(root, unread)
+    if (unread.includes(root)) throw new Error(`Can't read the music folder ${root}`)
     const known = new Map(
       (
         await deps.db
@@ -204,7 +219,25 @@ export function createLibraryScanner(deps: { db: Database; log?: (m: string) => 
     // Files that are gone (deleted, renamed, replaced by an upgrade).
     let removed = 0
     const present = new Set(files.map((f) => f.path))
-    const gone = [...known.keys()].filter((p) => !present.has(p))
+    let gone = [...known.keys()].filter((p) => !present.has(p))
+    if (unread.length > 0) {
+      log(`could not read ${unread.length} folder(s) or file(s); keeping their songs in the list`)
+      const skipped = new Set(unread)
+      const unknown = (p: string) => {
+        for (let d = p; d.length > root.length; d = dirname(d)) if (skipped.has(d)) return true
+        return false
+      }
+      gone = gone.filter((p) => !unknown(p))
+    }
+    if (gone.length > MASS_LOSS_MIN && gone.length > known.size * MASS_LOSS_SHARE) {
+      massLossSince ??= started
+      if (started - massLossSince < MASS_LOSS_MS) {
+        log(
+          `${gone.length} of ${known.size} songs are missing from the music folder. Is a drive offline? Keeping them in the list for now.`,
+        )
+        gone = []
+      }
+    } else massLossSince = null
     for (let i = 0; i < gone.length; i += 500) {
       const chunk = gone.slice(i, i + 500)
       const res = await deps.db

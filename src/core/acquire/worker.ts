@@ -32,6 +32,7 @@ import {
   moveFile,
   probe,
   resolveLibraryPath,
+  sameNameSong,
   type TrackMeta,
   verifyDownloaded,
   writeTagged,
@@ -833,6 +834,12 @@ export function createDownloader(deps: DownloaderDeps) {
       const replacingSameFile = !!row.replacesPath && dest === row.replacesPath
       if (!replacingSameFile && (await exists(dest))) {
         log(`file already exists, skipping: ${dest}`)
+        continue
+      }
+      // Plex lists only one of two files that differ in extension alone.
+      const twin = row.replacesPath ? null : await sameNameSong(dest)
+      if (twin) {
+        log(`already there as ${basename(twin)}, skipping: ${dest}`)
         continue
       }
       const tagged = join(workDir, `tagged-${placed.length}${extname(file.path)}`)

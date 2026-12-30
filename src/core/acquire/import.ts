@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { copyFile, mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { normalize } from '@/core/targets/playlist-match'
 import { errMsg } from '@/core/validation'
 import { type AudioFormat, inRange, type QualityRange, type QualityTier, tierOf } from './quality'
@@ -341,6 +341,17 @@ export async function exists(path: string): Promise<boolean> {
     () => true,
     () => false,
   )
+}
+
+const AUDIO_FILE = /\.(mp3|flac|m4a|aac|ogg|opus|wav|alac|aiff?|wma|ape|wv)$/i
+
+/** A song in the same place under the same name but another extension ("01 Song.m4a" for "01 Song.mp3"). */
+export async function sameNameSong(path: string): Promise<string | null> {
+  const stem = (p: string) => p.slice(0, p.length - extname(p).length)
+  const own = basename(path)
+  const names = await readdir(dirname(path)).catch(() => [] as string[])
+  const twin = names.find((n) => n !== own && stem(n) === stem(own) && AUDIO_FILE.test(n))
+  return twin ? join(dirname(path), twin) : null
 }
 
 /**

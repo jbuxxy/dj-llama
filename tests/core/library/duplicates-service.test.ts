@@ -193,6 +193,28 @@ describe('duplicates service', () => {
     expect(await there(singleFile())).toBe(true)
   })
 
+  it('keeps the copy Plex lists when two files differ only in extension', async () => {
+    await db.delete(schema.libraryTracks)
+    await add('Blur/Song/01.m4a', 'Song', 'Song')
+    await add('Blur/Song/01.mp3', 'Song', 'Song')
+    plex.tracks.set('listed', { title: 'Song', file: '/plex/Blur/Song/01.mp3' })
+    plex.setPlaylist('p1', 'Mix', ['x', 'listed'])
+    const s = service()
+    await vi.waitFor(async () =>
+      expect((await s.list({ kind: 'leftovers', limit: 5, offset: 0 })).playlistsReady).toBe(true),
+    )
+    const set = (await s.list({ kind: 'leftovers', limit: 5, offset: 0 })).items[0]!
+    const mp3 = set.copies.find((c) => c.path.endsWith('.mp3'))!
+    const m4a = set.copies.find((c) => c.path.endsWith('.m4a'))!
+    expect([set.masterId, set.removeIds]).toEqual([mp3.id, [m4a.id]])
+
+    // Choosing the other one says why it can't be done, and changes nothing.
+    await s.resolve([{ setId: set.id, masterId: m4a.id, removeIds: [mp3.id] }], false)
+    await vi.waitFor(() => expect(s.job().running).toBe(false), { timeout: 10_000 })
+    expect(s.job().results[0]?.error).toMatch(/Choose the other copy as master/)
+    expect(await there(mp3.path)).toBe(true)
+  })
+
   it('refuses a broken master and a file that is being upgraded', async () => {
     await writeFile(albumFile(), 'not audio')
     await writeFile(singleFile(), 'not audio')
