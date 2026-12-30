@@ -2,6 +2,9 @@ import { EventEmitter } from 'node:events'
 import type { ActivityJob } from '@/core/jobs/activity'
 
 export type RealtimeEvent =
+  // Sent first on every (re)connect: the build the server runs, so a page
+  // left open across a deploy knows to reload itself.
+  | { type: 'server-build'; build: string }
   // Something about this user's requests/recommendations/playlists changed
   // (library sync found a match, a missing track got auto-requested, etc.)
   // -- deliberately coarse: clients just refetch the relevant queries rather

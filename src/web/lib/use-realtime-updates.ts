@@ -4,10 +4,12 @@ import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { queryKeys } from '@/web/lib/query-keys'
 import { type ActivityJob, applyJob, applySnapshot, isActive, isWatched } from './activity'
+import { onServerBuild } from './auto-reload'
 import { clearPlaylistGenerating } from './generating-playlists'
 import { useSSE } from './hooks'
 
 type RealtimeEvent =
+  | { type: 'server-build'; build: string }
   | { type: 'library-updated' }
   | { type: 'request-confirmed'; requestId: number }
   | { type: 'recommendation-confirmed'; recommendationId: number }
@@ -112,6 +114,9 @@ export function useRealtimeUpdates(): void {
     (data: unknown) => {
       const event = data as RealtimeEvent
       switch (event.type) {
+        case 'server-build':
+          onServerBuild(event.build)
+          break
         case 'job':
           onJob(event.job)
           break

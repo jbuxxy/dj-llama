@@ -61,3 +61,21 @@ it('calls onReconnect only when the stream re-opens after dropping', () => {
   act(() => source.onopen?.({} as Event))
   expect(onReconnect).toHaveBeenCalledTimes(1)
 })
+
+it('opens a new stream when the browser gave up on the old one', () => {
+  vi.useFakeTimers()
+  try {
+    const onReconnect = vi.fn()
+    renderHook(() => useSSE('/api/v1/realtime/events', { onMessage: vi.fn(), onReconnect }))
+    const source = lastSource as EventSource
+    act(() => source.onopen?.({} as Event))
+    Object.assign(source, { readyState: 2 })
+    act(() => source.onerror?.({} as Event))
+    act(() => void vi.advanceTimersByTime(5_000))
+    expect(MockEventSource).toHaveBeenCalledTimes(2)
+    act(() => lastSource?.onopen?.({} as Event))
+    expect(onReconnect).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})

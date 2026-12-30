@@ -3,6 +3,7 @@ import { Check, Loader2, Music, Pause, Play, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { albumCoverUrl as albumCoverUrl_ } from '@/core/catalog/cover'
+import { holdReload } from '@/web/lib/auto-reload'
 import { getAlbumPreview, getArtistTopTracks } from '../lib/api'
 import { GENRE_COLORS } from '../lib/constants'
 import { usePreviewContext } from '../lib/preview-context'
@@ -395,6 +396,8 @@ function TopTracks({ artistId, albumTitle }: { artistId: number; albumTitle?: st
       }
     }
   }, [])
+
+  useEffect(() => (playingUrl ? holdReload() : undefined), [playingUrl])
 
   // Stop local audio when global preview starts
   useEffect(() => {

@@ -3,6 +3,7 @@ import type { PipelineOrchestrator } from '@/core/pipeline/orchestrator'
 import type { RealtimeEvent } from '@/core/realtime/broker'
 import { realtimeBroker } from '@/core/realtime/broker'
 import { errMsg } from '@/core/validation'
+import { GIT_SHA } from '@/version'
 
 const HEARTBEAT_MS = 20_000
 const RECONNECT_MS = 5_000
@@ -129,6 +130,7 @@ export function createRealtimeSSEStream(userId: number): ReadableStream {
           cleanup()
         }
       })
+      emit({ type: 'server-build', build: GIT_SHA })
       // Catch-up for a (re)connecting tab: whatever is running or just
       // finished for this user right now.
       emit({ type: 'activity-snapshot', jobs: activityTracker.list(userId) })

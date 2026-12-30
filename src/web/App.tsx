@@ -48,6 +48,7 @@ import {
   listPendingRequests,
   logoutUser,
 } from './lib/api'
+import { useAutoReload } from './lib/auto-reload'
 import { PreviewContext } from './lib/preview-context'
 import { queryClient } from './lib/query-client'
 import { applyTheme, getStoredMode, type Mode, setStoredMode } from './lib/theme'
@@ -335,6 +336,8 @@ function AppShell({ children, aiRequired }: { children: React.ReactNode; aiRequi
   const { start: startScan, running: pipelineRunning } = useStartScan()
 
   useRealtimeUpdates()
+  // The preview player is open, playing or paused.
+  useAutoReload(preview.state.artistMbid !== null)
   usePrefetchRouteChunks()
   useKeyboardShortcuts({ '?': () => setShortcutsOpen((v) => !v) })
 
