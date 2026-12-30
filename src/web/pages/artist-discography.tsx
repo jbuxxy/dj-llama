@@ -7,6 +7,7 @@ import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { BackLink } from '../components/back-link'
 import { DiscographyDialog, type DiscographyScope } from '../components/discography-dialog'
+import { OwnedSongs } from '../components/library/owned-songs'
 import { AlbumCover } from '../components/requests/album-cover'
 import { BestOfSection } from '../components/requests/best-of-section'
 import { RequestedBadge } from '../components/requests/requested-badge'
@@ -198,6 +199,8 @@ export function ArtistDiscographyPage() {
             </section>
           )
         })}
+
+      {admin && artist && <OwnedSongs artist={artist.artistName} />}
 
       {confirmDiscography && artist && (
         <DiscographyDialog

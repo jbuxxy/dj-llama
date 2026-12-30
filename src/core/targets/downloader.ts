@@ -24,6 +24,8 @@ export type DownloaderTargetDeps = {
     artistMbid?: string
     requestId?: number | null
     requestedByUserId?: number | null
+    /** A person asked for this very album: songs deleted before come back too. */
+    again?: boolean
   }) => Promise<PlanResult>
   /** An album named by catalog id ("apple:123") -- everything from Search. */
   planCatalogAlbum: (req: {
@@ -31,6 +33,8 @@ export type DownloaderTargetDeps = {
     artistMbid?: string
     requestId?: number | null
     requestedByUserId?: number | null
+    /** A person asked for this very album: songs deleted before come back too. */
+    again?: boolean
   }) => Promise<{ outcome: string; downloadId?: number; albumTitle?: string }>
   /** Studio albums and EPs of an artist from Apple Music (its singles when it has neither). */
   studioAlbums: (artist: ArtistRef) => Promise<Array<{ catalogAlbumId: string; title: string }>>
@@ -66,14 +70,20 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
   })
 
   // Ids are catalog ids ("apple:123"); anything else can't be fetched.
-  async function queueAlbums(artist: ArtistRef, albumIds: string[], options?: TargetAddOptions) {
-    const outcomes = { queued: 0, owned: 0, unknown: 0 }
+  async function queueAlbums(
+    artist: ArtistRef,
+    albumIds: string[],
+    options: TargetAddOptions | undefined,
+    again: boolean,
+  ) {
+    const outcomes = { queued: 0, owned: 0, removed: 0, unknown: 0 }
     let firstId: number | undefined
     for (const id of albumIds) {
       const ctx = {
         artistMbid: realMbid(artist.mbid),
         requestId: options?.requestId,
         requestedByUserId: options?.userId,
+        again,
       }
       const res = isCatalogId(id)
         ? await deps.planCatalogAlbum({ ...ctx, catalogAlbumId: id })
@@ -82,6 +92,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
         outcomes.queued++
         firstId ??= res.downloadId
       } else if (res.outcome === 'owned') outcomes.owned++
+      else if (res.outcome === 'unmonitored') outcomes.removed++
       else outcomes.unknown++
     }
     return { outcomes, firstId }
@@ -99,6 +110,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
           artistMbid: realMbid(album.artistMbid),
           requestId: options?.requestId,
           requestedByUserId: options?.userId,
+          again: !options?.automatic,
         }
         const byTitle = () =>
           album.title
@@ -125,6 +137,7 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
           targetId: 0,
           externalId: res.downloadId ?? `owned:${album.catalogAlbumId ?? album.releaseGroupMbid}`,
           ...(res.outcome === 'owned' ? { warning: 'Already in your library' } : {}),
+          ...(res.outcome === 'unmonitored' ? { warning: 'Deleted before, so left alone' } : {}),
         }
       } catch (err) {
         return fail(errMsg(err))
@@ -158,18 +171,25 @@ export function createDownloaderTarget(deps: DownloaderTargetDeps): DestinationT
         if ((mode === 'all' || mode === 'selected') && ids.length === 0) {
           return fail('Apple Music lists no releases for this artist yet')
         }
-        const { outcomes } = await queueAlbums(artist, ids, options)
+        const { outcomes } = await queueAlbums(
+          artist,
+          ids,
+          options,
+          picked.length > 0 && !options?.automatic,
+        )
+        const settled = outcomes.queued + outcomes.owned + outcomes.removed
         const notes = [
           outcomes.owned ? `${outcomes.owned} already owned` : null,
+          outcomes.removed ? `${outcomes.removed} deleted before, so left alone` : null,
           outcomes.unknown ? `${outcomes.unknown} not found in any catalog` : null,
         ].filter(Boolean)
         return {
-          success: ids.length === 0 || outcomes.queued + outcomes.owned > 0,
+          success: ids.length === 0 || settled > 0,
           targetType: 'downloader',
           targetId: 0,
           externalId: `artist:${key}|${artist.name}`,
           ...(notes.length ? { warning: `${outcomes.queued} queued; ${notes.join(', ')}` } : {}),
-          ...(ids.length > 0 && outcomes.queued + outcomes.owned === 0
+          ...(ids.length > 0 && settled === 0
             ? { error: 'None of the albums could be found in a catalog' }
             : {}),
         }

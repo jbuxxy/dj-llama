@@ -122,7 +122,9 @@ export async function reconcileFulfillment(
           await db
             .select({ key: libraryTracks.matchKey })
             .from(libraryTracks)
-            .where(inArray(libraryTracks.matchKey, songKeys))
+            .where(
+              and(inArray(libraryTracks.matchKey, songKeys), isNull(libraryTracks.missingSince)),
+            )
         ).map((r) => r.key)
       : [],
   )

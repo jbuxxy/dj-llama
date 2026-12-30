@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BotCheckError } from '@/core/acquire/resilience'
 
 const db = vi.hoisted(() => ({
@@ -16,6 +16,12 @@ vi.mock('@/db/queries/downloads', () => ({
   claimNextDownload: vi.fn(async () => null),
   requeueInFlightDownloads: vi.fn(async () => 0),
 }))
+const removed = vi.hoisted(() => ({
+  isUnmonitored: vi.fn(async (_db: unknown, _song: { matchKey: string }) => false),
+  monitorAgain: vi.fn(async () => {}),
+  monitorAlbumAgain: vi.fn(async () => {}),
+}))
+vi.mock('@/db/queries/unmonitored', () => removed)
 const io = vi.hoisted(() => ({
   probe: vi.fn(),
   writeTagged: vi.fn(async () => {}),
@@ -1074,5 +1080,75 @@ describe('a result picked by hand', () => {
       status: 'failed',
       error: 'Your choice failed: usenet is turned off',
     })
+  })
+})
+
+describe('songs deleted on purpose', () => {
+  const tracks = ['One', 'Two'].map((title, i) => ({
+    title,
+    artistName: 'Artist',
+    trackNumber: i + 1,
+    durationMs: 180_000,
+  }))
+  const album = { provider: 'apple', id: '1', title: 'Record', artistName: 'Artist' }
+  const plan = () =>
+    createDownloader({
+      db: {} as never,
+      catalog: {
+        resolveRecording: vi.fn(async () => null),
+        albumTracks: vi.fn(async () => tracks),
+      } as never,
+      sources: async () => [],
+      range: async () => mine,
+      paths: async () => null,
+      log: () => {},
+    })
+  beforeEach(() => {
+    db.enqueueDownload.mockResolvedValue({ row: { id: 9 }, created: true })
+    removed.isUnmonitored.mockResolvedValue(true)
+  })
+  afterEach(() => {
+    removed.isUnmonitored.mockResolvedValue(false)
+  })
+
+  it('are skipped by playlists, but fetched when someone asks', async () => {
+    const song = { artistName: 'Artist', title: 'One' }
+    expect(await plan().planMissingSong(song)).toEqual({ outcome: 'unmonitored' })
+    expect(db.enqueueDownload).not.toHaveBeenCalled()
+    expect((await plan().planMissingSong({ ...song, requestId: 3 })).outcome).toBe('queued')
+    expect(removed.monitorAgain).toHaveBeenCalledTimes(1)
+  })
+
+  it('keep a followed artist from bringing the album back, but not a request', async () => {
+    expect((await plan().planCatalogAlbum(album as never, {})).outcome).toBe('unmonitored')
+    expect(db.enqueueDownload).not.toHaveBeenCalled()
+    const asked = await plan().planCatalogAlbum(album as never, { again: true })
+    expect(asked.outcome).toBe('queued')
+    expect(removed.monitorAgain).toHaveBeenCalledTimes(2)
+  })
+
+  it('are left out when the rest of their album downloads', async () => {
+    removed.isUnmonitored.mockImplementation(async (_db, s) => s.matchKey.endsWith('two'))
+    const src = source('deezer', [cand('deezer', 'standard', 'dz')], ['standard'])
+    src.download.mockResolvedValue([
+      { path: '/work/1.mp3', hint: { title: 'One', trackNumber: 1 } },
+      { path: '/work/2.mp3', hint: { title: 'Two', trackNumber: 2 } },
+    ])
+    db.findOwnedTrack.mockResolvedValue(null)
+    await downloader([src]).processOne(
+      row({ kind: 'album', title: 'Record', catalog: { album, albumTracks: tracks } }),
+    )
+    expect(io.moveFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('stop a download that was already waiting', async () => {
+    const src = source('deezer', [cand('deezer', 'standard', 'dz')])
+    await downloader([src]).processOne(row())
+    expect(src.search).not.toHaveBeenCalled()
+    expect(db.updateDownload).toHaveBeenLastCalledWith(
+      expect.anything(),
+      1,
+      expect.objectContaining({ status: 'failed', error: 'Cancelled', nextAttemptAt: null }),
+    )
   })
 })

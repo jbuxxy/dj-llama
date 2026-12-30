@@ -19,6 +19,10 @@ export type FolderHealthDeps = {
   suspectLossless: () => Promise<
     Array<{ id: number; artistName: string; title: string; albumTitle: string | null }>
   >
+  /** Songs whose file can't be found. */
+  missingFiles: () => Promise<
+    Array<{ id: number; artistName: string; title: string; albumTitle: string | null }>
+  >
   /** Queue a better copy of one file (the upgrade job picks it up). */
   queueUpgrade: (trackId: number) => Promise<void>
   stats: () => Promise<LibraryStats>
@@ -55,6 +59,13 @@ const CHECK_META: Record<
     severity: 'warning',
     fixable: true,
   },
+  'missing-files': {
+    name: 'Missing Files',
+    description:
+      "Songs whose file can't be found, often because a drive is offline. They come back by themselves when the file does. See Library > Missing to download or forget them.",
+    severity: 'warning',
+    fixable: false,
+  },
 }
 
 export class LibraryHealthService {
@@ -89,7 +100,11 @@ export class LibraryHealthService {
     // A health scan means the user wants fresh numbers; drop memoized stats.
     this.statsCache.clear()
     const { folder } = this.deps
-    const [failed, fakes] = await Promise.all([folder.failedDownloads(), folder.suspectLossless()])
+    const [failed, fakes, missing] = await Promise.all([
+      folder.failedDownloads(),
+      folder.suspectLossless(),
+      folder.missingFiles(),
+    ])
     const results = [
       {
         ...CHECK_META['failed-downloads'],
@@ -113,6 +128,17 @@ export class LibraryHealthService {
           mbid: '',
           detail: t.albumTitle ? `${t.title} (${t.albumTitle})` : t.title,
           trackId: t.id,
+        })),
+      },
+      {
+        ...CHECK_META['missing-files'],
+        id: 'missing-files',
+        count: missing.length,
+        items: missing.slice(0, 500).map((t) => ({
+          artistId: 0,
+          artistName: t.artistName,
+          mbid: '',
+          detail: t.albumTitle ? `${t.title} (${t.albumTitle})` : t.title,
         })),
       },
     ].filter((r) => r.count > 0) as HealthCheckResult[]

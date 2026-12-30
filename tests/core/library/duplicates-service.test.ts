@@ -395,4 +395,47 @@ describe('duplicates service', () => {
     await add('Blur/Track 2 - Single/01.mp3', 'Track 2', 'Track 2 - Single')
     await expect(s.restore((await s.trash())[0]!.id)).rejects.toThrow('in its place')
   })
+
+  describe('deleting songs', () => {
+    const ids = async (path: string) =>
+      (await db.select().from(schema.libraryTracks).where(eq(schema.libraryTracks.path, path))).map(
+        (r) => r.id,
+      )
+    const deleted = () => db.select().from(schema.unmonitoredSongs)
+    beforeEach(async () => {
+      await db.delete(schema.unmonitoredSongs)
+    })
+
+    it('trashes the file and remembers not to fetch it, until it is restored', async () => {
+      const s = service()
+      expect(await s.remove(await ids(albumFile()))).toEqual({ removed: 1, failed: [] })
+      expect(await there(albumFile())).toBe(false)
+      expect(await ids(albumFile())).toEqual([])
+      expect(await deleted()).toMatchObject([{ title: 'Track 2', albumTitle: 'Blur' }])
+      expect(scan).toHaveBeenCalled()
+
+      const [entry] = await s.trash()
+      await s.restore(entry!.id)
+      expect(await there(albumFile())).toBe(true)
+      expect(await deleted()).toEqual([])
+    })
+
+    it('only takes a missing song off the list', async () => {
+      await rm(albumFile())
+      const s = service()
+      expect(await s.remove(await ids(albumFile()))).toEqual({ removed: 1, failed: [] })
+      expect(await s.trash()).toEqual([])
+      expect(await deleted()).toHaveLength(1)
+    })
+
+    it('deletes nothing when the music folder is unreachable or a file is outside it', async () => {
+      const [id] = await ids(albumFile())
+      const elsewhere = service({ musicRoot: async () => join(base, 'nowhere') })
+      await expect(elsewhere.remove([id!])).rejects.toThrow("can't be read")
+      const other = service({ musicRoot: async () => base.replace(/[^/]+$/, 'x') })
+      await expect(other.remove([id!])).rejects.toThrow()
+      expect(await there(albumFile())).toBe(true)
+      expect(await deleted()).toEqual([])
+    })
+  })
 })

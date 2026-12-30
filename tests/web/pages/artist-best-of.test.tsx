@@ -47,6 +47,7 @@ beforeEach(() => {
           genres: [],
           albums: [{ albumId: 'apple:2', title: 'Jazz', kind: 'album', owned: false }],
         })
+      if (url.includes('/library/songs')) return json({ items: [] })
       if (url.includes('/requests/requested')) return json({ items: [] })
       return json({ id: 1, username: 'jo', isAdmin: true })
     }),

@@ -15,6 +15,7 @@ import {
 import { syncPlexServerUsers } from './core/auth/plex-user-sync'
 import { findAlbum, findArtistByName, getArtist as getCatalogArtist } from './core/catalog/browse'
 import { setCatalogCacheStore } from './core/catalog/cache'
+import { matchKeyFor } from './core/catalog/match'
 import {
   appleCooldownUntil,
   getPlaylistTracks as getAppleMusicPlaylistTracks,
@@ -42,6 +43,7 @@ import { startStuckDetector } from './core/jobs/stuck-detector'
 import { createDuplicatesService } from './core/library/duplicates-service'
 import { type FolderHealthDeps, LibraryHealthService } from './core/library/health'
 import { startLibraryHealthScheduler } from './core/library/health-scheduler'
+import { listPlexFiles } from './core/library/plex-files'
 import { reconcileFulfillment } from './core/library/reconcile-fulfillment'
 import { createLibraryScanner, underRoot } from './core/library/scan'
 import { startLibrarySyncScheduler } from './core/library/scheduler'
@@ -192,6 +194,7 @@ import {
   trackAlbumCacheKey,
 } from './db/queries/track-album-resolution-cache'
 import { getTrackFeatures } from './db/queries/track-features'
+import { isUnmonitored, listMissing } from './db/queries/unmonitored'
 import {
   createUser,
   deleteUser,
@@ -601,10 +604,17 @@ const folderHealth: FolderHealthDeps = {
         albumTitle: libraryTracks.albumTitle,
       })
       .from(libraryTracks)
-      .where(and(underRoot(root), eq(libraryTracks.suspectTranscode, true)))
+      .where(
+        and(
+          underRoot(root),
+          eq(libraryTracks.suspectTranscode, true),
+          isNull(libraryTracks.missingSince),
+        ),
+      )
       .limit(500)
     return rows
   },
+  missingFiles: () => listMissing(db),
   queueUpgrade: async (trackId) => {
     const [t] = await db.select().from(libraryTracks).where(eq(libraryTracks.id, trackId)).limit(1)
     if (!t) throw new Error('File is gone')
@@ -628,12 +638,12 @@ const folderHealth: FolderHealthDeps = {
       db.execute<{ artists: number; albums: number }>(sql`
         SELECT count(DISTINCT lower(coalesce(album_artist, artist_name)))::int AS artists,
           count(DISTINCT lower(coalesce(album_artist, artist_name)) || '::' || lower(coalesce(album_title, '')))::int AS albums
-        FROM library_tracks WHERE path LIKE ${like}`),
+        FROM library_tracks WHERE path LIKE ${like} AND missing_since IS NULL`),
       db.execute<{ genre: string; count: number }>(sql`
         SELECT mode() WITHIN GROUP (ORDER BY trim(g)) AS genre,
           count(DISTINCT lower(coalesce(album_artist, artist_name)))::int AS count
         FROM library_tracks, unnest(string_to_array(genre, ';')) g
-        WHERE path LIKE ${like} AND trim(g) <> ''
+        WHERE path LIKE ${like} AND missing_since IS NULL AND trim(g) <> ''
         GROUP BY lower(trim(g)) ORDER BY 2 DESC LIMIT 30`),
     ])
     const free = await statfs(root)
@@ -678,7 +688,27 @@ async function buildPerUserLibrarySources(userId: number) {
 }
 
 // What's owned, read straight from the music folder's files (core/library/scan.ts).
-const libraryScanner = createLibraryScanner({ db })
+const libraryScanner = createLibraryScanner({
+  db,
+  // Tells a song deleted in Plex from one whose drive is offline.
+  async plexFiles(musicRoot) {
+    const s = await getSettings(db)
+    if (!s?.plexAdminUrl || !s.plexAdminToken) return null
+    const f = await downloaderService.plexFolder()
+    if (!f.plexPath) return null
+    const files = await listPlexFiles({
+      url: s.plexAdminUrl,
+      token: s.plexAdminToken,
+      sectionKeys: f.sectionKeys,
+    })
+    const plexRoot = `${f.plexPath.replace(/\/+$/, '')}/`
+    return (
+      files?.flatMap((p) =>
+        p.startsWith(plexRoot) ? [`${musicRoot}/${p.slice(plexRoot.length)}`] : [],
+      ) ?? null
+    )
+  },
+})
 
 /**
  * Library rows from the old Lidarr connection (source 'lidarr') are a stale
@@ -1033,7 +1063,12 @@ async function autoRequestMissingPlaylistTracks(
 ): Promise<{ missing: number; requested: number; awaitingApproval?: boolean; songs?: boolean }> {
   if (!(await downloaderService.isEnabled())) return { missing: 0, requested: 0 }
 
-  const missing = await listPlaylistMissingTracks(db, playlistId)
+  // Songs deleted on purpose stay out, and nobody is asked about them.
+  const missing: Awaited<ReturnType<typeof listPlaylistMissingTracks>> = []
+  for (const t of await listPlaylistMissingTracks(db, playlistId)) {
+    const matchKey = matchKeyFor(t.artistName, t.trackName)
+    if (!(await isUnmonitored(db, { matchKey }))) missing.push(t)
+  }
   if (missing.length === 0) return { missing: 0, requested: 0 }
 
   // A member's playlist asks an admin once (one request for the playlist);

@@ -295,7 +295,7 @@ export function createDownloaderService(deps: {
   // Album/artist requests and recommendation approvals (core/targets/downloader.ts).
   const target = createDownloaderTarget({
     planAlbumByTitle: (req) => downloader.planAlbumByTitle(req),
-    async planCatalogAlbum({ catalogAlbumId, artistMbid, requestId, requestedByUserId }) {
+    async planCatalogAlbum({ catalogAlbumId, artistMbid, requestId, requestedByUserId, again }) {
       const found = await getCatalogAlbum(catalogAlbumId)
       if (!found) return { outcome: 'unknown' }
       const [provider, rawId] = parseCatalogId(catalogAlbumId) ?? ['apple', catalogAlbumId]
@@ -325,7 +325,7 @@ export function createDownloaderService(deps: {
       }))
       return downloader.planCatalogAlbum(
         album,
-        { artistMbid, requestId, requestedByUserId },
+        { artistMbid, requestId, requestedByUserId, again },
         tracks,
       )
     },

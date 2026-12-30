@@ -1,5 +1,5 @@
 // Downloads that gave up, and "lossless" files that are really re-encoded MP3s.
-export type HealthCheckId = 'failed-downloads' | 'fake-lossless'
+export type HealthCheckId = 'failed-downloads' | 'fake-lossless' | 'missing-files'
 
 export type HealthCheckSeverity = 'info' | 'warning' | 'error'
 

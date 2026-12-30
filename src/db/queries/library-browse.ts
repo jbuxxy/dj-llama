@@ -25,12 +25,12 @@ export async function librarySummary(db: Database, userId: number) {
         JOIN library_artists la ON al.source = la.source AND al.source_artist_id = la.source_artist_id
           AND al.user_id IS NOT DISTINCT FROM la.user_id
         WHERE (al.user_id IS NULL OR al.user_id = ${userId})) AS albums,
-      (SELECT count(*)::int FROM library_tracks) AS tracks,
+      (SELECT count(*)::int FROM library_tracks WHERE missing_since IS NULL) AS tracks,
       (SELECT count(*)::int FROM downloads WHERE status = 'imported' AND replaces_path IS NULL AND completed_at > now() - interval '7 days') AS added_this_week
   `)
   const tiers = await db.execute(sql`
     SELECT coalesce(quality_tier, 'unknown') AS tier, count(*)::int AS n
-    FROM library_tracks GROUP BY 1 ORDER BY 2 DESC
+    FROM library_tracks WHERE missing_since IS NULL GROUP BY 1 ORDER BY 2 DESC
   `)
   const row = (res.rows[0] ?? {}) as {
     artists: number
@@ -185,6 +185,8 @@ export async function recentAdditions(
     WHERE d.status = 'imported' AND coalesce(jsonb_array_length(d.files), 0) > 0
       AND d.completed_at IS NOT NULL
       AND d.replaces_path IS NULL -- upgrades replace music you had, they aren't new
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(d.files) AS kept(path)
+        WHERE NOT EXISTS (SELECT 1 FROM unmonitored_songs u WHERE u.path = kept.path)) -- all deleted since
     ORDER BY d.completed_at DESC, d.id DESC
     LIMIT ${RECENT_WINDOW}
   `)
@@ -211,6 +213,7 @@ export async function recentAdditions(
       ids.map((id) => sql`${id}`),
       sql`, `,
     )})
+      AND NOT EXISTS (SELECT 1 FROM unmonitored_songs u WHERE u.path = f.path)
     ORDER BY d.id, t.disc_number NULLS LAST, t.track_number NULLS LAST, f.n
   `)
   const filesOf = new Map<number, Array<{ path: string; title: string | null; artist: string }>>()

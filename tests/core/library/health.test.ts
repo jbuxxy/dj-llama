@@ -18,6 +18,7 @@ function folder(overrides: Partial<FolderHealthDeps> = {}): FolderHealthDeps {
     suspectLossless: vi.fn(async () => [
       { id: 11, artistName: 'Artist B', title: 'Track', albumTitle: 'Album' },
     ]),
+    missingFiles: vi.fn(async () => []),
     queueUpgrade: vi.fn(async () => {}),
     stats: vi.fn(async () => STATS),
     ...overrides,

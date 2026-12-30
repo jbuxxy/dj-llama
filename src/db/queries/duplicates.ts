@@ -1,5 +1,5 @@
 import { dirname } from 'node:path'
-import { and, desc, eq, inArray, like, lte, notInArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, like, lte, notInArray, sql } from 'drizzle-orm'
 import type { Database } from '@/db'
 import {
   downloads,
@@ -18,10 +18,11 @@ export async function listDuplicateCandidates(db: Database, root: string) {
     .where(
       and(
         like(libraryTracks.path, `${root}/%`),
+        isNull(libraryTracks.missingSince),
         sql`(${libraryTracks.matchKey} IN (
-              SELECT match_key FROM library_tracks GROUP BY match_key HAVING count(*) > 1)
+              SELECT match_key FROM library_tracks WHERE missing_since IS NULL GROUP BY match_key HAVING count(*) > 1)
           OR ${libraryTracks.isrc} IN (
-              SELECT isrc FROM library_tracks WHERE isrc IS NOT NULL
+              SELECT isrc FROM library_tracks WHERE isrc IS NOT NULL AND missing_since IS NULL
               GROUP BY isrc HAVING count(*) BETWEEN 2 AND 12))`,
       ),
     )
@@ -56,6 +57,7 @@ export async function countByFolder(db: Database): Promise<Map<string, number>> 
   const rows = await db
     .select({ folder, n: sql<number>`count(*)::int` })
     .from(libraryTracks)
+    .where(isNull(libraryTracks.missingSince))
     .groupBy(sql`1`)
   return new Map(rows.map((r) => [r.folder, r.n]))
 }

@@ -283,7 +283,7 @@ export function downloadsRoutes(deps: AppDependencies) {
   router.post('/api/v1/downloads/queue', guard, zJson(queueBody), async (c) => {
     if (!deps.downloaderService) return apiError(c, 503, 'Downloader not available')
     const body = c.req.valid('json')
-    return c.json(await deps.downloaderService.downloader.planMissingSong(body))
+    return c.json(await deps.downloaderService.downloader.planMissingSong({ ...body, again: true }))
   })
 
   return router

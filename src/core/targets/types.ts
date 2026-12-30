@@ -10,6 +10,8 @@ export type TargetAddOptions = {
   selectedAlbumIds?: string[]
   userId?: number
   recommendationId?: number
+  /** Nobody chose this one (auto-approve): music deleted before stays deleted. */
+  automatic?: boolean
   /** The request being dispatched, so the built-in downloader can link its downloads to it. */
   requestId?: number
 }

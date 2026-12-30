@@ -1350,6 +1350,8 @@ export const libraryTracks = pgTable(
     suspectTranscode: boolean('suspect_transcode'),
     // Last time an upgrade search ran for this file (null = never).
     upgradeCheckedAt: timestamp('upgrade_checked_at', { withTimezone: true }),
+    // The file can't be found, but wasn't deleted either (a drive offline).
+    missingSince: timestamp('missing_since', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => ({
@@ -1417,6 +1419,36 @@ export const duplicateIgnores = pgTable('duplicate_ignores', {
 
 // Duplicate copies moved out of the library, restorable until purgeAt
 // (core/library/duplicates-service.ts).
+// Songs deleted here or in Plex: nothing automatic downloads them again until
+// someone asks for them.
+export const unmonitoredSongs = pgTable(
+  'unmonitored_songs',
+  {
+    id: serial('id').primaryKey(),
+    path: text('path').notNull(),
+    artistName: text('artist_name').notNull(),
+    albumArtist: text('album_artist'),
+    albumTitle: text('album_title'),
+    title: text('title').notNull(),
+    matchKey: text('match_key').notNull(),
+    isrc: text('isrc'),
+    durationMs: integer('duration_ms'),
+    trackNumber: integer('track_number'),
+    discNumber: integer('disc_number'),
+    releaseYear: integer('release_year'),
+    releaseType: text('release_type'),
+    releaseGroupMbid: uuid('release_group_mbid'),
+    albumArtistMbid: uuid('album_artist_mbid'),
+    reason: text('reason').$type<'deleted' | 'plex'>().notNull(),
+    removedAt: timestamp('removed_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    pathIdx: uniqueIndex('unmonitored_songs_path_idx').on(table.path),
+    matchKeyIdx: index('unmonitored_songs_match_key_idx').on(table.matchKey),
+    isrcIdx: index('unmonitored_songs_isrc_idx').on(table.isrc),
+  }),
+)
+
 export const libraryTrash = pgTable(
   'library_trash',
   {

@@ -662,6 +662,7 @@ function TrashList() {
     mutationFn: restoreDuplicate,
     onSuccess: () => {
       toast.success('Restored')
+      void qc.invalidateQueries({ queryKey: ['library-songs'] })
       return refresh()
     },
     onError: (err) => toast.error(errMsg(err)),

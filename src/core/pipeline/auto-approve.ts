@@ -47,6 +47,7 @@ export async function autoApprove(
   const albumOnly = config.monitorOption === 'recommended'
 
   const addOptions: TargetAddOptions = {
+    automatic: true,
     monitorOption: config.monitorOption === 'recommended' ? 'none' : config.monitorOption,
   }
 

@@ -24,6 +24,7 @@ import {
   updateDownload,
   upsertLibraryTrack,
 } from '@/db/queries/downloads'
+import { isUnmonitored, monitorAgain, monitorAlbumAgain } from '@/db/queries/unmonitored'
 import {
   decodesCleanly,
   exists,
@@ -229,21 +230,23 @@ export function createDownloader(deps: DownloaderDeps) {
     coverUrl?: string
     playlistId?: number | null
     requestId?: number | null
+    /** A person asked for this song: get it even if it was deleted before. */
+    again?: boolean
   }): Promise<{
-    outcome: 'owned' | 'queued' | 'already-queued'
+    outcome: 'owned' | 'queued' | 'already-queued' | 'unmonitored'
     downloadId?: number
     kind?: 'album' | 'track'
   }> {
+    const again = wanted.again ?? wanted.requestId != null
     const resolved = await deps.catalog.resolveRecording(wanted)
     const isrc = resolved?.isrc
     const durationMs = wanted.durationMs ?? resolved?.track.durationMs
 
-    const owned = await findOwnedTrack(deps.db, {
-      isrc,
-      matchKey: matchKeyFor(wanted.artistName, wanted.title),
-      durationMs,
-    })
+    const key = { isrc, matchKey: matchKeyFor(wanted.artistName, wanted.title), durationMs }
+    const owned = await findOwnedTrack(deps.db, { ...key, presentOnly: again })
     if (owned) return { outcome: 'owned' }
+    if (again) await monitorAgain(deps.db, key)
+    else if (await isUnmonitored(deps.db, key)) return { outcome: 'unmonitored' }
 
     const song = {
       artistName: wanted.artistName,
@@ -347,8 +350,9 @@ export function createDownloader(deps: DownloaderDeps) {
     artistMbid?: string
     requestId?: number | null
     requestedByUserId?: number | null
+    again?: boolean
   }): Promise<{
-    outcome: 'owned' | 'queued' | 'already-queued' | 'unknown'
+    outcome: 'owned' | 'queued' | 'already-queued' | 'unknown' | 'unmonitored'
     downloadId?: number
     albumTitle?: string
   }> {
@@ -398,7 +402,9 @@ export function createDownloader(deps: DownloaderDeps) {
     title: string
     requestId?: number | null
     requestedByUserId?: number | null
+    again?: boolean
   }) {
+    if (req.again) await monitorAlbumAgain(deps.db, req.artistName, req.title)
     const { row, created } = await enqueueDownload(deps.db, {
       kind: 'album',
       artistName: req.artistName,
@@ -421,7 +427,13 @@ export function createDownloader(deps: DownloaderDeps) {
    */
   async function planCatalogAlbum(
     album: CatalogAlbum,
-    ctx: { artistMbid?: string; requestedByUserId?: number | null; requestId?: number | null },
+    ctx: {
+      artistMbid?: string
+      requestedByUserId?: number | null
+      requestId?: number | null
+      /** A person asked for this album: get its songs even if they were deleted before. */
+      again?: boolean
+    },
     /** The tracklist when the caller already has it (Deezer albums the catalog can't list). */
     known?: CatalogTrack[],
   ) {
@@ -451,27 +463,31 @@ export function createDownloader(deps: DownloaderDeps) {
       tracks: NonNullable<CatalogSnapshot['albumTracks']>
       musicbrainz?: CatalogSnapshot['musicbrainz']
     },
-    req: { requestId?: number | null; requestedByUserId?: number | null },
+    req: { requestId?: number | null; requestedByUserId?: number | null; again?: boolean },
   ): Promise<{
-    outcome: 'owned' | 'queued' | 'already-queued'
+    outcome: 'owned' | 'queued' | 'already-queued' | 'unmonitored'
     downloadId?: number
     albumTitle?: string
   }> {
     const { album, tracks, musicbrainz } = planned
     const onAlbum = wholeAlbumTitle({ title: album.title, album, trackCount: tracks.length })
-    let owned = 0
+    let removed = 0
+    const wanted = []
     for (const t of tracks) {
-      const hit = await findOwnedTrack(deps.db, {
+      const key = {
         isrc: t.isrc,
         matchKey: matchKeyFor(t.artistName ?? planned.artistName, t.title),
         durationMs: t.durationMs,
         onAlbum,
-      })
-      if (hit) owned++
+      }
+      if (await findOwnedTrack(deps.db, { ...key, presentOnly: req.again })) continue
+      if (!req.again && (await isUnmonitored(deps.db, key))) removed++
+      else wanted.push(key)
     }
-    if (tracks.length > 0 && owned === tracks.length) {
-      return { outcome: 'owned', albumTitle: album.title }
+    if (tracks.length > 0 && wanted.length === 0) {
+      return { outcome: removed > 0 ? 'unmonitored' : 'owned', albumTitle: album.title }
     }
+    if (req.again) for (const key of wanted) await monitorAgain(deps.db, key)
 
     const snapshot: CatalogSnapshot = {
       provider: album.provider,
@@ -495,6 +511,57 @@ export function createDownloader(deps: DownloaderDeps) {
       downloadId: row.id,
       albumTitle: album.title,
     }
+  }
+
+  /** Get a deleted or missing song again, back in the place it had. */
+  async function planSongAgain(song: {
+    artistName: string
+    albumArtist: string | null
+    albumTitle: string | null
+    title: string
+    matchKey: string
+    isrc: string | null
+    durationMs: number | null
+    trackNumber: number | null
+    discNumber: number | null
+    releaseYear: number | null
+    releaseGroupMbid: string | null
+    albumArtistMbid: string | null
+  }) {
+    const fillsAlbum = song.albumTitle ?? undefined
+    const key = {
+      isrc: song.isrc,
+      matchKey: song.matchKey,
+      durationMs: song.durationMs,
+      onAlbum: fillsAlbum,
+    }
+    await monitorAgain(deps.db, key)
+    if (await findOwnedTrack(deps.db, { ...key, presentOnly: true })) {
+      return { outcome: 'owned' as const }
+    }
+    return enqueueSingle(
+      {
+        artistName: song.artistName,
+        title: song.title,
+        isrc: song.isrc ?? undefined,
+        durationMs: song.durationMs ?? undefined,
+        albumTitle: fillsAlbum,
+      },
+      {
+        fillsAlbum,
+        releaseDate: song.releaseYear ? String(song.releaseYear) : undefined,
+        library: {
+          albumArtist: song.albumArtist ?? undefined,
+          albumTitle: fillsAlbum,
+          trackNumber: song.trackNumber ?? undefined,
+          discNumber: song.discNumber ?? undefined,
+          releaseYear: song.releaseYear ?? undefined,
+          releaseGroupMbid: song.releaseGroupMbid ?? undefined,
+          albumArtistMbid: song.albumArtistMbid ?? undefined,
+          isrc: song.isrc ?? undefined,
+        },
+      },
+    )
   }
 
   /** Queue a better copy of a library file that's below the preferred quality. */
@@ -821,9 +888,24 @@ export function createDownloader(deps: DownloaderDeps) {
           matchKey,
           durationMs: probed.durationMs,
           onAlbum: wholeAlbumFor(row),
+          presentOnly: manual,
         }))
       ) {
         log(`already own "${meta.artistName} - ${meta.title}", not importing a duplicate`)
+        continue
+      }
+      // Deleted on purpose: an album download brings only its other songs.
+      if (
+        !row.replacesPath &&
+        !manual &&
+        (await isUnmonitored(deps.db, {
+          isrc,
+          matchKey,
+          durationMs: probed.durationMs,
+          onAlbum: wholeAlbumFor(row),
+        }))
+      ) {
+        log(`"${meta.artistName} - ${meta.title}" was deleted before, not importing it`)
         continue
       }
       const ext = extname(file.path).slice(1).toLowerCase()
@@ -902,13 +984,14 @@ export function createDownloader(deps: DownloaderDeps) {
       : undefined
     let queued = 0
     for (const t of snap.albumTracks) {
-      const owned = await findOwnedTrack(deps.db, {
+      const key = {
         isrc: t.isrc,
         matchKey: matchKeyFor(t.artistName ?? artist, t.title),
         durationMs: t.durationMs,
         onAlbum: fillsAlbum,
-      })
-      if (owned) continue
+      }
+      if (await findOwnedTrack(deps.db, key)) continue
+      if (await isUnmonitored(deps.db, key)) continue
       const isWanted = !!row.wantedTrackTitle && titleMatches(t.title, row.wantedTrackTitle)
       const res = await enqueueSingle(
         {
@@ -946,28 +1029,33 @@ export function createDownloader(deps: DownloaderDeps) {
 
   // ----------------------------------------------------------------- worker
 
-  /** A song, or every song of an album's tracklist, is already in the library. */
-  async function alreadyOwned(row: DownloadRow): Promise<boolean> {
-    if (row.kind === 'track') {
-      return !!(await findOwnedTrack(deps.db, {
-        isrc: row.isrc,
-        matchKey: matchKeyFor(row.artistName, row.title),
-        durationMs: row.durationMs,
-        onAlbum: wholeAlbumFor(row),
-      }))
-    }
-    const tracks = ((row.catalog ?? {}) as CatalogSnapshot).albumTracks
-    if (!tracks?.length) return false
+  /**
+   * Nothing to fetch: the song, or every song of an album's tracklist, is
+   * already in the library ('owned') or was deleted on purpose ('unmonitored').
+   */
+  async function nothingToFetch(row: DownloadRow): Promise<'owned' | 'unmonitored' | null> {
+    const onAlbum = wholeAlbumFor(row)
+    const tracks =
+      row.kind === 'track'
+        ? [row]
+        : (((row.catalog ?? {}) as CatalogSnapshot).albumTracks ?? []).map((t) => ({
+            ...t,
+            artistName: t.artistName ?? row.artistName,
+          }))
+    if (tracks.length === 0) return null
+    let result: 'owned' | 'unmonitored' = 'owned'
     for (const t of tracks) {
-      const hit = await findOwnedTrack(deps.db, {
+      const key = {
         isrc: t.isrc,
-        matchKey: matchKeyFor(t.artistName ?? row.artistName, t.title),
+        matchKey: matchKeyFor(t.artistName, t.title),
         durationMs: t.durationMs,
-        onAlbum: wholeAlbumFor(row),
-      })
-      if (!hit) return false
+        onAlbum,
+      }
+      if (await findOwnedTrack(deps.db, key)) continue
+      if (!(await isUnmonitored(deps.db, key))) return null
+      result = 'unmonitored'
     }
-    return true
+    return result
   }
 
   async function process(row: DownloadRow): Promise<void> {
@@ -1001,7 +1089,14 @@ export function createDownloader(deps: DownloaderDeps) {
 
       // Queued before the library knew about it (the first scan was still
       // running, or another download landed it since): nothing to fetch.
-      if (!row.replacesPath && (await alreadyOwned(row))) {
+      const settled = row.replacesPath ? null : await nothingToFetch(row)
+      if (settled === 'unmonitored') {
+        // Deleted while it waited its turn.
+        await set(row, { status: 'failed', error: 'Cancelled', nextAttemptAt: null })
+        log(`"${row.artistName} - ${row.title}" was deleted, skipping the download`)
+        return
+      }
+      if (settled === 'owned') {
         await set(row, {
           status: 'imported',
           files: [],
@@ -1232,6 +1327,7 @@ export function createDownloader(deps: DownloaderDeps) {
     planAlbumByTitle,
     planCatalogAlbum,
     planUpgrade,
+    planSongAgain,
 
     /** Starts the worker slots; requeues anything a previous process left mid-flight. */
     async start() {

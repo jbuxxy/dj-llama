@@ -59,7 +59,7 @@ export function createFilesystemLibrarySource(deps: {
             CASE WHEN album_artist IS NULL OR album_artist = artist_name THEN artist_mbid END))
             AS mbid
         FROM library_tracks
-        WHERE path LIKE ${like}
+        WHERE path LIKE ${like} AND missing_since IS NULL
         GROUP BY 1
       `)
       // Top genres per artist from the files' genre tags.
@@ -70,7 +70,7 @@ export function createFilesystemLibrarySource(deps: {
             row_number() OVER (PARTITION BY lower(coalesce(album_artist, artist_name))
               ORDER BY count(*) DESC) AS rn
           FROM library_tracks, unnest(string_to_array(genre, ';')) x
-          WHERE path LIKE ${like} AND trim(x) <> ''
+          WHERE path LIKE ${like} AND missing_since IS NULL AND trim(x) <> ''
           GROUP BY 1, 2
         ) ranked WHERE rn <= 5 GROUP BY 1
       `)
@@ -85,7 +85,7 @@ export function createFilesystemLibrarySource(deps: {
           mode() WITHIN GROUP (ORDER BY release_type) AS type,
           count(*)::int AS tracks
         FROM library_tracks
-        WHERE path LIKE ${like} AND coalesce(album_title, '') <> ''
+        WHERE path LIKE ${like} AND missing_since IS NULL AND coalesce(album_title, '') <> ''
         GROUP BY 1, 2
       `)
       const next = new Map<string, LibraryAlbum[]>()

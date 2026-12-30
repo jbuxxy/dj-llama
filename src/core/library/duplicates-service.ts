@@ -1,4 +1,4 @@
-import { mkdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import { exists, moveFile, playsThrough, writeWithTagsOf } from '@/core/acquire/import'
 import { toPlexPath } from '@/core/acquire/plex-folder'
@@ -24,6 +24,12 @@ import {
   setTrashPath,
   type TrashRow,
 } from '@/db/queries/duplicates'
+import {
+  dropEmptyAlbums,
+  keepUnmonitored,
+  listTracksByIds,
+  monitorOwned,
+} from '@/db/queries/unmonitored'
 import type { libraryTracks } from '@/db/schema'
 import {
   createPlexPlaylistEditor,
@@ -337,7 +343,10 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     masterPath: string,
     musicRoot: string,
   ): Promise<number | null> {
-    const st = await stat(row.path).catch(() => null)
+    const st = await stat(row.path).catch((err) => {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw err
+    })
     if (!st) {
       // Already gone from disk: only the record is left.
       await deleteLibraryTrack(deps.db, row.path)
@@ -369,7 +378,7 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     await cancelUpgradesOf(deps.db, row.path)
     // Only succeeds when nothing at all is left in the folder.
     await rmdir(dirname(row.path)).catch(() => {})
-    log(`moved to trash: ${row.path} (keeping ${masterPath})`)
+    log(`moved to trash: ${row.path}${masterPath ? ` (keeping ${masterPath})` : ''}`)
     return entry.id
   }
 
@@ -624,14 +633,58 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
       fileMtime: _m,
       upgradeCheckedAt: _u,
       downloadId: _d,
+      missingSince: _ms,
       ...track
     } = entry.track as Partial<LibraryTrackRow>
     await upsertLibraryTrack(deps.db, track as typeof libraryTracks.$inferInsert)
+    await monitorOwned(deps.db)
     await deleteTrash(deps.db, id)
     await deps
       .scan([entry.originalPath])
       .catch((err) => log(`Plex scan not started: ${errMsg(err)}`))
     log(`restored ${entry.originalPath}`)
+  }
+
+  /**
+   * Delete songs from the library: files go to the trash, and nothing
+   * automatic downloads them again. A missing song only leaves the list.
+   */
+  async function remove(ids: number[]): Promise<{ removed: number; failed: string[] }> {
+    if (job.running)
+      throw new DuplicatesError('Duplicates are being cleaned up. Try again shortly.')
+    const musicRoot = await root()
+    await readdir(musicRoot).catch(() => {
+      throw new DuplicatesError("The music folder can't be read right now. Nothing was deleted.")
+    })
+    const rows = await listTracksByIds(deps.db, ids)
+    if (rows.length === 0) throw new DuplicatesError('These songs are no longer in the library.')
+    const paths = rows.map((r) => r.path)
+    if (paths.some((p) => !p.startsWith(`${musicRoot}/`))) {
+      throw new DuplicatesError('These files are outside the music folder.')
+    }
+    if (await hasActiveUpgrade(deps.db, paths)) {
+      throw new DuplicatesError('A better copy is downloading right now. Try again shortly.')
+    }
+    const done: LibraryTrackRow[] = []
+    const failed: string[] = []
+    for (const row of rows) {
+      try {
+        const trashed = await moveToTrash(row, '', musicRoot)
+        if (trashed == null) await cancelUpgradesOf(deps.db, row.path)
+        done.push(row)
+      } catch (err) {
+        log(`could not delete ${row.path}: ${errMsg(err)}`)
+        failed.push(row.title)
+      }
+    }
+    await keepUnmonitored(deps.db, done, 'deleted')
+    await dropEmptyAlbums(deps.db, done)
+    if (done.length > 0) {
+      await deps
+        .scan([...new Set(done.map((r) => scanTarget(r.path, musicRoot)))])
+        .catch((err) => log(`Plex scan not started: ${errMsg(err)}`))
+    }
+    return { removed: done.length, failed }
   }
 
   async function purge(entries: TrashRow[]): Promise<number> {
@@ -679,6 +732,7 @@ export function createDuplicatesService(deps: DuplicatesDeps) {
     unignore: (id: number) => removeIgnore(deps.db, id),
     trash: () => listTrash(deps.db),
     restore,
+    remove,
     emptyTrash: async () => purge(await listTrash(deps.db)),
     /** Daily: files whose 30 days are up. */
     purgeExpired: async (now = new Date()) => {

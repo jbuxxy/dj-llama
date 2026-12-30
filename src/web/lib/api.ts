@@ -1790,10 +1790,37 @@ export const getIncompleteAlbums = (opts: { q?: string; limit: number; offset: n
   return fetchApi<{ items: IncompleteAlbumView[]; total: number }>(`/library/incomplete?${p}`)
 }
 export const fetchIncompleteAlbum = (key: string) =>
-  fetchApi<{ outcome: 'owned' | 'queued' | 'already-queued' | 'unknown' }>(
+  fetchApi<{ outcome: 'owned' | 'queued' | 'already-queued' | 'unknown' | 'unmonitored' }>(
     '/library/incomplete/fetch',
     { method: 'POST', body: JSON.stringify({ key }) },
   )
+
+// The library's own files: deleting, missing and deleted songs (admins)
+export type LibrarySong = {
+  id: number
+  title: string
+  artistName: string
+  albumArtist: string
+  albumTitle: string | null
+  trackNumber: number | null
+  discNumber: number | null
+  durationMs: number | null
+}
+export type OwnedSong = LibrarySong & { qualityTier: string | null; missing: boolean }
+/** `since`: when it went missing, or was deleted. */
+export type GoneSong = LibrarySong & { since: string }
+export type GoneList = 'missing' | 'unmonitored'
+const postIds = (ids: number[]) => ({ method: 'POST', body: JSON.stringify({ ids }) })
+export const getOwnedSongs = (artist: string, album?: string) => {
+  const p = new URLSearchParams({ artist })
+  if (album) p.set('album', album)
+  return fetchApi<{ items: OwnedSong[] }>(`/library/songs?${p}`)
+}
+export const deleteSongs = (ids: number[]) =>
+  fetchApi<{ removed: number; failed: string[] }>('/library/songs/delete', postIds(ids))
+export const getGoneSongs = (list: GoneList) => fetchApi<{ items: GoneSong[] }>(`/library/${list}`)
+export const downloadGoneSongs = (list: GoneList, ids: number[]) =>
+  fetchApi<{ queued: number }>(`/library/${list}/download`, postIds(ids))
 
 // Library > Duplicates
 export type DuplicateCopyView = DuplicateCopy & {

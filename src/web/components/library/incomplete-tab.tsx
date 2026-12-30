@@ -23,6 +23,7 @@ const PAGE = 25
 const SHOWN = 12
 const OUTCOME: Record<string, string> = {
   owned: 'Every song on the catalog version is already here.',
+  unmonitored: 'The songs missing here were deleted before. See the Unmonitored tab.',
   unknown: "Couldn't find this album in any catalog.",
 }
 

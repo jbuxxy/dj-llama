@@ -1,4 +1,4 @@
-import { AudioWaveform, CircleAlert } from 'lucide-react'
+import { AudioWaveform, CircleAlert, FileQuestion } from 'lucide-react'
 import { useState } from 'react'
 import type { HealthCheckItem, HealthCheckResult } from '../lib/api'
 import { Button } from './ui/button'
@@ -11,6 +11,7 @@ const FIX_HINT_KEYS: Record<string, string> = {
 const CHECK_ICONS: Record<string, React.ReactNode> = {
   'failed-downloads': <CircleAlert size={16} className="text-muted shrink-0" />,
   'fake-lossless': <AudioWaveform size={16} className="text-muted shrink-0" />,
+  'missing-files': <FileQuestion size={16} className="text-muted shrink-0" />,
 }
 
 function severitySurfaceClass(severity: HealthCheckResult['severity']): string {

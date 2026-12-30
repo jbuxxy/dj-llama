@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { albumTitleKey } from '@/core/catalog/album-title'
 import type { Database } from '@/db'
 import { downloads, followedArtists, libraryTracks, type NewReleaseMode } from '@/db/schema'
@@ -189,10 +189,12 @@ export async function upsertLibraryTrack(
   db: Database,
   input: typeof libraryTracks.$inferInsert,
 ): Promise<void> {
+  // Written because the file is there.
+  const row = { ...input, missingSince: null }
   await db
     .insert(libraryTracks)
-    .values(input)
-    .onConflictDoUpdate({ target: libraryTracks.path, set: { ...input } })
+    .values(row)
+    .onConflictDoUpdate({ target: libraryTracks.path, set: row })
 }
 
 const DUPLICATE_DURATION_TOLERANCE_MS = 3_000
@@ -211,35 +213,54 @@ export async function findOwnedTrack(
     durationMs?: number | null
     /** Only a copy on this album counts (not a single or another album). */
     onAlbum?: string
+    /** A song whose file is missing doesn't count: someone asked for it. */
+    presentOnly?: boolean
   },
 ): Promise<LibraryTrackRow | null> {
   const found = await db
     .select()
     .from(libraryTracks)
     .where(
-      or(
-        wanted.isrc ? eq(libraryTracks.isrc, wanted.isrc) : undefined,
-        eq(libraryTracks.matchKey, wanted.matchKey),
+      and(
+        or(
+          wanted.isrc ? eq(libraryTracks.isrc, wanted.isrc) : undefined,
+          eq(libraryTracks.matchKey, wanted.matchKey),
+        ),
+        wanted.presentOnly ? isNull(libraryTracks.missingSince) : undefined,
       ),
     )
     .limit(wanted.onAlbum ? 200 : 20)
+  return sameSongs(found, wanted)[0] ?? null
+}
+
+/** The rows that are this song, best match (its ISRC) first. */
+export function sameSongs<
+  T extends {
+    isrc: string | null
+    matchKey: string
+    durationMs: number | null
+    albumTitle: string | null
+  },
+>(
+  found: T[],
+  wanted: {
+    isrc?: string | null
+    matchKey: string
+    durationMs?: number | null
+    onAlbum?: string
+  },
+): T[] {
   const album = wanted.onAlbum ? albumTitleKey(wanted.onAlbum) : null
   const rows = album
     ? found.filter((r) => r.albumTitle && albumTitleKey(r.albumTitle) === album)
     : found
-  if (wanted.isrc) {
-    const byIsrc = rows.find((r) => r.isrc === wanted.isrc)
-    if (byIsrc) return byIsrc
-  }
-  return (
-    rows.find(
-      (r) =>
-        r.matchKey === wanted.matchKey &&
-        (wanted.durationMs == null ||
-          r.durationMs == null ||
-          Math.abs(r.durationMs - wanted.durationMs) <= DUPLICATE_DURATION_TOLERANCE_MS),
-    ) ?? null
-  )
+  const byIsrc = (r: T) => !!wanted.isrc && r.isrc === wanted.isrc
+  const byName = (r: T) =>
+    r.matchKey === wanted.matchKey &&
+    (wanted.durationMs == null ||
+      r.durationMs == null ||
+      Math.abs(r.durationMs - wanted.durationMs) <= DUPLICATE_DURATION_TOLERANCE_MS)
+  return [...rows.filter(byIsrc), ...rows.filter((r) => !byIsrc(r) && byName(r))]
 }
 
 /** Whether the library has songs of this album under this album artist. */
@@ -563,6 +584,7 @@ export async function listUpgradeCandidates(
       and(
         sql`${libraryTracks.path} LIKE ${root}`,
         inArray(libraryTracks.qualityTier, opts.belowTiers),
+        isNull(libraryTracks.missingSince),
         sql`(${libraryTracks.upgradeCheckedAt} IS NULL OR ${libraryTracks.upgradeCheckedAt} < now() - interval '7 days')`,
         sql`NOT EXISTS (SELECT 1 FROM downloads d WHERE d.replaces_path = ${libraryTracks.path}
               AND (d.status IN ('queued','searching','downloading','importing')

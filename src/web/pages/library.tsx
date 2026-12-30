@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArtistThumb } from '../components/artist-thumb'
 import { DuplicatesTab } from '../components/library/duplicates-tab'
+import { GoneTab } from '../components/library/gone-tab'
 import { IncompleteTab } from '../components/library/incomplete-tab'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
@@ -34,18 +35,21 @@ const TIER_STYLE: Record<string, { label: string; className: string }> = {
   unknown: { label: 'Unknown', className: 'bg-border' },
 }
 
-type Tab = 'music' | 'duplicates' | 'incomplete'
+type Tab = 'music' | 'duplicates' | 'incomplete' | 'missing' | 'unmonitored'
 const TAB_HINT: Record<Tab, string> = {
   music: 'Everything you own, and what was added lately.',
   duplicates: 'Songs you have more than once. Pick the copy to keep.',
   incomplete: 'Albums with songs missing.',
+  missing: "Songs whose file can't be found right now.",
+  unmonitored: "Songs you deleted. They won't download again unless you ask.",
 }
+const isTab = (t: string | null): t is Tab => !!t && t in TAB_HINT
 
 export function LibraryPage() {
   const { admin } = useMe()
   const [params, setParams] = useSearchParams()
   const wanted = params.get('tab')
-  const tab: Tab = admin && (wanted === 'duplicates' || wanted === 'incomplete') ? wanted : 'music'
+  const tab: Tab = admin && isTab(wanted) ? wanted : 'music'
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-8">
@@ -63,6 +67,8 @@ export function LibraryPage() {
               { value: 'music', label: 'Music' },
               { value: 'duplicates', label: 'Duplicates' },
               { value: 'incomplete', label: 'Incomplete' },
+              { value: 'missing', label: 'Missing' },
+              { value: 'unmonitored', label: 'Unmonitored' },
             ]}
           />
         )}
@@ -71,6 +77,8 @@ export function LibraryPage() {
         <DuplicatesTab />
       ) : tab === 'incomplete' ? (
         <IncompleteTab />
+      ) : tab === 'missing' || tab === 'unmonitored' ? (
+        <GoneTab key={tab} list={tab} />
       ) : (
         <MusicTab />
       )}
@@ -205,7 +213,12 @@ function RecentSongs({ album, onClose }: { album: RecentAddition; onClose: () =>
   return (
     <Modal title={withoutSingle(album.title)} onClose={onClose}>
       <p className="text-sm text-muted">
-        {album.artistName}
+        <Link
+          to={`/requests/artist/name:${encodeURIComponent(album.artistName)}`}
+          className="hover:underline"
+        >
+          {album.artistName}
+        </Link>
         {together && ` · Added ${added[0] ?? formatRelativeTime(album.completedAt)}`}
       </p>
       <ul className="divide-y divide-border">

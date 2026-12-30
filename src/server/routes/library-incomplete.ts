@@ -11,6 +11,7 @@ import {
   listLibrarySongs,
   requeueWholeAlbum,
 } from '@/db/queries/incomplete-albums'
+import { listUnmonitored } from '@/db/queries/unmonitored'
 import type { AppDependencies } from '@/server'
 import { apiError } from '@/server/helpers/problem'
 import { requireAdmin } from '@/server/helpers/require-user'
@@ -38,11 +39,17 @@ export function libraryIncompleteRoutes(deps: AppDependencies) {
     if (!root) {
       return { refused: apiError(c, 409, 'Set the music folder in Settings > Downloader first.') }
     }
-    const [songs, fetched] = await Promise.all([
+    const [songs, removed, fetched] = await Promise.all([
       listLibrarySongs(deps.db, root),
+      listUnmonitored(deps.db),
       listFetchedAlbums(deps.db),
     ])
-    return { userId: auth.userId, fetched, albums: findIncompleteAlbums(songs, fetched) }
+    // A song deleted on purpose isn't one to get.
+    const albums = findIncompleteAlbums(
+      [...songs, ...removed.map((r) => ({ ...r, id: 0 }))],
+      fetched,
+    )
+    return { userId: auth.userId, fetched, albums }
   }
 
   router.get(base, zQuery(listQuery), async (c) => {

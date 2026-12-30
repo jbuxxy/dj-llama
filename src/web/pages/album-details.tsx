@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { errMsg } from '@/core/validation'
 import { queryKeys } from '@/web/lib/query-keys'
 import { BackLink } from '../components/back-link'
+import { OwnedSongs } from '../components/library/owned-songs'
 import { RequestedBadge } from '../components/requests/requested-badge'
 import { Button } from '../components/ui/button'
 import { useMe } from '../hooks/use-me'
@@ -30,7 +31,7 @@ export function AlbumDetailsPage() {
     enabled: !!mbid,
   })
 
-  const { trusted } = useMe()
+  const { admin, trusted } = useMe()
   const submit = useMutation({
     mutationFn: createRequest,
     onSuccess: (result, variables) => {
@@ -120,6 +121,10 @@ export function AlbumDetailsPage() {
             )}
           </div>
         </div>
+      )}
+
+      {admin && album?.artistName && (
+        <OwnedSongs artist={album.artistName} album={album.albumTitle} />
       )}
 
       {album && album.tracks.length > 0 && (

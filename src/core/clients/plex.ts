@@ -468,6 +468,7 @@ export function createPlexClient(
             parentRatingKey: string
             title: string
             year?: number
+            deletedAt?: number
           }>
         }
       }>(`/library/metadata/${artistRatingKey}/children?${params}`)
@@ -477,6 +478,7 @@ export function createPlexClient(
         total = res.MediaContainer.totalSize
       }
       for (const item of metadata) {
+        if (item.deletedAt) continue // in Plex's trash
         all.push({
           ratingKey: item.ratingKey,
           artistRatingKey: item.parentRatingKey,

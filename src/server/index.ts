@@ -40,6 +40,7 @@ import { libraryRoutes } from './routes/library'
 import { libraryBrowseRoutes } from './routes/library-browse'
 import { libraryDuplicatesRoutes } from './routes/library-duplicates'
 import { libraryIncompleteRoutes } from './routes/library-incomplete'
+import { librarySongsRoutes } from './routes/library-songs'
 import { listeningRoutes } from './routes/listening'
 import { mediaRoutes } from './routes/media'
 import { migrateRoutes } from './routes/migrate'
@@ -328,6 +329,7 @@ export function createApp(deps: AppDependencies) {
   app.route('/', libraryBrowseRoutes(deps))
   app.route('/', libraryDuplicatesRoutes(deps))
   app.route('/', libraryIncompleteRoutes(deps))
+  app.route('/', librarySongsRoutes(deps))
   app.route('/', listeningRoutes(deps))
   app.route('/', genreRoutes(deps))
   app.route('/', userRoutes(deps))
