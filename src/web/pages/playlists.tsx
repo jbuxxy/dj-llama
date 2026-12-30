@@ -15,9 +15,9 @@ import { SeasonCover } from '../components/season-cover'
 import { SeasonalTrackEditor } from '../components/seasonal-track-editor'
 import { Toggle } from '../components/toggle'
 import { Button } from '../components/ui/button'
+import { Loading } from '../components/ui/loading'
 import { Modal } from '../components/ui/modal'
 import { Segmented } from '../components/ui/segmented'
-import { Skeleton } from '../components/ui/skeleton'
 import { ACTIONS } from '../lib/action-vocab'
 import { watchJob } from '../lib/activity'
 import {
@@ -426,20 +426,7 @@ const EMPTY_TEXT: Partial<Record<Filter, string>> = {
 }
 
 function RowSkeleton() {
-  return (
-    <div className="divide-y divide-border">
-      {[1, 2, 3, 4].map((i) => (
-        <div key={i} className="flex items-center gap-3 py-3">
-          <Skeleton className="h-11 w-11 rounded" />
-          <div className="flex-1 space-y-1.5">
-            <Skeleton className="h-4 w-40" />
-            <Skeleton className="h-3 w-56" />
-          </div>
-          <Skeleton className="h-7 w-24 rounded" />
-        </div>
-      ))}
-    </div>
-  )
+  return <Loading className="h-40 bg-transparent" />
 }
 
 type CreateKind = 'curated' | 'vibe' | 'import'

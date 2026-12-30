@@ -19,7 +19,7 @@ import {
 import { requestOutcomeMessage } from '../../lib/request-outcome'
 import { ConfirmDialog } from '../confirm-dialog'
 import { Button } from '../ui/button'
-import { Skeleton } from '../ui/skeleton'
+import { Loading } from '../ui/loading'
 import { AlbumCover } from './album-cover'
 import { RequestedBadge } from './requested-badge'
 
@@ -134,7 +134,7 @@ export function BestOfSection({ id, artist }: { id: string; artist: ArtistReques
       <h2 id="best-of-heading" className="text-sm font-semibold text-muted uppercase tracking-wide">
         Best Of
       </h2>
-      {isLoading && <Skeleton className="h-28 w-full rounded-lg" />}
+      {isLoading && <Loading className="h-28" />}
       {isError && (
         <p className="text-sm text-muted flex items-center gap-2">
           Couldn't look up best-of albums.

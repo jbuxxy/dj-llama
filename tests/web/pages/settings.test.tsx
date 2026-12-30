@@ -259,11 +259,10 @@ describe('SettingsPage', () => {
     mockGetPipelineStatus.mockResolvedValue({ running: false })
   })
 
-  it('shows loading skeleton while fetching settings', () => {
+  it('shows a loading ring while fetching settings', () => {
     mockGetSettings.mockReturnValue(new Promise(() => {}))
     renderWithQuery(<SettingsPage />)
-    const pulsingEls = document.querySelectorAll('.animate-pulse')
-    expect(pulsingEls.length).toBeGreaterThan(0)
+    expect(screen.getByText('Loading...')).toBeInTheDocument()
   })
 
   it('groups settings sections into You and Server for admins', async () => {

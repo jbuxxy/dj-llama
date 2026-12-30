@@ -6,6 +6,7 @@ import { HealthCheckCard } from '../components/health-check-card'
 import { LibraryFirstSyncBanner } from '../components/library-first-sync-banner'
 import { LibrarySourcesPanel } from '../components/library-sources-panel'
 import { LibraryStatsDisplay } from '../components/library-stats'
+import { Loading } from '../components/ui/loading'
 import { Skeleton } from '../components/ui/skeleton'
 import { watchJob } from '../lib/activity'
 import {
@@ -23,22 +24,7 @@ import { formatRelativeTime } from '../lib/format-time'
 const RESCAN_DELAY_MS = 5_000
 
 function ChecksSkeleton() {
-  return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-      {[1, 2, 3, 4].map((i) => (
-        <div key={i} className="bg-surface border border-border rounded-lg p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1.5 flex-1">
-              <Skeleton className="h-4 w-36" />
-              <Skeleton className="h-3 w-52" />
-            </div>
-            <Skeleton className="h-5 w-8 rounded-full shrink-0" />
-          </div>
-          <Skeleton className="h-20 w-full" />
-        </div>
-      ))}
-    </div>
-  )
+  return <Loading />
 }
 
 function StatsSkeleton() {

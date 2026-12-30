@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { JobRunRow } from '../components/job-run-row'
+import { Loading } from '../components/ui/loading'
 import { listJobs } from '../lib/api'
 
 const PAGE_SIZE = 50
@@ -59,7 +60,7 @@ export default function JobHistoryPage({ embedded = false }: { embedded?: boolea
 
       <div className="overflow-hidden rounded-lg border border-border bg-surface">
         {isLoading ? (
-          <div className="p-8 text-center text-muted">Loading...</div>
+          <Loading className="h-40 bg-transparent" />
         ) : !data?.items.length ? (
           <div className="p-8 text-center text-muted">No jobs found.</div>
         ) : (

@@ -29,9 +29,9 @@ import { AlbumCover } from '../requests/album-cover'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import { Loading } from '../ui/loading'
 import { Modal } from '../ui/modal'
 import { Segmented } from '../ui/segmented'
-import { Skeleton } from '../ui/skeleton'
 
 // Library > Duplicates (admins): keep one copy of a song, move the rest to
 // the trash. Nothing happens before the review dialog is confirmed.
@@ -232,7 +232,7 @@ export function DuplicatesTab() {
       ) : view === 'trash' ? (
         <TrashList />
       ) : list.isLoading ? (
-        <Skeleton className="h-64 w-full rounded-lg" />
+        <Loading />
       ) : list.isError ? (
         <p className="text-sm text-reject">{errMsg(list.error)}</p>
       ) : items.length === 0 ? (
@@ -624,7 +624,7 @@ function IgnoredList() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['duplicates'] }),
     onError: (err) => toast.error(errMsg(err)),
   })
-  if (isLoading) return <Skeleton className="h-32 w-full rounded-lg" />
+  if (isLoading) return <Loading className="h-32" />
   if (!data?.items.length) return <p className="text-sm text-muted">Nothing ignored.</p>
   return (
     <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
@@ -674,7 +674,7 @@ function TrashList() {
     },
     onError: (err) => toast.error(errMsg(err)),
   })
-  if (isLoading) return <Skeleton className="h-32 w-full rounded-lg" />
+  if (isLoading) return <Loading className="h-32" />
   const items = data?.items ?? []
   if (items.length === 0) return <p className="text-sm text-muted">The trash is empty.</p>
   const mb = Math.round(items.reduce((n, i) => n + (i.sizeBytes ?? 0), 0) / 1_000_000)

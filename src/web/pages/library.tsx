@@ -7,9 +7,9 @@ import { DuplicatesTab } from '../components/library/duplicates-tab'
 import { IncompleteTab } from '../components/library/incomplete-tab'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { Loading } from '../components/ui/loading'
 import { Modal } from '../components/ui/modal'
 import { Segmented } from '../components/ui/segmented'
-import { Skeleton } from '../components/ui/skeleton'
 import { useDebouncedValue } from '../hooks/use-debounced-value'
 import { useMe } from '../hooks/use-me'
 import {
@@ -94,7 +94,7 @@ function MusicTab() {
 }
 
 function SummaryStrip({ data, loading }: { data?: LibrarySummary; loading: boolean }) {
-  if (loading || !data) return <Skeleton className="h-24 w-full rounded-lg" />
+  if (loading || !data) return <Loading className="h-24" />
   const tracked = data.qualityBreakdown.reduce((n, q) => n + q.count, 0)
   const stats = [
     { label: 'Artists', value: data.artists },
@@ -309,12 +309,7 @@ function ArtistBrowser() {
       )}
 
       {isLoading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-          {Array.from({ length: 12 }, (_, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: static skeleton
-            <Skeleton key={i} className="aspect-square w-full rounded-lg" />
-          ))}
-        </div>
+        <Loading />
       ) : !data?.items.length ? (
         <p className="text-sm text-muted">No artists match.</p>
       ) : (

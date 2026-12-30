@@ -210,13 +210,11 @@ describe('DiscoverPage', () => {
     expect(screen.queryByRole('button', { name: 'Run discovery' })).not.toBeInTheDocument()
   })
 
-  it('shows skeleton cards while loading', () => {
+  it('shows a loading ring while loading', () => {
     // Never resolves during this test
     mockGetRecommendations.mockReturnValue(new Promise(() => {}))
     renderWithQuery(<DiscoverPage />)
-    // Skeleton elements are present (animate-pulse divs)
-    const pulsingEls = document.querySelectorAll('.animate-pulse')
-    expect(pulsingEls.length).toBeGreaterThan(0)
+    expect(screen.getByText('Loading...')).toBeInTheDocument()
   })
 
   it('shows empty state when no recommendations match filter', async () => {

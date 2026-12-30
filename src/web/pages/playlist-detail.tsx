@@ -17,7 +17,7 @@ import {
 } from '../components/playlist-row-actions'
 import { ActionMenu } from '../components/ui/action-menu'
 import { Button } from '../components/ui/button'
-import { Skeleton } from '../components/ui/skeleton'
+import { Loading } from '../components/ui/loading'
 import { ACTIONS } from '../lib/action-vocab'
 import {
   getPlaylist,
@@ -47,21 +47,8 @@ function detectSource(track: PlaylistTrackRow): string {
 
 function DetailSkeleton() {
   return (
-    <div className="p-6 space-y-6 max-w-4xl mx-auto">
-      <Skeleton className="h-4 w-24" />
-      <div className="space-y-2">
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-4 w-48" />
-      </div>
-      <div className="flex gap-2">
-        <Skeleton className="h-8 w-28 rounded-md" />
-        <Skeleton className="h-8 w-16 rounded-md" />
-      </div>
-      <div className="space-y-2">
-        {[1, 2, 3, 4, 5].map((i) => (
-          <Skeleton key={i} className="h-10 w-full rounded-lg" />
-        ))}
-      </div>
+    <div className="p-6 max-w-4xl mx-auto">
+      <Loading className="h-[60vh] bg-transparent" />
     </div>
   )
 }

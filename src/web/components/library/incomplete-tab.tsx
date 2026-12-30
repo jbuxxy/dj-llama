@@ -14,7 +14,7 @@ import { PagerBar } from '../pager-bar'
 import { AlbumCover } from '../requests/album-cover'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-import { Skeleton } from '../ui/skeleton'
+import { Loading } from '../ui/loading'
 
 // Library > Incomplete (admins): albums with songs missing, and a button to
 // get the rest.
@@ -77,7 +77,7 @@ export function IncompleteTab() {
         />
       </div>
       {isLoading ? (
-        <Skeleton className="h-64 w-full rounded-lg" />
+        <Loading />
       ) : isError ? (
         <p className="text-sm text-reject">{errMsg(error)}</p>
       ) : !data?.items.length ? (

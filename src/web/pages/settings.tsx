@@ -36,9 +36,9 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
+import { Loading } from '../components/ui/loading'
 import { Segmented } from '../components/ui/segmented'
 import { Select } from '../components/ui/select'
-import { Skeleton } from '../components/ui/skeleton'
 import { useMe } from '../hooks/use-me'
 import {
   ApiError,
@@ -1749,20 +1749,7 @@ const settingsLayoutClass =
   'md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-8 space-y-6 md:space-y-0'
 
 function SettingsSkeleton() {
-  return (
-    <div className={settingsLayoutClass}>
-      <div className="space-y-1.5">
-        {[1, 2, 3, 4, 5].map((i) => (
-          <Skeleton key={i} className="h-8 w-full rounded-md" />
-        ))}
-      </div>
-      <div className="space-y-4">
-        {[1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-28 w-full rounded-lg" />
-        ))}
-      </div>
-    </div>
-  )
+  return <Loading className="h-[50vh] bg-transparent" />
 }
 
 export function SettingsPage() {
@@ -1843,11 +1830,5 @@ export function SettingsPage() {
 }
 
 function SettingsTabSkeleton() {
-  return (
-    <div className="space-y-3" aria-busy="true">
-      <Skeleton className="h-6 w-40" />
-      <Skeleton className="h-24 w-full rounded-lg" />
-      <Skeleton className="h-24 w-full rounded-lg" />
-    </div>
-  )
+  return <Loading />
 }

@@ -25,8 +25,8 @@ import { type Recommendation, RecommendationCard } from '../components/recommend
 import { RejectionPicker } from '../components/rejection-picker'
 import { SwipeCard } from '../components/swipe-card'
 import { Button } from '../components/ui/button'
+import { Loading } from '../components/ui/loading'
 import { Segmented } from '../components/ui/segmented'
-import { Skeleton } from '../components/ui/skeleton'
 import { useClickOutside } from '../hooks/use-click-outside'
 import { useKeyboardShortcuts } from '../hooks/use-keyboard-shortcuts'
 import { usePopularAlbumsAvailability } from '../hooks/use-popular-albums-availability'
@@ -96,30 +96,7 @@ function approveErrorMessage(err: unknown, fallback: string): string {
 }
 
 function SkeletonGrid() {
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-      {[1, 2, 3, 4, 5, 6].map((i) => (
-        <div key={i} className="bg-surface border border-border rounded-lg p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <Skeleton className="h-6 w-36" />
-            <Skeleton className="h-5 w-12 rounded" />
-          </div>
-          <div className="flex gap-1">
-            <Skeleton className="h-4 w-14 rounded-full" />
-            <Skeleton className="h-4 w-16 rounded-full" />
-          </div>
-          <div className="flex gap-1.5">
-            <Skeleton className="h-5 w-8 rounded" />
-            <Skeleton className="h-5 w-8 rounded" />
-          </div>
-          <div className="flex gap-2">
-            <Skeleton className="h-7 w-16 rounded" />
-            <Skeleton className="h-7 w-16 rounded" />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
+  return <Loading className="h-[50vh] bg-transparent" />
 }
 
 function EmptyState({ filter }: { filter: FilterTab }) {

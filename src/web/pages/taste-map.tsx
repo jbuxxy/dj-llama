@@ -4,7 +4,7 @@ import { type PointerEvent, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Button } from '../components/ui/button'
-import { Skeleton } from '../components/ui/skeleton'
+import { Loading } from '../components/ui/loading'
 import { getCurrentUser, getTasteMap, refreshTasteMap, type TasteMapPoint } from '../lib/api'
 import { cn } from '../lib/utils'
 
@@ -197,7 +197,7 @@ export function TasteMapPage() {
       </div>
 
       {isLoading ? (
-        <Skeleton className="w-full max-w-[min(100%,78vh)] mx-auto aspect-square rounded-lg" />
+        <Loading className="h-auto max-w-[min(100%,78vh)] mx-auto aspect-square" />
       ) : !data?.available ? (
         <div className="bg-surface border border-border rounded-lg p-6 text-center text-sm text-muted">
           The taste map needs an AI provider that can create embeddings (Gemini, OpenAI or Ollama).
